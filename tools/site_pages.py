@@ -256,7 +256,7 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Your own shaders",
+    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
                    "Levels, and saving", "Menus and pause", "Keys that the player can change", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
     for title in from_readme:
         side.append(title)
@@ -294,7 +294,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], "Standing, corners, fonts and keys", *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -336,6 +336,19 @@ Nothing is written down while you play, so your game does not get slower. The la
 </ul>
 <p class="note">Version 0.1.0, the download, does not have this yet. Rumble has not been tried with a real gamepad yet.</p>
 {more("Berries and looks")}{more("Keys that the player can change", "Keys")}
+
+{h2("Shadows, relief, water and trails")}
+{picture("looks", "A lake in the evening with a brick house, two lamps, dark shadows behind stones, and a green star with a long trail", "Lamps throw shadows, the lake mirrors the house, and the star has a trail.")}
+<p>Choose a berry, click "Add something", and choose one of these:</p>
+<ul>
+<li><strong>Shadow</strong>: lamps can not shine through it.</li>
+<li><strong>Relief</strong>: lamps shine on its picture from one side, so bricks and stones do not look flat. It is made from your picture. You can also choose your own normal map.</li>
+<li><strong>Water</strong>: a lake from the side, or a pond from above. It mirrors what is behind it, and who falls in makes rings.</li>
+<li><strong>Trail</strong>: a smooth line behind it, like behind a sword.</li>
+</ul>
+<p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+{more("Shadows, relief, water and trails")}
 
 {h2(side[0])}
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>
@@ -483,8 +496,8 @@ def future():
 
 {h2("Better 2D games")}
 <ul>
-<li>Shadows.</li>
-<li>Normal maps, water and trails.</li>
+<li>Shadows from the sun, and lamps that shine in one direction.</li>
+<li>Things that swim in water.</li>
 <li>Motors in hinges, and ropes that you can see and that break.</li>
 </ul>
 

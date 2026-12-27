@@ -524,6 +524,57 @@ Such a layer is only there to look at, so it can not be solid. `games/hills` sho
 | `shake 12`, `shake on`, `shake off` | Shakes the camera |
 | `flash 0.2 seconds`, `fade out 1 seconds`, `fade in 1 seconds` | A bright flash, and to black and back. With another colour: `flash color 255 0 0` |
 
+### Shadows, relief, water and trails
+
+    game
+      background 110 110 140
+      dark 0.8
+      start
+        make Lamp at -200, 100
+        make Pillar at 0, 60
+        make Lake at 0, -200
+        make Star at 100, 200
+
+    berry Lamp
+      size 20
+      light 400 255 200 120
+
+    berry Pillar
+      size 50
+      shadow
+      relief
+
+    berry Lake
+      size 960 200
+      water
+      layer 5
+
+    berry Star
+      size 14
+      trail 0.5 200 246 78
+      every frame
+        x += 200 * dt
+
+| Write | What it does |
+|---|---|
+| `shadow` | Lamps can not shine through this berry. `shadow 0.5` stops half of the light, like coloured glass. A door that opens writes `shadow = 0` |
+| `relief` | Lamps shine on the picture from one side, so stones and edges look round. It is made from the picture itself. `relief 2` is stronger, and `relief -1` turns it inside out |
+| `relief "wall-normal.png"` | Your own normal map, as big as the picture. Green is up |
+| `water` | A lake seen from the side: waves, a mirror of what is above, and rings when a berry with physics falls in. `size 960 200` is how big it is |
+| `water from above` | A pond or a river in a game that is seen from above |
+| `waves 5`, `reflect 0.5`, `flow 15` | For water: how high the waves are, how much it mirrors, and how fast it flows. Scripts can change all three |
+| `trail 0.4` | A smooth line behind the berry that is gone after 0.4 seconds. `trail 0.4 255 180 80` has its own colour, and `trail = 0` stops it |
+| `thick 12` | How wide the trail is at the berry. Without it, a bit less than the berry |
+
+Shadows and relief need a `light`, and `dark` in the game. Water shows and mirrors only what is on the layers
+behind it, so give it a high `layer`. The fourth number of its colour says how clear it is: `color 40 120 190 130`.
+
+What it costs on the same laptop, in a window as big as the screen (1920 x 1009): a lake over the lower part of the picture
+about 2.6 ms of each frame, and shadows and relief on almost everything about 2 ms. Working out the shadows of
+1,000 shapes for 16 lamps takes 0.3 ms:
+
+    cargo test --release -p boltberry --lib -- --ignored --nocapture speed_of_shadows
+
 ### Your own shaders
 
 A shader works out the colour of every pixel. Write `shader "wave.wgsl"` in a berry, or under `game` for
@@ -782,7 +833,7 @@ What professional 2D engines have and Boltberry does not have yet:
 
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
-- **Looks**: shadows, normal maps, water and trails.
+- **Looks**: shadows from the sun, lamps that shine in one direction, and things that swim in water.
 - **Playing**: touch screens, games for several players over the internet.
 - **Making games**: games for phones, the web, Mac and Linux.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
