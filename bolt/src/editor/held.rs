@@ -1,10 +1,11 @@
 //! The held game: a bar to go back in time, and the script next to the game to change it.
 
+use super::why_part::Why;
 use super::*;
 
 /// How high the bar at the bottom is.
-const HIGH: f32 = 38.0;
-const OLD_WAY: Color = [150, 152, 148, 190];
+pub(super) const HIGH: f32 = 38.0;
+pub(super) const OLD_WAY: Color = [150, 152, 148, 190];
 
 /// What is open while a game is held.
 pub(super) struct Held {
@@ -12,14 +13,17 @@ pub(super) struct Held {
     made: u32,
     pub script: bool,
     /// The bar is being dragged.
-    drags: bool,
+    pub drags: bool,
     /// The keys write into the script. Otherwise the arrow keys move the time.
     pub writes: bool,
+    pub why: Why,
+    /// The line of the answer that the mouse is over.
+    pub why_over: Option<usize>,
 }
 
 impl Default for Held {
     fn default() -> Self {
-        Self { made: 0, script: true, drags: false, writes: false }
+        Self { made: 0, script: true, drags: false, writes: false, why: Why::default(), why_over: None }
     }
 }
 
@@ -30,17 +34,18 @@ impl Editor {
             tables.clear(&mut engine.berries);
         }
         (self.held.drags, self.held.writes) = (false, false);
+        self.held.why = Why::closed_or_not(self.held.why.open);
     }
 
     /// Where the script of a held game is.
-    fn script_side(&self) -> Rect {
+    pub(super) fn script_side(&self) -> Rect {
         let size = self.ui.size;
         let wide = if self.held.script { (size.x * 0.36).clamp(300.0, 560.0) } else { 0.0 };
         Rect::new(size.x - wide, 0.0, wide, size.y - HIGH)
     }
 
     /// Where the picture of the held game is. It gets smaller, so the script hides nothing of it.
-    fn game_place(&self) -> Rect {
+    pub(super) fn game_place(&self) -> Rect {
         let size = self.ui.size;
         if !self.held.script {
             return Rect::new(0.0, 0.0, size.x, size.y);
@@ -51,7 +56,7 @@ impl Editor {
     }
 
     /// How the window shows the world, or with 1 what is fixed on the screen.
-    fn held_eye(&self, view: usize) -> Eye {
+    pub(super) fn held_eye(&self, view: usize) -> Eye {
         let (place, s) = (self.game_place(), self.ui.scale);
         let window = self.ui.size * s;
         let view = self.play.world.as_ref().unwrap().views(window)[view];
@@ -99,7 +104,9 @@ impl Editor {
 
         self.ui.begin(engine, dt);
         self.held_keys(engine);
+        self.ask_why(engine, dt);
         self.draw_ways();
+        self.draw_why(engine);
         if self.held.script {
             self.held_script();
         }
@@ -167,7 +174,9 @@ impl Editor {
             self.save();
         }
         if self.ui.press.is_some() {
-            self.held.writes = self.held.script && self.ui.pressed(self.script_side());
+            let mut side = self.script_side();
+            side.size.y -= self.why_high();
+            self.held.writes = self.held.script && self.ui.pressed(side);
         }
         if self.held.writes && engine.key_pressed(Key::Escape) {
             self.held.writes = false;
@@ -260,7 +269,11 @@ impl Editor {
             x += wide + 3.0;
         }
         self.ui.free();
-        self.code_area(Rect::new(side.at.x + 1.0, 30.0, side.size.x - 1.0, side.size.y - 30.0));
+        let why = self.why_high();
+        self.code_area(Rect::new(side.at.x + 1.0, 30.0, side.size.x - 1.0, side.size.y - 30.0 - why));
+        if why > 0.0 {
+            self.why_part(Rect::new(side.at.x + 1.0, side.end().y - why, side.size.x - 1.0, why));
+        }
     }
 
     /// The buttons and the slider at the bottom.
@@ -290,8 +303,14 @@ impl Editor {
             self.held.script = !on;
         }
 
+        let why = Rect::new(script.at.x - 72.0, y, 66.0, 21.0);
+        let asks = on && self.held.why.open;
+        if self.ui.sign_button(why, Some(Sign::Search), "Why?", if asks { Style::On } else { Style::Ghost }) {
+            (self.held.why.open, self.held.script) = (!asks, on || !asks);
+        }
+
         // The slider.
-        let line = Rect::new(GAP + 176.0, bar.at.y, script.at.x - GAP - 176.0 - 78.0, HIGH);
+        let line = Rect::new(GAP + 176.0, bar.at.y, why.at.x - GAP - 176.0 - 78.0, HIGH);
         let many = (end - first).max(1) as f32;
         let place = |frame: u64| line.at.x + (frame.max(first) - first) as f32 / many * line.size.x;
         let middle = line.middle().y;

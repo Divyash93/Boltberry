@@ -27,6 +27,7 @@ mod starters;
 mod tiles;
 mod timeline;
 mod ui;
+mod why_part;
 
 use crate::files::{Files, Loaded};
 use crate::play::{LOOK_AGAIN, Play};

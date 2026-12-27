@@ -160,6 +160,8 @@ pub type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 /// A game that is ready to be played.
 pub struct Loaded {
     pub program: Program,
+    /// The script files, in the order that the program knows them.
+    pub paths: Vec<PathBuf>,
     pub clips: Vec<Clip>,
     pub songs: Vec<Song>,
     pub pictures: Vec<Arc<Frames>>,
@@ -346,7 +348,7 @@ impl Files {
             });
             shaders.push(made.map_err(|e| Error { at: *at, message: format!("I can not use the shader {name}: {e}") })?);
         }
-        Ok(Loaded { program, clips, songs, pictures, rigs, films, shaders })
+        Ok(Loaded { program, paths: self.paths.clone(), clips, songs, pictures, rigs, films, shaders })
     }
 
     pub fn explain(&self, e: &Error) -> String {

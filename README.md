@@ -193,6 +193,9 @@ Good to know:
   Drag it back to before a jump, change a number in the script next to the game, and the same keys are
   played again. The grey line is the way the player went first, the green line is the way now. "Again"
   shows it as it happens, and "Go on" lets you play from that moment.
+- **Why?**: click a berry in a held game. Below the script you see what changed each of its values last:
+  the line of the script, or the physics, and how long ago. Click the line to open it, or the time to go
+  there. Without a berry you see which ones were removed just now, and by which line.
 - **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Game settings".
 
 | Do this | And this happens |

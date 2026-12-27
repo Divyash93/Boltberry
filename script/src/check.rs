@@ -59,6 +59,8 @@ pub enum Yes {
 
 #[derive(Clone, Debug)]
 pub enum Do {
+    /// What comes next is written here.
+    Here(At),
     Local(usize, Num),
     Me(usize, Num),
     Other(usize, Num),
@@ -596,10 +598,10 @@ impl Scope<'_> {
 
     fn lines(&mut self, lines: &[Line]) -> Result<Vec<Do>> {
         let outside = self.locals.len();
-        let done = lines.iter().map(|line| self.line(line)).collect();
+        let done = lines.iter().map(|line| Ok([Do::Here(line.at), self.line(line)?])).collect::<Result<Vec<_>>>();
         // Names made with `let` end with their block.
         self.locals.truncate(outside);
-        done
+        Ok(done?.into_iter().flatten().collect())
     }
 
     fn line(&mut self, line: &Line) -> Result<Do> {
@@ -849,7 +851,7 @@ fn side_by_side(lines: &[Do]) -> bool {
     lines.iter().all(|line| match line {
         Do::Local(_, n) | Do::Me(_, n) => num(n),
         Do::If(check, a, b) => yes(check) && side_by_side(a) && side_by_side(b),
-        Do::RemoveMe => true,
+        Do::RemoveMe | Do::Here(_) => true,
         _ => false,
     })
 }

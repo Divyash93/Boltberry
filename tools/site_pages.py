@@ -202,6 +202,7 @@ press Create.</p>
 <ul>
 <li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
 <li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the bottom to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
+<li><strong>A berry does something strange:</strong> <kbd>F6</kbd>, then click it. You see which line changed it. More under <a href="features.html#why-did-that-happen">Why did that happen?</a></li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):{plain("cargo run --release -p bolt -- games/catch check")}</li>
@@ -286,11 +287,11 @@ find.addEventListener("input", () => {
 
 def features():
     side = ["Scene and pieces", "Tile maps", "Draw", "Shader creator", "Characters with bones", "Physics", "Light and effects", "Levels and saving",
-            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed", "Go back in time"]
+            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed", "Go back in time", "Why did that happen?"]
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], *side[:13]], f"""
+    return [side[13], side[14], *side[:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -307,6 +308,17 @@ def features():
 levels and chance. The same things happen again exactly, to the last bit.</p>
 <p>It costs little: a copy of 200,000 berries takes 2 ms, twice in each second, and only while you play in the editor.
 Very big games keep less than a minute.</p>
+
+{h2(side[14])}
+{picture("why", "A held game with a frame around the player, and below the script the lines that changed it", "The player falls because of the physics, and it jumped because of line 93.")}
+<p>A berry is somewhere it should not be, or it is gone. You do not have to guess:</p>
+<ol>
+<li>Press <kbd>F6</kbd> while you play, then click the berry.</li>
+<li>Below the script you see what changed each of its values last: the line of the script, or the physics, and how long ago.</li>
+<li>Click the line to open it. Click the time to go to that moment.</li>
+</ol>
+<p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
+Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 {h2(side[0])}

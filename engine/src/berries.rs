@@ -417,7 +417,7 @@ impl Berries {
 
     /// Where a berry is in its table right now. None once it has been removed.
     pub fn row(&self, berry: Berry) -> Option<usize> {
-        let slot = &self.table(berry.kind).slots[berry.slot as usize];
+        let slot = self.table(berry.kind).slots.get(berry.slot as usize)?;
         (slot.life == berry.life).then_some(slot.row as usize)
     }
 

@@ -6,6 +6,7 @@ use crate::files::{Album, Film, Files, Loaded, Rig, Stamp};
 use crate::monitor::Monitor;
 use crate::rewind::{Input, Tape};
 use crate::show::Show;
+use crate::why::Watch;
 use crate::world::{Pictures, Sheet, World};
 use boltberry::*;
 use boltberry_script::{Happens, KEYS, Program};
@@ -20,10 +21,14 @@ pub const LOOK_AGAIN: f32 = 0.2;
 /// How long the editor may stand still to find out what comes after a change of the script.
 const LOOK_AHEAD: Duration = Duration::from_millis(500);
 
+/// How long the editor may stand still to find out why something happened.
+const LOOK_BACK: Duration = Duration::from_millis(250);
+
 /// A script and everything it needs. A game that is changed while it runs has several, one after
 /// the other.
 pub struct Version {
     pub program: Rc<Program>,
+    pub paths: Vec<PathBuf>,
     clips: Vec<Clip>,
     songs: Vec<Song>,
     pictures: Vec<Arc<Frames>>,
@@ -34,8 +39,8 @@ pub struct Version {
 
 impl From<Loaded> for Version {
     fn from(l: Loaded) -> Self {
-        let Loaded { program, clips, songs, pictures, rigs, films, shaders } = l;
-        Self { program: program.into(), clips, songs, pictures, rigs, films, shaders }
+        let Loaded { program, paths, clips, songs, pictures, rigs, films, shaders } = l;
+        Self { program: program.into(), paths, clips, songs, pictures, rigs, films, shaders }
     }
 }
 
@@ -43,7 +48,7 @@ impl From<Loaded> for Version {
 #[cfg(test)]
 pub fn version(program: Rc<Program>) -> Rc<Version> {
     let (clips, songs, pictures, rigs, films, shaders) = Default::default();
-    Rc::new(Version { program, clips, songs, pictures, rigs, films, shaders })
+    Rc::new(Version { program, paths: Vec::new(), clips, songs, pictures, rigs, films, shaders })
 }
 
 pub struct Play {
@@ -408,6 +413,58 @@ impl Play {
         // Before the first frame there is nothing to see.
         let first = (tape.first() + 1).min(tape.end());
         self.travel(engine, at.clamp(first, tape.end()), true);
+    }
+
+    /// Finds out why this berry is as it is now, or without one, who removed the others that were
+    /// here a moment ago. It looks back over at most so many `seconds`. Gives back also how far it looked.
+    pub fn why(&mut self, engine: &mut Engine, berry: Option<Berry>, seconds: f32) -> Option<(Watch, f32)> {
+        let (tape, version) = (self.tape.as_ref()?, self.version.clone()?);
+        let at = tape.at;
+        let mut place = tape.copy_before(at.checked_sub(1)?)?;
+        if !version.program.can_tell() {
+            return None;
+        }
+        let kinds = self.world.as_ref()?.kinds();
+        let info = berry.and_then(|b| kinds.iter().position(|k| *k == b.kind())).map(|i| &version.program.kinds[i]);
+        let begun = Instant::now();
+        let (mut all, mut end) = (Watch::new(berry), at);
+        loop {
+            let copy = self.tape.as_ref().unwrap().copy(place);
+            let (from, changed) = (copy.at, copy.changed);
+            if !Rc::ptr_eq(&copy.version, &version) {
+                break;
+            }
+            self.put_back(engine, place);
+            engine.berries.tidy();
+            let mut watch = Watch::new(berry);
+            watch.begin(&engine.berries);
+            self.world.as_mut().unwrap().watch(Some(watch));
+            for n in from..end {
+                engine.berries.tidy();
+                let input = self.tape.as_ref().unwrap().input(n).cloned();
+                self.world.as_mut().unwrap().next_watched(n);
+                self.run(engine, &input?, false);
+            }
+            all.add_older(self.world.as_mut().unwrap().watch(None).unwrap_or_default());
+            end = from;
+            let far = self.tape.as_ref().unwrap().seconds(end, at);
+            if place == 0 || changed || far > seconds || begun.elapsed() > LOOK_BACK || info.is_some_and(|i| all.is_done(i)) {
+                break;
+            }
+            place -= 1;
+        }
+        if let Some(info) = info {
+            all.find_glides(info);
+        }
+        // Back to where it was. What is in the tables now does not count any more.
+        self.drawn = true;
+        self.show_moment(engine, at);
+        Some((all, self.tape.as_ref().unwrap().seconds(end, at)))
+    }
+
+    /// The script that is shown now.
+    pub fn version(&self) -> Option<&Rc<Version>> {
+        self.version.as_ref()
     }
 
     /// Takes over a changed script. A held game shows at once what it changes.

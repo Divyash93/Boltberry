@@ -5,6 +5,7 @@ use crate::chase::{self, Chase};
 use crate::areas::Areas;
 use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
+use crate::why::{Cause, Watch};
 use boltberry::{
     ANGLE, Align, Berries, Blend, Body, Font, Frames, Kind, KindId, Letters, Look, Moves, Shape, TextureId, Vec2, View, Writing,
     X, Y, Z,
@@ -58,6 +59,8 @@ pub struct World {
     /// Where the mouse is on the screen, if it moved just now.
     mouse_at: Option<Vec2>,
     last_mouse: Vec2,
+    /// Somebody wants to know why something happens.
+    watch: Option<Box<Watch>>,
 }
 
 /// Where the shared values and columns are that the game itself fills in, if the scripts use them.
@@ -299,6 +302,7 @@ impl World {
             areas: Areas::new(random),
             mouse_at: None,
             last_mouse: Vec2::NAN,
+            watch: None,
             text_widths: Vec::new(),
             pairs: Vec::new(),
             me: Vec::new(),
@@ -321,6 +325,26 @@ impl World {
     /// About how many bytes a clone needs.
     pub fn weight(&self) -> usize {
         self.casts.iter().map(Cast::weight).sum::<usize>() + self.chases.iter().map(Chase::weight).sum::<usize>() + 4096
+    }
+
+    /// Writes down from now on what happens, or stops with that. Gives back what was written.
+    pub fn watch(&mut self, watch: Option<Watch>) -> Option<Watch> {
+        self.ctx.host.tells = watch.is_some();
+        std::mem::replace(&mut self.watch, watch.map(Box::new)).map(|w| *w)
+    }
+
+    /// The next step is this frame.
+    pub fn next_watched(&mut self, frame: u64) {
+        if let Some(watch) = &mut self.watch {
+            watch.frame = frame;
+        }
+    }
+
+    /// Whatever is different now was done by this.
+    fn saw(&mut self, berries: &Berries, cause: Cause) {
+        if let Some(watch) = &mut self.watch {
+            watch.look(berries, cause);
+        }
     }
 
     /// False before the first frame.
@@ -432,7 +456,9 @@ impl World {
             self.begin(berries);
         }
         self.stay_in_corners(berries);
+        self.saw(berries, Cause::Corner);
         menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, self.mouse_at.map(|m| [self.eye + m / self.zoom, m]));
+        self.saw(berries, Cause::Menu);
         self.mouse_at = None;
         if self.paused() {
             self.ctx.time -= dt;
@@ -440,24 +466,31 @@ impl World {
             let awake: Vec<bool> = self.program.kinds.iter().map(|k| k.always).collect();
             self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| awake[k]));
             glide::step(&self.program, &self.kinds, berries, dt, true);
+            self.saw(berries, Cause::Glide(None));
             self.travel(berries);
             self.stay_in_corners(berries);
+            self.saw(berries, Cause::Corner);
             return self.look(berries, dt);
         }
         self.run_all(berries, |_, happens| happens == Happens::Frame);
         glide::step(&self.program, &self.kinds, berries, dt, false);
+        self.saw(berries, Cause::Glide(None));
         for chase in &mut self.chases {
             chase.step(berries, dt);
         }
+        self.saw(berries, Cause::Chase);
         if self.bodies.iter().any(|b| matches!(b.moves, Moves::Free { .. })) {
             berries.physics(&self.bodies, self.program.game.gravity, dt);
         }
+        self.saw(berries, Cause::Physics);
         self.run_all(berries, |_, happens| matches!(happens, Happens::Touch(_)));
         self.travel(berries);
         self.stay_in_corners(berries);
+        self.saw(berries, Cause::Corner);
         self.animate(berries, dt);
         let views = self.views(self.window);
         self.pose(berries, dt, views, false);
+        self.saw(berries, Cause::Looks);
         self.look(berries, dt);
         self.come_near(berries);
     }
@@ -481,16 +514,18 @@ impl World {
         let tags: Vec<usize> =
             self.program.kinds.iter().map(|k| k.columns.iter().position(|c| c.0 == "area of").expect("always there")).collect();
         if far.any {
+            let mut gone = Vec::new();
             for (kind, tag) in self.kinds.iter().zip(&tags) {
-                let table = berries.table_mut(*kind);
+                let table = berries.table(*kind);
                 for row in 0..table.len() {
                     let place = Vec2::new(table.column(X)[row], table.column(Y)[row]);
                     // What walked over to the camera stays.
                     if !far.keeps(table.column(*tag)[row] as u32, place) {
-                        table.remove(row);
+                        gone.push((*kind, row));
                     }
                 }
             }
+            gone.into_iter().for_each(|(kind, row)| self.take_away(berries, kind, row, Cause::Far));
         }
         let random = self.ctx.host.random;
         for area in new {
@@ -561,14 +596,16 @@ impl World {
 
     /// Takes away everything of the old level and starts another one.
     fn enter(&mut self, berries: &mut Berries, level: usize) {
+        let mut gone = Vec::new();
         for (kind, stays) in self.kinds.iter().zip(&self.places.stays) {
-            let table = berries.table_mut(*kind);
+            let table = berries.table(*kind);
             for row in 0..table.len() {
                 if stays.is_none_or(|stays| table.column(stays)[row] == 0.0) {
-                    table.remove(row);
+                    gone.push((*kind, row));
                 }
             }
         }
+        gone.into_iter().for_each(|(kind, row)| self.take_away(berries, kind, row, Cause::Level));
         self.level = level;
         self.jump = true;
         self.areas.forget();
@@ -878,6 +915,10 @@ impl World {
             self.other.extend(table.pointers());
             block.changes_other.iter().for_each(|c| table.mark_moved(*c));
         }
+        if let Some(watch) = &self.watch {
+            let other = if let Happens::Touch(kind) = block.happens { Some(self.kinds[kind]) } else { None };
+            watch.ask(berries, &mut self.ctx, block.kind.map(|k| self.kinds[k]), other);
+        }
     }
 
     fn run(&mut self, berries: &mut Berries, block: usize, start: usize, end: usize) {
@@ -887,7 +928,24 @@ impl World {
         self.prepare(berries, block);
         // Safe: `prepare` just took the columns of this block's kind, and rows are inside it.
         unsafe { self.program.run(block, &mut self.ctx, &self.me, &self.other, start, end) };
+        self.hear();
         self.remove(berries, block);
+    }
+
+    /// Takes over what the block told.
+    fn hear(&mut self) {
+        if let Some(watch) = &mut self.watch {
+            watch.hear(&mut self.ctx);
+        }
+    }
+
+    fn take_away(&mut self, berries: &mut Berries, kind: KindId, row: usize, cause: Cause) {
+        if berries.table_mut(kind).remove(row)
+            && let Some(watch) = &mut self.watch
+        {
+            let place = self.kinds.iter().position(|k| *k == kind).expect("a kind of this world");
+            watch.removed(berries, &self.kinds, place, row, cause);
+        }
     }
 
     fn touch(&mut self, berries: &mut Berries, block: usize, kind: usize, other: usize) {
@@ -907,6 +965,7 @@ impl World {
                 }
                 // Safe: no rows are added until all pairs are done, so the columns stay put.
                 unsafe { self.program.run(block, &mut self.ctx, &self.me, &self.other, i, j) };
+                self.hear();
                 self.remove(berries, block);
             }
         }
@@ -915,18 +974,24 @@ impl World {
 
     fn remove(&mut self, berries: &mut Berries, block: usize) {
         let block = &self.program.blocks[block];
-        for (other, row) in self.ctx.host.removed.drain(..) {
-            let kind = match block.happens {
+        let (kind, happens) = (block.kind, block.happens);
+        let host = &mut self.ctx.host;
+        let [mut by, mut emptied_by] = [&mut host.removed_by, &mut host.emptied_by].map(|l| std::mem::take(l).into_iter());
+        let mut removed = std::mem::take(&mut host.removed);
+        for (other, row) in removed.drain(..) {
+            let kind = match happens {
                 Happens::Touch(kind) if other => kind,
-                _ => block.kind.expect("only berries can be removed"),
+                _ => kind.expect("only berries can be removed"),
             };
-            berries.table_mut(self.kinds[kind]).remove(row as usize);
+            self.take_away(berries, self.kinds[kind], row as usize, Cause::Line(by.next().unwrap_or_default()));
         }
-        for kind in self.ctx.host.emptied.drain(..) {
-            let table = berries.table_mut(self.kinds[kind]);
-            (0..table.len()).for_each(|row| {
-                table.remove(row);
-            });
+        // The list keeps its memory.
+        self.ctx.host.removed = removed;
+        for kind in std::mem::take(&mut self.ctx.host.emptied) {
+            let cause = Cause::Line(emptied_by.next().unwrap_or_default());
+            for row in 0..berries.table(self.kinds[kind]).len() {
+                self.take_away(berries, self.kinds[kind], row, cause);
+            }
         }
     }
 
@@ -936,6 +1001,8 @@ impl World {
         while !self.ctx.host.made.is_empty() || !self.ctx.host.maps.is_empty() || !self.ctx.host.ties.is_empty() {
             let before: Vec<usize> = self.kinds.iter().map(|k| berries.table(*k).len()).collect();
             let host = &mut self.ctx.host;
+            // Good enough for maps: they are nearly always the last thing that is said.
+            let line = host.line;
             total += host.made.len() + host.maps.iter().map(|m| self.program.maps[m.0].count()).sum::<usize>();
             if std::mem::take(&mut host.too_many) || total > MOST_MADE {
                 host.made.clear();
@@ -947,26 +1014,32 @@ impl World {
                 ));
                 return;
             }
-            for Made { kind, at } in host.made.drain(..) {
+            for Made { kind, at, by } in host.made.drain(..) {
                 let columns = self.program.kinds[kind].columns.len();
                 let row = berries.table_mut(self.kinds[kind]).add_values(&host.made_values[at..at + columns]);
                 if !self.program.ties.is_empty() {
                     self.knots.made(berries, self.kinds[kind], row);
+                }
+                if let Some(watch) = &mut self.watch {
+                    watch.made(berries, self.kinds[kind], row, by);
                 }
             }
             self.knots.tie(berries, &self.program, &self.kinds, &mut host.ties);
             host.made_values.clear();
             for (map, x, y) in host.maps.drain(..) {
                 for group in &self.program.maps[map].groups {
-                    let table = berries.table_mut(self.kinds[group.kind]);
                     let mut values: Vec<f32> = self.program.kinds[group.kind].columns.iter().map(|c| c.1).collect();
                     for [right, up, frame, row] in &group.places {
+                        let table = berries.table_mut(self.kinds[group.kind]);
                         (values[X], values[Y]) = (x + right, y + up);
                         if let Some(look) = group.look {
                             // Without animate, the picture stays.
                             look.into_iter().zip([*frame, *row, 0.0]).for_each(|(c, v)| values[c] = v);
                         }
-                        table.add_values(&values);
+                        let new = table.add_values(&values);
+                        if let Some(watch) = &mut self.watch {
+                            watch.made(berries, self.kinds[group.kind], new, line);
+                        }
                     }
                 }
             }

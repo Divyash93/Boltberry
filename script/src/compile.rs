@@ -17,6 +17,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use std::cell::OnceCell;
 use std::fmt::Write;
 use std::mem::offset_of;
 use std::ops::Range;
@@ -82,6 +83,29 @@ pub struct Host {
     texts: Vec<Vec<Words>>,
     /// The shared value with the language.
     language: Option<usize>,
+    /// Slower machine code runs, which says in which line it is and what it changes. The values
+    /// become exactly the same.
+    pub tells: bool,
+    /// The line that runs now, if it tells.
+    pub line: At,
+    /// Where every entry of `removed` and then of `emptied` was written, if it tells.
+    pub removed_by: Vec<At>,
+    pub emptied_by: Vec<At>,
+    /// Which rows are asked about: of this berry's kind, and of the one it touches.
+    pub asks: [Option<usize>; 2],
+    /// Every change of those rows.
+    pub told: Vec<Told>,
+}
+
+/// A line of a script changed a value of a berry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Told {
+    pub at: At,
+    /// Of the berry that is touched.
+    pub other: bool,
+    pub column: usize,
+    pub old: f32,
+    pub new: f32,
 }
 
 impl Host {
@@ -129,6 +153,8 @@ pub struct Ray {
 pub struct Made {
     pub kind: usize,
     pub at: usize,
+    /// The line that made it, if the code tells.
+    pub by: At,
 }
 
 impl Ctx {
@@ -158,6 +184,12 @@ impl Ctx {
             first_values: program.kinds.iter().map(|k| k.columns.iter().map(|c| c.1).collect()).collect(),
             texts: program.texts.clone(),
             language: program.find("language now"),
+            tells: false,
+            line: At::default(),
+            removed_by: Vec::new(),
+            emptied_by: Vec::new(),
+            asks: [None; 2],
+            told: Vec::new(),
         };
         let none = std::ptr::null_mut();
         Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host })
@@ -165,7 +197,22 @@ impl Ctx {
 }
 
 unsafe extern "C" fn host_remove(ctx: *mut Ctx, other: u32, row: u64) {
-    unsafe { (*ctx).host.removed.push((other != 0, row as u32)) }
+    let host = unsafe { &mut (*ctx).host };
+    host.removed.push((other != 0, row as u32));
+    if host.tells {
+        host.removed_by.push(host.line);
+    }
+}
+
+unsafe extern "C" fn host_here(ctx: *mut Ctx, file: u32, line: u32) {
+    unsafe { (*ctx).host.line = At { file: file as usize, line: line as usize } }
+}
+
+unsafe extern "C" fn host_told(ctx: *mut Ctx, other: u32, column: u32, row: u64, old: f32, new: f32) {
+    let host = unsafe { &mut (*ctx).host };
+    if host.asks[other as usize] == Some(row as usize) && old.to_bits() != new.to_bits() {
+        host.told.push(Told { at: host.line, other: other != 0, column: column as usize, old, new });
+    }
 }
 
 /// Removes some of 4 rows: bit 0 stands for `row`, bit 1 for the next one.
@@ -175,7 +222,11 @@ unsafe extern "C" fn host_remove_four(ctx: *mut Ctx, row: u64, bits: u32) {
 }
 
 unsafe extern "C" fn host_remove_all(ctx: *mut Ctx, kind: u32) {
-    unsafe { (*ctx).host.emptied.push(kind as usize) }
+    let host = unsafe { &mut (*ctx).host };
+    host.emptied.push(kind as usize);
+    if host.tells {
+        host.emptied_by.push(host.line);
+    }
 }
 
 /// Gives back a place where the script can write the new berry's values.
@@ -188,7 +239,7 @@ unsafe extern "C" fn host_make(ctx: *mut Ctx, kind: u32) -> *mut f32 {
         host.made_values.truncate(last.at);
     }
     let at = host.made_values.len();
-    host.made.push(Made { kind: kind as usize, at });
+    host.made.push(Made { kind: kind as usize, at, by: host.line });
     host.made_values.extend_from_slice(&host.first_values[kind as usize]);
     unsafe { host.made_values.as_mut_ptr().add(at) }
 }
@@ -321,14 +372,23 @@ pub struct Program {
     /// The kinds that each `ray( )` looks for.
     pub rays: Vec<Vec<usize>>,
     texts: Vec<Vec<Words>>,
+    functions: Machine,
+    /// The same, but it says what it does. Only made when somebody asks.
+    telling: OnceCell<Option<Machine>>,
+    /// What all of this was made of.
+    files: Vec<String>,
+}
+
+/// The machine code of all blocks.
+struct Machine {
     functions: Vec<Compiled>,
     /// Owns the machine code. Only None while it is being dropped.
     module: Option<JITModule>,
 }
 
-impl Drop for Program {
+impl Drop for Machine {
     fn drop(&mut self) {
-        // Safe: the functions are private to this program and never leave it.
+        // Safe: the functions are private to the program and never leave it.
         unsafe { self.module.take().unwrap().free_memory() }
     }
 }
@@ -336,15 +396,23 @@ impl Drop for Program {
 impl Program {
     /// Compiles all files of a game together.
     pub fn new(files: &[impl AsRef<str>]) -> Result<Self, Error> {
-        let mut parts = Vec::new();
-        for (i, text) in files.iter().enumerate() {
-            parts.extend(read(i, text.as_ref())?);
-        }
-        let checked = check(&parts)?;
-        let (module, functions) = compile(&checked)
+        let checked = check_all(files)?;
+        let functions = compile(&checked, false)
             .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
+        let files = files.iter().map(|f| f.as_ref().to_string()).collect();
         let Checked { game, shared, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, .. } = checked;
-        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, texts, functions, module: Some(module) })
+        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, texts, functions, telling: OnceCell::new(), files })
+    }
+
+    /// Makes the code for [`Host::tells`] ready. False if that is not possible.
+    pub fn can_tell(&self) -> bool {
+        let make = || compile(&check_all(&self.files).ok()?, true).ok();
+        self.telling.get_or_init(make).is_some()
+    }
+
+    /// The words of a line, without the space around them.
+    pub fn line(&self, at: At) -> &str {
+        self.files.get(at.file).and_then(|f| f.lines().nth(at.line.checked_sub(1)?)).unwrap_or("").trim()
     }
 
     /// The place of a shared value, if the game uses it.
@@ -371,14 +439,25 @@ impl Program {
         ctx.peeks = ctx.host.peeks.as_ptr();
         ctx.counts = ctx.host.counts.as_ptr();
         ctx.keys = ctx.host.keys.as_ptr();
+        let telling = self.telling.get().and_then(Option::as_ref).filter(|_| ctx.host.tells);
         unsafe {
-            self.functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
+            telling.unwrap_or(&self.functions).functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
         }
     }
 }
 
+fn check_all(files: &[impl AsRef<str>]) -> Result<Checked, Error> {
+    let mut parts = Vec::new();
+    for (i, text) in files.iter().enumerate() {
+        parts.extend(read(i, text.as_ref())?);
+    }
+    check(&parts)
+}
+
 #[derive(Clone, Copy)]
 struct HostIds<T> {
+    here: T,
+    told: T,
     remove: T,
     remove_four: T,
     remove_all: T,
@@ -396,7 +475,7 @@ struct HostIds<T> {
     random: T,
 }
 
-fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
+fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
     let mut flags = settings::builder();
     for (name, value) in [
         ("opt_level", "speed"),
@@ -410,6 +489,8 @@ fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    builder.symbol("here", host_here as *const u8);
+    builder.symbol("told", host_told as *const u8);
     builder.symbol("remove", host_remove as *const u8);
     builder.symbol("remove_four", host_remove_four as *const u8);
     builder.symbol("remove_all", host_remove_all as *const u8);
@@ -435,6 +516,8 @@ fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
         module.declare_function(name, Linkage::Import, &signature).map_err(|e| e.to_string())
     };
     let host = HostIds {
+        here: import("here", &[I32, I32], None)?,
+        told: import("told", &[I32, I32, I64, F32, F32], None)?,
         remove: import("remove", &[I32, I64], None)?,
         remove_four: import("remove_four", &[I64, I32], None)?,
         remove_all: import("remove_all", &[I32], None)?,
@@ -461,7 +544,9 @@ fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
             .declare_function(&format!("block{i}"), Linkage::Local, &context.func.signature)
             .map_err(|e| e.to_string())?;
         let b = FunctionBuilder::new(&mut context.func, &mut builder_context);
-        write_block(b, &mut module, host, block, code);
+        // Only one berry after the other can tell something.
+        let block = &Block { wide: block.wide && !tells, ..block.clone() };
+        write_block(b, &mut module, host, block, code, tells);
         module.define_function(id, &mut context).map_err(|e| format!("{e:?}"))?;
         module.clear_context(&mut context);
         ids.push(id);
@@ -475,7 +560,7 @@ fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
             unsafe { std::mem::transmute::<*const u8, Compiled>(code) }
         })
         .collect();
-    Ok((module, functions))
+    Ok(Machine { functions, module: Some(module) })
 }
 
 /// Values that stay the same during a block, read once before the loop.
@@ -497,6 +582,8 @@ struct Writer<'a> {
     me: Vec<(usize, Value)>,
     other: Vec<(usize, Value)>,
     fixed: Fixed,
+    /// Says where it is and what it changes.
+    tells: bool,
     wide: bool,
     /// Wide only: which of the 4 berries are inside the current `if`. None means all.
     mask: Option<Value>,
@@ -564,7 +651,7 @@ fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(us
                 num(pitch, visit, keys);
             }
             Do::Music(_, volume) => num(volume, visit, keys),
-            Do::RemoveMe | Do::RemoveOther | Do::RemoveAll(_) | Do::StopMusic | Do::Go(_) => {}
+            Do::Here(_) | Do::RemoveMe | Do::RemoveOther | Do::RemoveAll(_) | Do::StopMusic | Do::Go(_) => {}
         }
     }
 }
@@ -575,6 +662,7 @@ fn write_block(
     host: HostIds<FuncId>,
     block: &Block,
     code: &Code,
+    tells: bool,
 ) {
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -582,6 +670,8 @@ fn write_block(
     let &[ctx, me, other, start, end] = b.block_params(entry) else { unreachable!() };
     let mut link = |id| module.declare_func_in_func(id, b.func);
     let host = HostIds {
+        here: link(host.here),
+        told: link(host.told),
         remove: link(host.remove),
         remove_four: link(host.remove_four),
         remove_all: link(host.remove_all),
@@ -657,6 +747,7 @@ fn write_block(
         me,
         other,
         fixed,
+        tells,
         wide: false,
         mask: None,
         row: start,
@@ -774,20 +865,40 @@ impl Writer<'_> {
         }
     }
 
+    fn tell(&mut self, other: bool, column: usize, old: Value, new: Value) {
+        let row = if other { self.other_row } else { self.row };
+        let [other, column] = [other as usize, column].map(|n| self.b.ins().iconst(I32, n as i64));
+        self.b.ins().call(self.host.told, &[self.ctx, other, column, row, old, new]);
+    }
+
     fn line(&mut self, line: &Do) {
         let trusted = MemFlagsData::trusted();
         match line {
+            Do::Here(at) if self.tells => {
+                let [file, line] = [at.file, at.line].map(|n| self.b.ins().iconst(I32, n as i64));
+                self.b.ins().call(self.host.here, &[self.ctx, file, line]);
+            }
+            Do::Here(_) => {}
             Do::Local(i, n) => {
                 let value = self.num(n);
                 self.set(self.locals[*i], value);
             }
             Do::Me(c, n) => {
                 let value = self.num(n);
-                self.set(find(&self.mine, *c), value);
+                let variable = find(&self.mine, *c);
+                if self.tells {
+                    let old = self.b.use_var(variable);
+                    self.tell(false, *c, old, value);
+                }
+                self.set(variable, value);
             }
             Do::Other(c, n) => {
                 let value = self.num(n);
                 let to = self.address(find(&self.other, *c), self.other_row);
+                if self.tells {
+                    let old = self.b.ins().load(F32, trusted, to, 0);
+                    self.tell(true, *c, old, value);
+                }
                 self.b.ins().store(trusted, value, to, 0);
             }
             Do::Shared(i, n) => {
