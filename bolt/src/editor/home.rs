@@ -372,6 +372,11 @@ impl Editor {
         if self.ui.row(Rect::new(8.0, top + 25.0, MENU - 17.0, 22.0), Some(Sign::Folder), "Games folder", false) {
             show_folder(&self.base);
         }
+        if self.ui.row(Rect::new(8.0, top + 50.0, MENU - 17.0, 22.0), Some(Sign::File), "Licences", false)
+            && let Err(e) = crate::pack::show_licences()
+        {
+            self.message = e;
+        }
         let end = size.y - 28.0;
         self.ui.lines("You can also drop the folder of a game into this window.", 16.0, end - 26.0, TINY, MENU - 32.0, FAINT);
     }

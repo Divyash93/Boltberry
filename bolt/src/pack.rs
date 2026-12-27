@@ -15,6 +15,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const MARK: &[u8; 16] = b"BOLTBERRY GAME 1";
+/// Stands at the end of the editor that people download. It has no black window, like a finished
+/// game, but no game is missing in it.
+const EDITOR: &[u8; 16] = b"BOLTBERRY EDITOR";
 /// Length, check number and mark.
 const END: usize = 32;
 
@@ -74,14 +77,17 @@ impl Pack {
 
     /// Looks for a game at the end of a program. None if there never was one.
     fn find(file: &mut (impl Read + Seek)) -> Option<Result<Self, String>> {
-        let damaged = || Some(Err("This game file is damaged. Please copy or download it again.".to_string()));
+        let damaged = || Some(Err("This file is damaged. Please copy or download it again.".to_string()));
         let size = file.seek(SeekFrom::End(0)).ok()?;
         let mut end = [0; END];
         let start = size.checked_sub(END as u64)?;
         file.seek(SeekFrom::Start(start)).ok()?;
         file.read_exact(&mut end).ok()?;
         if end[16..] != *MARK {
-            // Only finished games start without a black window. If it is one, its end was cut off.
+            if is_editor(file) {
+                return None;
+            }
+            // Only finished games and that editor have no black window. So the end was cut off.
             let mut head = vec![0; 4096.min(size as usize)];
             file.seek(SeekFrom::Start(0)).ok()?;
             file.read_exact(&mut head).ok()?;
@@ -160,7 +166,10 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     if to.exists() && !std::fs::File::open(&to).is_ok_and(|mut f| Pack::find(&mut f).is_some()) {
         return Err(format!("{} is something else and not a Boltberry game, so I leave it alone. Choose another name", to.display()));
     }
-    let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("I can not read myself: {e}"))?;
+    let mut own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("I can not read myself: {e}"))?;
+    if own.ends_with(EDITOR) {
+        own.truncate(own.len() - EDITOR.len());
+    }
     let icon = std::fs::read(Files::folder(place).join("icon.png")).ok();
     let icon = icon.map(|bytes| Picture::from_png(&bytes).map_err(|e| format!("I can not use icon.png: {e}"))).transpose()?;
     // First into another file, so a finished game is never half written.
@@ -174,7 +183,14 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     done.map(|_| to)
 }
 
-fn write_game(mut program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, to: &Path) -> Result<(), String> {
+fn write_game(program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, to: &Path) -> Result<(), String> {
+    let mut program = with_window(program, icon, to)?;
+    program.extend(pack.bytes());
+    std::fs::write(to, program).map_err(|e| format!("I can not write {}: {e}", to.display()))
+}
+
+/// The same program without a black window, and with this icon. Uses the file `to` on the way.
+fn with_window(mut program: Vec<u8>, icon: Option<&Picture>, to: &Path) -> Result<Vec<u8>, String> {
     let wrong = |e: std::io::Error| format!("I can not write {}: {e}", to.display());
     let window = window_place(&program).ok_or("This is not a Windows program")?;
     program[window] = WINDOW;
@@ -184,12 +200,45 @@ fn write_game(mut program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, to: &Pa
         icon::put_into(to, icon).map_err(wrong)?;
         program = std::fs::read(to).map_err(wrong)?;
     }
-    program.extend(pack.bytes());
-    std::fs::write(to, program).map_err(wrong)
+    Ok(program)
 }
 
-/// Shows a message in a small window, for games that have no black one.
-fn say(title: &str, message: &str) {
+/// The licence texts of everything in this program. They must be in every copy of it, so they are
+/// also in every finished game.
+const LICENCES: &str = include_str!("../../LICENCES.txt");
+
+/// Opens the licence texts, in the program that Windows uses for texts.
+pub fn show_licences() -> Result<(), String> {
+    let file = std::env::temp_dir().join("Boltberry licences.txt");
+    std::fs::write(&file, LICENCES).map_err(|e| format!("I can not write {}: {e}", file.display()))?;
+    crate::editor::show_folder(&file);
+    Ok(())
+}
+
+/// Makes the program for people who only want to download it: without a black window, and with an
+/// icon. A double click on it opens the editor.
+pub fn release(to: &Path, icon: &Path) -> Result<(), String> {
+    let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("I can not read myself: {e}"))?;
+    let icon = std::fs::read(icon).map_err(|e| format!("I can not read {}: {e}", icon.display()))?;
+    let icon = Picture::from_png(&icon).map_err(|e| e.to_string())?;
+    let mut program = with_window(own, Some(&icon), to)?;
+    program.extend(EDITOR);
+    std::fs::write(to, program).map_err(|e| format!("I can not write {}: {e}", to.display()))
+}
+
+fn is_editor(file: &mut (impl Read + Seek)) -> bool {
+    let mut end = [0; EDITOR.len()];
+    file.seek(SeekFrom::End(-(EDITOR.len() as i64))).and_then(|_| file.read_exact(&mut end)).is_ok() && end == *EDITOR
+}
+
+/// The folder of this program, if it is one that was made by [`release`].
+pub fn released() -> Option<PathBuf> {
+    let place = std::env::current_exe().ok()?;
+    is_editor(&mut std::fs::File::open(&place).ok()?).then(|| place.parent().map(Path::to_path_buf))?
+}
+
+/// Shows a message in a small window, for programs that have no black one.
+pub fn say(title: &str, message: &str) {
     rfd::MessageDialog::new().set_title(title).set_description(message).set_level(rfd::MessageLevel::Error).show();
 }
 
@@ -197,6 +246,12 @@ fn say(title: &str, message: &str) {
 pub fn play_own() -> bool {
     let file = std::env::current_exe().and_then(std::fs::File::open);
     let Some(found) = file.ok().and_then(|mut f| Pack::find(&mut f)) else { return false };
+    if std::env::args().nth(1).is_some_and(|word| word == "licences") {
+        if let Err(e) = show_licences() {
+            say("Licences", &e);
+        }
+        return true;
+    }
     std::panic::set_hook(Box::new(|e| say("The game stopped", &format!("Something went wrong in the engine.\n\n{e}"))));
     if let Err(e) = found.and_then(play) {
         say("The game can not go on", &e);
@@ -367,6 +422,11 @@ mod tests {
     fn normal_programs_have_no_game() {
         assert!(find(&program(3)).is_none());
         assert!(find(b"").is_none() && find(&[0; 40]).is_none());
+        // The editor that people download has no black window too, but it is not a broken game.
+        let editor = [&program(WINDOW)[..], EDITOR].concat();
+        assert!(find(&editor).is_none() && is_editor(&mut Cursor::new(&editor)));
+        assert!(find(&editor[..editor.len() - 1]).unwrap().is_err());
+        assert!(!is_editor(&mut Cursor::new(program(3))) && !is_editor(&mut Cursor::new([0; 3])));
         // Its place for the kind of window lies outside.
         let mut strange = program(3);
         strange[0x3C..0x40].copy_from_slice(&u32::MAX.to_le_bytes());

@@ -34,6 +34,7 @@ use boltberry::*;
 use boltberry_script::{Part, Program, Scene, parts};
 use code::Code;
 use draft::Draft;
+pub use home::show_folder;
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
@@ -175,9 +176,11 @@ impl Editor {
         let mut play = Play::nothing(place.clone().unwrap_or_default());
         play.title_end = " - playing. Esc goes back to the editor";
         let parent = place.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
-        let usual = PathBuf::from("games");
+        // The program that people download keeps the games next to itself, wherever it is started from.
+        let usual = crate::pack::released().map_or("games".into(), |folder| folder.join("games"));
         let base = parent.filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| {
-            if place.is_none() && usual.is_dir() { usual } else { PathBuf::from(".") }
+            let ready = usual.is_dir() || usual.is_absolute() && std::fs::create_dir_all(&usual).is_ok();
+            if place.is_none() && ready { usual } else { PathBuf::from(".") }
         });
         Self {
             play,

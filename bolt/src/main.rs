@@ -4,8 +4,11 @@
 //!
 //! Change a script and save it while the game runs: the game changes at once.
 //! Add the word `edit` to open the editor. Without a game, it shows all games and makes new ones.
+//! Without any word, the editor opens too, so a double click is enough.
 //! Add the word `export` to make one .exe for friends. A name for it can follow.
 //! Add the word `check` to look for mistakes without playing, and to see how each part runs.
+//! The word `licences` shows the licences of everything in the program. Finished games know it too.
+//! `release Boltberry.exe icon.png` makes the program that people download.
 
 mod actors;
 mod chase;
@@ -54,10 +57,29 @@ fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let mut said = |word: &str| words.iter().position(|w| w == word).map(|i| words.remove(i)).is_some();
     let (only_check, edit, export) = (said("check"), said("edit"), said("export"));
-    if edit {
+    if edit || words.is_empty() && !only_check && !export {
+        let released = pack::released().is_some();
+        if released {
+            std::panic::set_hook(Box::new(|e| pack::say("The editor stopped", &format!("Something went wrong.\n\n{e}"))));
+        }
         let title = "Boltberry editor".into();
         let config = Config { title, width: 1280, height: 800, maximized: true, dark: true, ..Default::default() };
         if let Err(e) = run(config, Editor::new(words.first().map(PathBuf::from))) {
+            println!("\n{e}\n");
+            if released {
+                pack::say("The editor can not start", &e);
+            }
+            std::process::exit(1);
+        }
+        return;
+    }
+    let made = match &words[..] {
+        [word] if word == "licences" => Some(pack::show_licences()),
+        [word, to, icon] if word == "release" => Some(pack::release(to.as_ref(), icon.as_ref())),
+        _ => None,
+    };
+    if let Some(done) = made {
+        if let Err(e) = done {
             println!("\n{e}\n");
             std::process::exit(1);
         }
