@@ -184,7 +184,7 @@ impl Editor {
         screen.area = Some([at.x, at.y, size.x, size.y]);
         screen.unit = eye.zoom;
         engine.eye.screen = screen;
-        engine.eye.over = self.tables.as_ref().unwrap().all().chain([self.stage.as_ref().unwrap().marks()]).collect();
+        engine.eye.over = self.tables.as_ref().unwrap().all().chain([self.stage.as_ref().unwrap().marks()]).chain(self.play.world.iter().flat_map(|w| w.clear())).collect();
     }
 
     pub(super) fn screen_part(&mut self, f: &mut Flow, part: Option<&Part>) {

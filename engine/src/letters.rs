@@ -56,6 +56,8 @@ pub struct View {
     pub width: f32,
     /// Size of the window in pixels.
     pub window: Vec2,
+    /// How many degrees the camera is turned.
+    pub angle: f32,
 }
 
 /// A painted letter. All numbers are pixels.
@@ -274,7 +276,7 @@ mod tests {
         (places.collect(), table.looks().to_vec())
     }
 
-    const VIEW: View = View { center: Vec2::ZERO, width: 960.0, window: Vec2::new(1920.0, 1280.0) };
+    const VIEW: View = View { center: Vec2::ZERO, width: 960.0, window: Vec2::new(1920.0, 1280.0), angle: 0.0 };
 
     fn writing(text: &str) -> Writing<'_> {
         let place = Vec2::new(10.3, -7.7);

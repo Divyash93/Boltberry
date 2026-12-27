@@ -16,8 +16,8 @@ fn next(choices: &[Choice], from: usize, way: Vec2) -> Option<usize> {
     (0..choices.len()).filter_map(|i| Some((i, rate(i)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|b| b.0)
 }
 
-/// `mouse` is set when the mouse moved: its place in the world, and on the screen.
-pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[u8], mouse: Option<[Vec2; 2]>) {
+/// `mouse` is set when the mouse moved: its place in the world, and on the screen. `eye` is where the camera is.
+pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[u8], mouse: Option<[Vec2; 2]>, eye: Vec2) {
     if !program.kinds.iter().any(|k| k.choice) {
         return;
     }
@@ -56,7 +56,8 @@ pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[
     }
     if let Some(mouse) = mouse {
         let over = |c: &Choice| {
-            let mouse = mouse[program.kinds[c.0].fixed as usize];
+            let info = &program.kinds[c.0];
+            let mouse = mouse[info.fixed as usize] - Vec2::from(info.drift(eye.into()));
             (mouse - c.2).abs().cmple(c.3).all()
         };
         new = choices.iter().position(over).unwrap_or(new);

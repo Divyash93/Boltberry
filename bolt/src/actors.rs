@@ -29,6 +29,7 @@ struct Actor {
 pub struct Cast {
     pub kind: KindId,
     fixed: bool,
+    parallax: Vec2,
     puppet: Puppet,
     scale: Vec2,
     skin: Option<String>,
@@ -58,6 +59,7 @@ pub fn find(program: &Program, kinds: &[KindId], puppets: &[Puppet]) -> Vec<Cast
         Some(Cast {
             kind: kinds[i],
             fixed: k.fixed,
+            parallax: k.parallax.into(),
             scale: Vec2::from(k.size) / puppet.rig.size,
             skin: k.skin.clone(),
             flip: column("flip"),
@@ -177,8 +179,9 @@ impl Cast {
             c.set_speed(if speed.is_finite() { speed } else { 1.0 });
             c.update(dt);
 
-            let away = (at - view.center).abs() - far;
-            if away.x > view.width * 0.5 || away.y > view.width {
+            let away = (at - view.center * self.parallax).abs() - far;
+            // A turned camera sees farther to the sides.
+            if away.x > view.width * if view.angle == 0.0 { 0.5 } else { 1.0 } || away.y > view.width {
                 continue;
             }
             let begin = self.triangles.vertices.len();

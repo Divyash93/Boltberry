@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -128,6 +128,18 @@ box, a capsule or, in a script, your own corners.</p>
 </ul>
 <p>Every one of them is also a word of the script, so a game can change it while it runs. What you do not use costs no time.</p>
 <p><a href="script.html#particles-light-and-screen-effects">The commands</a></p>
+
+<h2 id="backgrounds-and-camera">Backgrounds and camera</h2>
+<figure><a href="pics/hills.webp"><img src="pics/hills.webp" width="1600" height="841" alt="A player jumps in front of two rows of hills, clouds and the sun" loading=lazy></a><figcaption>The hills far away move slower than those that are near. Each layer is one or two berries, drawn again and again.</figcaption></figure>
+<ol>
+<li>Choose the berry of the background. On the right under Body, write a number at <strong>Parallax</strong>: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
+<li>Press <strong>Without an end</strong>, and it is there to the left and right as far as the player walks.</li>
+<li>Open Game settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
+fitting all of them in, and going from screen to screen.</li>
+</ol>
+<p>In a script the camera can also turn, and glide closer: <code>glide camera.zoom to 2 in 0.5</code>. With <strong>Always clear</strong>, the screen effects
+leave a berry alone, so a score stays sharp.</p>
+<p><a href="script.html#backgrounds">The commands</a></p><p><a href="script.html#camera">The camera</a></p>
 
 <h2 id="levels-and-saving">Levels and saving</h2>
 <p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under

@@ -33,7 +33,7 @@ mod sprites;
 mod touch;
 mod video;
 
-pub use berries::{ANGLE, Berries, Berry, Kind, KindId, OWN, Table, X, Y, Z};
+pub use berries::{ANGLE, Berries, Berry, Far, Kind, KindId, OWN, Table, X, Y, Z};
 pub use camera::Camera;
 pub use effects::{Burst, Effect, Effects};
 pub use eye::Sight;

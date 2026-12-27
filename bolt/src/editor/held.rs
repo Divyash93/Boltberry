@@ -62,7 +62,15 @@ impl Editor {
         let view = self.play.world.as_ref().unwrap().views(window)[view];
         let zoom = place.size.x * s / view.width;
         let off = (place.middle() * s - window * 0.5) * Vec2::new(1.0, -1.0);
-        Eye { zoom, center: view.center - off / zoom, window }
+        let way = Vec2::from_angle(view.angle.to_radians()).rotate(off / zoom);
+        Eye { zoom, center: view.center - way, window, angle: view.angle }
+    }
+
+    /// The same for one kind of berry. A far layer is seen at another place.
+    pub(super) fn held_eye_of(&self, info: &boltberry_script::KindInfo) -> Eye {
+        let eye = self.held_eye(info.fixed as usize);
+        let camera = self.play.world.as_ref().unwrap().views(Vec2::ONE)[0].center;
+        Eye { center: eye.center - Vec2::from(info.drift(camera.into())), ..eye }
     }
 
     /// Opens the script where the berry stands that the game is about.
@@ -125,10 +133,12 @@ impl Editor {
         self.tables.as_ref().unwrap().clear(&mut engine.berries);
         if self.play.holds() {
             let eyes = [0, 1].map(|i| self.held_eye(i));
-            [engine.camera, engine.screen] = eyes.map(|e| Camera::flat(e.center, e.window / e.zoom));
+            [engine.camera, engine.screen] = eyes.map(|e| e.camera());
+            // The far layers stay where they are in the game.
+            engine.camera.middle = self.play.world.as_ref().unwrap().views(Vec2::ONE)[0].center;
             let tables = self.tables.as_mut().unwrap();
             self.ui.draw(engine, tables, eyes[1]);
-            engine.eye.over = tables.all().collect();
+            engine.eye.over = tables.all().chain(self.play.world.iter().flat_map(|w| w.clear())).collect();
             // The screen effects shrink together with the game.
             let (place, s) = (self.game_place(), self.ui.scale);
             engine.eye.screen.area = Some([place.at.x * s, place.at.y * s, place.size.x * s, place.size.y * s]);
@@ -205,7 +215,7 @@ impl Editor {
         let Some(tape) = self.play.tape() else { return };
         let window = self.ui.size;
         let (eye, s) = (self.held_eye(0), self.ui.scale);
-        let on_screen = |p: Vec2| ((p - eye.center) * eye.zoom * Vec2::new(1.0, -1.0) + eye.window * 0.5) / s;
+        let on_screen = |p: Vec2| eye.pixel(p) / s;
         let at = tape.at;
         // A few seconds are enough, and more would hide the game.
         let most = (240, 240);

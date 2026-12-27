@@ -28,6 +28,46 @@ fn done(how: f32, t: f32) -> f32 {
     }
 }
 
+/// Moves one value on. A script may say the same in every frame. That does not begin again.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn one(value: &mut f32, goal: &mut f32, seconds: f32, how: f32, from: &mut f32, to: &mut f32, over: &mut f32, all: &mut f32, dt: f32) {
+    if !goal.is_nan() {
+        if if *all == 0.0 { *value != *goal } else { *to != *goal } {
+            (*from, *to, *over, *all) = (*value, *goal, 0.0, seconds.max(0.0001));
+        }
+        *goal = f32::NAN;
+    }
+    if *all == 0.0 {
+        return;
+    }
+    *over += dt;
+    let t = *over / *all;
+    if t < 1.0 {
+        *value = *from + (*to - *from) * done(how, t);
+    } else {
+        (*value, *all) = (*to, 0.0);
+    }
+}
+
+/// Values of the whole game, like how close the camera is.
+pub fn step_shared(program: &Program, shared: &mut [f32], dt: f32) {
+    for (value, first) in &program.game.glides {
+        let places: [usize; GLIDE.len() + 1] = std::array::from_fn(|i| if i == 0 { *value } else { first + i - 1 });
+        let [value, goal, seconds, how, from, to, over, all] = shared.get_disjoint_mut(places).expect("different places");
+        one(value, goal, *seconds, *how, from, to, over, all, dt);
+    }
+}
+
+/// The whole game begins again, so nothing glides.
+pub fn stop_shared(program: &Program, shared: &mut [f32]) {
+    for (_, first) in &program.game.glides {
+        for (i, (_, value)) in GLIDE.iter().enumerate() {
+            shared[first + i] = *value;
+        }
+    }
+}
+
 /// Moves all values that glide on. In a pause only those of berries that go on in it.
 pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, dt: f32, paused: bool) {
     for (info, kind) in program.kinds.iter().zip(kinds) {
@@ -44,23 +84,7 @@ pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, dt: f32,
             let places: [usize; GLIDE.len() + 1] = std::array::from_fn(|i| if i == 0 { *column } else { first + i - 1 });
             let [value, goal, seconds, how, from, to, over, all] = berries.table_mut(*kind).columns_mut(places);
             for i in 0..value.len() {
-                if !goal[i].is_nan() {
-                    // A script may say the same in every frame. That does not begin again.
-                    if if all[i] == 0.0 { value[i] != goal[i] } else { to[i] != goal[i] } {
-                        (from[i], to[i], over[i], all[i]) = (value[i], goal[i], 0.0, seconds[i].max(0.0001));
-                    }
-                    goal[i] = f32::NAN;
-                }
-                if all[i] == 0.0 {
-                    continue;
-                }
-                over[i] += dt;
-                let t = over[i] / all[i];
-                if t < 1.0 {
-                    value[i] = from[i] + (to[i] - from[i]) * done(how[i], t);
-                } else {
-                    (value[i], all[i]) = (to[i], 0.0);
-                }
+                one(&mut value[i], &mut goal[i], seconds[i], how[i], &mut from[i], &mut to[i], &mut over[i], &mut all[i], dt);
             }
         }
     }

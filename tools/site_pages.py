@@ -101,6 +101,7 @@ class, no bracket and nothing to import.</p>
 {h2("What you get")}
 <div class="shots">
 {picture("time", "A held game with an old and a new jump as lines, next to its script", "<strong>Go back in time.</strong> A jump missed? Go back, change a number, and see the same keys again.")}
+{picture("hills", "A player in front of hills, clouds and the sun", "<strong>Backgrounds.</strong> Layers that move slower far away and have no end, and a camera that looks ahead.")}
 {picture("editor", "The editor with the game Catch", "<strong>Editor.</strong> Put berries in the scene, change them on the right, and press Play in the same window.")}
 {picture("physics", "Crates sliding down a slope, a chain and a ball on a rope", "<strong>Physics.</strong> Things tip over, roll and slide. Ropes, rods, springs and hinges tie them together.")}
 {picture("shader", "Blocks connected with lines, and a small preview", "<strong>Shader creator.</strong> Connect blocks and see the result while you work.")}
@@ -253,7 +254,7 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Particles, light and screen effects", "Your own shaders",
+    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Your own shaders",
                    "Levels, and saving", "Menus and pause", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
     for title in from_readme:
         side.append(title)
@@ -287,11 +288,11 @@ find.addEventListener("input", () => {
 
 def features():
     side = ["Scene and pieces", "Tile maps", "Draw", "Shader creator", "Characters with bones", "Physics", "Light and effects", "Levels and saving",
-            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed", "Go back in time", "Why did that happen?"]
+            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed", "Go back in time", "Why did that happen?", "Backgrounds and camera"]
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], *side[:13]], f"""
+    return [side[13], side[14], *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -407,6 +408,18 @@ berry Hook
 <p>Every one of them is also a word of the script, so a game can change it while it runs. What you do not use costs no time.</p>
 {more("Particles, light and screen effects")}
 
+{h2(side[15])}
+{picture("hills", "A player jumps in front of two rows of hills, clouds and the sun", "The hills far away move slower than those that are near. Each layer is one or two berries, drawn again and again.")}
+<ol>
+<li>Choose the berry of the background. On the right under Body, write a number at <strong>Parallax</strong>: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
+<li>Press <strong>Without an end</strong>, and it is there to the left and right as far as the player walks.</li>
+<li>Open Game settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
+fitting all of them in, and going from screen to screen.</li>
+</ol>
+<p>In a script the camera can also turn, and glide closer: <code>glide camera.zoom to 2 in 0.5</code>. With <strong>Always clear</strong>, the screen effects
+leave a berry alone, so a score stays sharp.</p>
+{more("Backgrounds")}{more("Camera", "The camera")}
+
 {h2(side[7])}
 <p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under
 <code>game</code> keeps a value when the game is closed.</p>
@@ -456,7 +469,6 @@ def future():
 {h2("Better 2D games")}
 <ul>
 <li>Shadows.</li>
-<li>Background layers that move slower far away.</li>
 <li>A player that can be behind one tree and in front of another.</li>
 <li>Shaders for texts.</li>
 <li>Motors in hinges, and ropes that you can see and that break.</li>

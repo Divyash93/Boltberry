@@ -892,7 +892,7 @@ impl Editor {
         let window = self.ui.size * s;
         let zoom = (place.shrink(12.0).size * s / size).min_element().max(0.001);
         let center = (window * 0.5 - place.middle() * s) * Vec2::new(1.0, -1.0) / zoom;
-        let eye = Eye { zoom, center, window };
+        let eye = Eye { zoom, center, window, angle: 0.0 };
         engine.camera = Camera::flat(eye.center, eye.window / eye.zoom);
         engine.screen = engine.camera;
         let c = &mut self.creator;

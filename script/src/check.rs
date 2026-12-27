@@ -134,6 +134,38 @@ fn fail<T>(at: At, message: impl Into<String>) -> Result<T> {
     Err(Error { at, message: message.into() })
 }
 
+/// How the camera follows, like `camera.speed 4`. False if it is something else.
+fn follow(to: &mut crate::Follow, at: At, name: &str, setting: &Setting) -> Result<bool> {
+    let not_less = |least: f32, values: &[f32], example: &str| match values.iter().all(|v| *v >= least) {
+        true => Ok(()),
+        false => fail(at, format!("That number is too small, write something like: {example}")),
+    };
+    match name {
+        "camera.speed" => {
+            [to.speed] = numbers(at, name, setting, "camera.speed 8")?;
+            not_less(0.01, &[to.speed], "camera.speed 8")?;
+        }
+        "camera.room" => {
+            to.room = numbers(at, name, setting, "camera.room 200 120")?;
+            not_less(0.0, &to.room, "camera.room 200 120")?;
+        }
+        "camera.ahead" => [to.ahead] = numbers(at, name, setting, "camera.ahead 0.5")?,
+        "camera.offset" => to.offset = numbers(at, name, setting, "camera.offset 0 60")?,
+        "camera.fit" => {
+            let [fit] = numbers(at, name, setting, "camera.fit 100")?;
+            not_less(0.0, &[fit], "camera.fit 100")?;
+            to.fit = Some(fit);
+        }
+        "camera.screens" => {
+            let size = numbers(at, name, setting, "camera.screens 960 640")?;
+            not_less(64.0, &size, "camera.screens 960 640")?;
+            to.screens = Some(size);
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 /// " Did you mean ...?" when a known name looks like the wrong one.
 pub(crate) fn guess<'a>(wrong: &str, known: impl Iterator<Item = &'a str>) -> String {
     let steps = |a: &str, b: &str| {
@@ -229,7 +261,14 @@ impl Scope<'_> {
 
     fn mouse(&mut self, name: &str) -> Num {
         let fixed = self.kind.is_some_and(|k| self.all.kinds[k].fixed);
-        self.hidden(if fixed { format!("screen {name}") } else { format!("mouse {name}") }, 0.0)
+        let mouse = self.hidden(if fixed { format!("screen {name}") } else { format!("mouse {name}") }, 0.0);
+        let parallax = self.kind.map_or(1.0, |k| self.all.kinds[k].parallax[(name == "y") as usize]);
+        if parallax == 1.0 {
+            return mouse;
+        }
+        // A far layer is seen at another place.
+        let drift = Num::Op(Op::Mul, Num::Const(1.0 - parallax).into(), self.hidden(format!("camera {name}"), 0.0).into());
+        Num::Op(Op::Sub, mouse.into(), drift.into())
     }
 
     /// Is the mouse over this berry?
@@ -413,7 +452,7 @@ impl Scope<'_> {
                     self.hidden(format!("area {name}"), 0.0)
                 }
                 "mouse" | "camera" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
-                    let known: &[&str] = if owner == "mouse" { &["x", "y", "wheel"] } else { &["x", "y", "zoom"] };
+                    let known: &[&str] = if owner == "mouse" { &["x", "y", "wheel"] } else { &["x", "y", "zoom", "angle"] };
                     if !known.contains(&name.as_str()) {
                         return fail(at, format!("The {owner} has only: {}", known.join(", ")));
                     }
@@ -761,25 +800,47 @@ impl Scope<'_> {
                 };
                 Do::Play(place, self.num(at, volume)?, self.num(at, pitch)?, from)
             }
-            What::Glide(name, to, seconds, how) => {
-                let Some(kind) = self.kind else {
-                    return fail(at, "Only a value of a berry can glide");
+            What::Glide(owner, name, to, seconds, how) => {
+                if matches!(owner.as_deref(), Some("mouse" | "stick" | "stick2" | "trigger" | "area")) {
+                    return fail(at, format!("\"{}\" can not be moved by the game", owner.as_deref().unwrap()));
+                }
+                let value = match owner {
+                    Some(owner) => self.num(at, &Expr::Of(owner.clone(), name.clone()))?,
+                    None => match self.kind.filter(|k| column_of(&self.all.kinds[*k], name).is_some() || !self.all.shared.iter().any(|s| s.0 == *name)) {
+                        Some(kind) => Num::Me(self.column(at, kind, name)?),
+                        None => self.num(at, &Expr::Name(name.clone()))?,
+                    },
                 };
-                let column = self.column(at, kind, name)?;
                 let (to, seconds) = (self.num(at, to)?, self.num(at, seconds)?);
-                let info = &mut self.all.kinds[kind];
-                let first = info.glides.iter().find(|g| g.0 == column).map(|g| g.1).unwrap_or_else(|| {
-                    let first = info.columns.len();
-                    info.columns.extend(GLIDE.iter().map(|(n, v)| (format!("{name} {n}"), *v)));
-                    info.glides.push((column, first));
-                    first
-                });
+                let shared = matches!(value, Num::Shared(_));
+                let first = match value {
+                    Num::Me(column) => {
+                        let info = &mut self.all.kinds[self.kind.expect("it has columns")];
+                        info.glides.iter().find(|g| g.0 == column).map(|g| g.1).unwrap_or_else(|| {
+                            let first = info.columns.len();
+                            info.columns.extend(GLIDE.iter().map(|(n, v)| (format!("{name} {n}"), *v)));
+                            info.glides.push((column, first));
+                            first
+                        })
+                    }
+                    Num::Shared(place) => {
+                        let known = self.all.game.glides.iter().find(|g| g.0 == place).map(|g| g.1);
+                        known.unwrap_or_else(|| {
+                            let (first, name) = (self.all.shared.len(), self.all.shared[place].0.clone());
+                            self.all.shared.extend(GLIDE.iter().map(|(n, v)| (format!("{name} {n}"), *v)));
+                            self.all.game.glides.push((place, first));
+                            first
+                        })
+                    }
+                    _ => return fail(at, format!("\"{name}\" can not glide. A value of this berry can, or one of the game, like: glide camera.zoom to 2 in 0.5")),
+                };
+                let set = if shared { Do::Shared } else { Do::Me };
                 // Always true: three lines in the place of one.
                 let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
                 Do::If(always, vec![
-                    Do::Me(first, to),
-                    Do::Me(first + 1, seconds),
-                    Do::Me(first + 2, Num::Const(*how as u32 as f32)),
+                    set(first, to),
+                    set(first + 1, seconds),
+                    set(first + 2, Num::Const(*how as u32 as f32)),
                 ], Vec::new())
             }
         })
@@ -923,7 +984,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         all.levels.push(name);
     }
-    let (mut camera, mut saved, mut chases, mut tiles) = (None, Vec::new(), Vec::new(), Vec::new());
+    let (mut camera, mut saved, mut chases, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut ignores = Vec::new();
     for part in parts.iter().filter(|p| p.effect) {
         effects::check_effect(&mut all, part)?;
@@ -949,8 +1010,9 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("pixels", _) => return fail(*at, "Write: pixels sharp, or: pixels smooth"),
                     ("background", _) => all.game.background = color(*at, name, setting)?,
                     ("gravity", _) => [all.game.gravity] = numbers(*at, name, setting, "gravity 900")?,
-                    ("camera", Setting::Words(w)) if w.len() == 1 => camera = Some((*at, w[0].clone())),
+                    ("camera", Setting::Words(w)) => camera = w.iter().map(|w| (*at, w.clone())).collect(),
                     ("camera", _) => return fail(*at, "Write which berry the camera follows, like: camera Player"),
+                    _ if follow(&mut all.game.follow, *at, name, setting)? => {}
                     ("world", _) => all.game.world = Some(numbers(*at, name, setting, "world 3000 640")?),
                     ("save", Setting::Words(w)) => saved.extend(w.iter().map(|w| (*at, w.clone()))),
                     ("tile", Setting::Tile(tile)) => tiles.push((*at, tile.clone())),
@@ -959,7 +1021,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("shader", _) => {}
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "world", "save", "tile", "shader", "tint"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "tile", "shader", "tint"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }
@@ -1131,6 +1193,23 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     [kind.gravity] = numbers(*at, name, setting, "gravity 0.5")?;
                     bodily = Some((*at, name, true));
                 }
+                ("parallax", Setting::Numbers(n)) if matches!(n.len(), 1 | 2) => {
+                    kind.parallax = [n[0], *n.get(1).unwrap_or(&n[0])];
+                    if kind.parallax.iter().any(|p| !(-10.0..=10.0).contains(p)) {
+                        return fail(*at, "Parallax goes from 0, which is very far away, to 1, which moves like the world. More than 1 is in front");
+                    }
+                }
+                ("parallax", _) => return fail(*at, "Write how much it moves with the camera, like: parallax 0.3. Or sideways and up: parallax 0.3 1"),
+                ("endless", Setting::Words(w)) if w.is_empty() => kind.endless = [-1.0, 0.0],
+                ("endless", Setting::Numbers(n)) if matches!(n.len(), 1 | 2) => {
+                    kind.endless = [n[0], *n.get(1).unwrap_or(&0.0)];
+                    if kind.endless.iter().any(|s| *s != 0.0 && *s < 8.0) || kind.endless == [0.0; 2] {
+                        return fail(*at, "It comes again after at least 8, like: endless 1200");
+                    }
+                }
+                ("endless", _) => return fail(*at, "Write: endless. Or how far it is to the next one, like: endless 1200. Up and down too: endless 1200 800"),
+                ("clear", Setting::Words(w)) if w.is_empty() => kind.clear = true,
+                ("clear", _) => return fail(*at, "Write only: clear"),
                 ("chase", Setting::Words(w)) if w.len() == 1 => chases.push((all.kinds.len(), *at, w[0].clone())),
                 ("chase", _) => return fail(*at, "Write which berry it runs after, like: chase Player. How fast: speed = 90"),
                 _ if effects::check_berry(&mut kind, &mut eye, *at, name, setting)? => {}
@@ -1138,7 +1217,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
-                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -1155,6 +1234,19 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
             kind.frames = frames.map(|f| f.1);
         } else if let Some((at, _)) = frames {
             return fail(at, "\"frames\" needs a picture file, like: picture \"walk.png\"");
+        }
+        if kind.endless[0] < 0.0 && kind.text.is_some() {
+            return fail(part.at, "How far is it to the next text? Like: endless 1200");
+        }
+        let layer = kind.parallax != [1.0; 2] || kind.endless != [0.0; 2];
+        if layer && kind.body != Body::None {
+            return fail(part.at, "A layer with \"parallax\" or \"endless\" is only there to look at, so it can not be solid or have physics. Make another berry for that");
+        }
+        if kind.parallax != [1.0; 2] && kind.fixed {
+            return fail(part.at, "\"fixed\" stays on the screen already. Write only \"fixed\", or only \"parallax\"");
+        }
+        if kind.endless != [0.0; 2] && matches!(kind.picture, Picture::Bones(_)) {
+            return fail(part.at, "A character with bones can not be endless");
         }
         if !kind.clips.is_empty() && kind.frames.is_none() {
             return fail(part.at, "A clip needs a picture with frames, like: picture \"hero.png\", and: frames 8 4");
@@ -1287,12 +1379,14 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         all.kinds[kind].chase = Some(i);
     }
-    if let Some((at, name)) = camera {
+    for (at, name) in camera {
         let Some(i) = all.kinds.iter().position(|k| k.name == name) else {
             let hint = guess(&name, all.kinds.iter().map(|k| k.name.as_str()));
             return fail(at, format!("There is no berry called \"{name}\"{hint}"));
         };
-        all.game.camera = Some(i);
+        if !all.game.camera.contains(&i) {
+            all.game.camera.push(i);
+        }
         for name in ["camera x", "camera y"] {
             hidden(&mut all, name.into(), 0.0);
         }

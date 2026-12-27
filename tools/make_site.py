@@ -13,7 +13,7 @@ WORDS = set("""game berry piece level effect language start every frame seconds 
 me other all last play music stop show and or not next restart go to use tile map edges tie untie rope rod spring hinge strength
 glide in clip animate once states picture color size layer reach box capsule shape text align left right title background frames
 pixels sharp bones video solid platform physics turns ignore bounce friction weight gravity chase camera world fixed always choice
-label save light dark glow bloom vignette blur sharpen noise exposure brightness contrast temperature tint burst stream shake flash fade out life amount speed direction shader area key pressed here""".split())
+label save parallax endless clear light dark glow bloom vignette blur sharpen noise exposure brightness contrast temperature tint burst stream shake flash fade out life amount speed direction shader area key pressed here""".split())
 TOKEN = re.compile(r'(?P<c>#[^\n]*)|(?P<s>"[^"\n]*")|(?P<d>(?<![\w.])-?\d+(?:\.\d+)?)|(?P<n>\b[A-Z]\w*)|(?P<w>[a-z_]\w*)|.', re.S)
 
 

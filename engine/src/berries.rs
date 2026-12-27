@@ -76,6 +76,54 @@ pub(crate) struct Slot {
     leaving: bool,
 }
 
+/// How a layer of the background goes along with the camera, and if it has an end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Far {
+    /// How much it moves when the camera moves: 1 is like the world, 0 stays on the screen.
+    pub parallax: Vec2,
+    /// It is drawn again and again in these steps, as often as the window needs. 0 is only once.
+    pub endless: Vec2,
+}
+
+/// So many times is one layer drawn at most in each direction.
+const MOST_COPIES: f32 = 64.0;
+
+impl Far {
+    /// How far away from its place it is drawn, when the camera is here.
+    pub fn drift(&self, middle: Vec2) -> Vec2 {
+        (1.0 - self.parallax) * middle
+    }
+
+    /// How far every copy is away. `there` are the corners around its berries, `shown` those of the
+    /// part of the world that the window shows.
+    fn copies(&self, middle: Vec2, there: [Vec2; 2], shown: [Vec2; 2]) -> Vec<Vec2> {
+        let drift = self.drift(middle);
+        let steps = |axis: usize| {
+            let step = self.endless[axis];
+            if step <= 0.0 {
+                return (0.0, 0.0);
+            }
+            let first = ((shown[0][axis] - drift[axis] - there[1][axis]) / step).ceil();
+            let last = ((shown[1][axis] - drift[axis] - there[0][axis]) / step).floor();
+            let much = ((last - first + 1.0 - MOST_COPIES) * 0.5).max(0.0).ceil();
+            (first + much, last - much)
+        };
+        let ((x, end), (first, last)) = (steps(0), steps(1));
+        let mut all = Vec::new();
+        // Not a number is never smaller, so this ends.
+        let mut y = first;
+        while y <= last {
+            let mut x = x;
+            while x <= end {
+                all.push(drift + Vec2::new(x, y) * self.endless);
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+        all
+    }
+}
+
 /// All berries of one kind. Row 5 of every list belongs to the same berry.
 ///
 /// Rows stay put during `update`. They can change between frames, when removed berries
@@ -93,6 +141,8 @@ pub struct Table {
     pub(crate) looks_changed: bool,
     /// Is drawn in the place of the berries. Whoever sets it fills it again in every frame.
     pub mesh: Option<crate::Mesh>,
+    /// Set for a layer that moves slower than the world, or has no end.
+    pub far: Option<Far>,
     pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
     pub(crate) turned: u64,
@@ -121,11 +171,28 @@ impl Table {
             leaving: Vec::new(),
             looks_changed: false,
             mesh: None,
+            far: None,
             changes: 0,
             turned: 1,
             tilted: (0, false),
             form: None,
         }
+    }
+
+    /// Where a layer is drawn, as steps away from its place.
+    pub(crate) fn copies(&self, camera: &crate::Camera) -> Option<Vec<Vec2>> {
+        let far = self.far?;
+        if far.endless == Vec2::ZERO {
+            return Some(vec![far.drift(camera.middle)]);
+        }
+        let mut there = [Vec2::INFINITY, Vec2::NEG_INFINITY];
+        for (i, look) in self.looks.iter().enumerate() {
+            let (at, half) = (Vec2::new(self.columns[X][i], self.columns[Y][i]), look.size.length() * 0.5);
+            if at.is_finite() {
+                there = [there[0].min(at - half), there[1].max(at + half)];
+            }
+        }
+        Some(far.copies(camera.middle, there, camera.shows()))
     }
 
     /// Lets the shape for touching turn with the angle, or gives it free corners: parts that are
@@ -509,6 +576,29 @@ mod tests {
             fixed: false,
         });
         (berries, kind)
+    }
+
+    #[test]
+    fn a_layer_moves_slower_and_fills_the_window() {
+        let far = Far { parallax: Vec2::new(0.25, 1.0), endless: Vec2::ZERO };
+        assert_eq!(far.drift(Vec2::new(100.0, 40.0)), Vec2::new(75.0, 0.0));
+        // One hill of 300, every 400. Wherever the camera is, every place it should cover is covered.
+        let far = Far { parallax: Vec2::splat(0.5), endless: Vec2::new(400.0, 0.0) };
+        for middle in [-12345.0, -200.0, 0.0, 99.0, 1e5] {
+            let shown = [Vec2::new(middle - 480.0, -320.0), Vec2::new(middle + 480.0, 320.0)];
+            let all = far.copies(Vec2::new(middle, 0.0), [Vec2::splat(-150.0), Vec2::splat(150.0)], shown);
+            assert!((3..=4).contains(&all.len()), "{all:?}");
+            let covered = |x: f32| ((x - middle * 0.5 + 200.0).rem_euclid(400.0) - 200.0).abs() < 149.0;
+            for x in (0..960).map(|i| shown[0].x + i as f32).filter(|x| covered(*x)) {
+                assert!(all.iter().any(|a| (a.x - x).abs() <= 150.0), "nothing at {x} from {middle}: {all:?}");
+            }
+        }
+        // Tiny steps in a big window do not make the game stand still. Nonsense is no harm.
+        let tiny = Far { parallax: Vec2::ONE, endless: Vec2::splat(1.0) };
+        let big = [Vec2::splat(-5000.0), Vec2::splat(5000.0)];
+        assert!((3000..=4096).contains(&tiny.copies(Vec2::ZERO, [Vec2::ZERO; 2], big).len()));
+        assert!(tiny.copies(Vec2::ZERO, [Vec2::INFINITY, Vec2::NEG_INFINITY], big).is_empty());
+        assert!(tiny.copies(Vec2::NAN, [Vec2::ZERO; 2], big).is_empty());
     }
 
     #[test]

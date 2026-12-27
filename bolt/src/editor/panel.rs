@@ -595,6 +595,53 @@ impl Editor {
         }
     }
 
+    /// Something that a berry is or is not.
+    #[allow(clippy::too_many_arguments)]
+    fn one_flag(&mut self, f: &mut Flow, name: &str, flag: &'static str, on: bool, sign: Sign, label: &str, hint: &str) {
+        let r = f.row(ROW);
+        if self.ui.over(r) {
+            self.hint = hint.into();
+        }
+        if self.ui.sign_button(r, Some(sign), label, if on { Style::On } else { Style::Plain }) {
+            let berry = name.to_string();
+            self.change("", format!("{name}: {flag} is {}", if on { "off" } else { "on" }), move |d| {
+                if on {
+                    d.not_from_piece(&berry, &[flag])?;
+                }
+                d.put(Some(&berry), flag, (!on).then_some(""))
+            });
+        }
+    }
+
+    /// The same for two numbers, like a width and a height.
+    fn two_numbers(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &'static str, value: [f32; 2], step: f32, [low, high]: [f32; 2]) {
+        let berry = part.and_then(|p| p.name.clone());
+        let given = part.is_some_and(|p| p.setting(setting).is_some());
+        let (r, back) = f.with_cross(&mut self.ui, label, given);
+        if back {
+            self.set(berry.as_deref(), setting, None);
+        }
+        for i in 0..2 {
+            let id = format!("{} {setting} {i}", berry.as_deref().unwrap_or("game"));
+            if let Some(new) = self.ui.number(&id, r.column(i, 2), value[i], step, !given) {
+                let mut both = value;
+                both[i] = new.clamp(low, high);
+                if both != value {
+                    self.set(berry.as_deref(), setting, Some(format!("{} {}", number_text(both[0]), number_text(both[1]))));
+                }
+            }
+        }
+    }
+
+    /// A line that says what it is for when the mouse is over it.
+    fn explained(&mut self, f: &mut Flow, hint: &str, line: impl FnOnce(&mut Self, &mut Flow)) {
+        let from = f.y;
+        line(self, f);
+        if self.ui.over(Rect::new(f.x, from, f.wide, f.y - from)) {
+            self.hint = hint.into();
+        }
+    }
+
     /// How big a berry looks. For a text that is measured on one that is placed, or guessed.
     fn looks_big(&self, name: &str) -> [f32; 2] {
         let world = self.play.world.as_ref().unwrap();
@@ -724,6 +771,18 @@ impl Editor {
                 d.put(Some(&berry), "fixed", to)
             });
         }
+        if kind.body == Body::None {
+            let endless = kind.endless != [0.0; 2];
+            if !kind.fixed {
+                self.explained(f, "For backgrounds: 1 moves like the world, 0.3 looks far away, 0 stands still. More than 1 is in front", |e, f| {
+                    e.two_numbers(f, Some(part), "Parallax", "parallax", kind.parallax, 0.05, [-10.0, 10.0]);
+                });
+            }
+            if kind.text.is_none() && !matches!(kind.picture, boltberry_script::Picture::Bones(_)) {
+                self.one_flag(f, &name, "endless", endless, Sign::World, "Without an end", "It is drawn again and again to the left and right, like hills in the background");
+            }
+        }
+        self.one_flag(f, &name, "clear", kind.clear, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright");
         let r = f.row(ROW);
         let flags = [
             ("choice", kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked"),
@@ -954,14 +1013,14 @@ impl Editor {
         self.one_number(f, part, "Gravity", "gravity", game.gravity, 50.0, [-1e5, 1e5]);
 
         let kinds = &self.program().kinds;
-        let now = game.camera.map(|i| kinds[i].name.clone());
+        let now: Vec<String> = game.camera.iter().map(|i| kinds[*i].name.clone()).collect();
         let others: Vec<String> = kinds.iter().filter(|k| !k.fixed).map(|k| k.name.clone()).collect();
         let r = f.named(&mut self.ui, "Camera");
-        let word = now.as_ref().map_or("Stands still".to_string(), |n| format!("Follows {n}"));
+        let word = if now.is_empty() { "Stands still".to_string() } else { format!("Follows {}", now.join(", ")) };
         if self.ui.over(r) {
-            self.hint = "Which berry the camera goes after".into();
+            self.hint = "Which berries the camera goes after. With more than one it looks between them".into();
         }
-        if self.ui.sign_button(r, Some(Sign::Follow), &word, if now.is_some() { Style::On } else { Style::Plain }) {
+        if self.ui.sign_button(r, Some(Sign::Follow), &word, if now.is_empty() { Style::Plain } else { Style::On }) {
             self.asking = if self.asking.is_some() { None } else { Some(0) };
         }
         if self.asking.is_some() {
@@ -970,17 +1029,46 @@ impl Editor {
             for pair in choices.chunks(2) {
                 let r = f.row(ROW);
                 for (i, to) in pair.iter().enumerate() {
-                    let style = if *to == now { Style::On } else { Style::Plain };
+                    let on = to.as_ref().map_or(now.is_empty(), |n| now.contains(n));
+                    let style = if on { Style::On } else { Style::Plain };
                     if self.ui.button(r.column(i, 2), to.as_deref().unwrap_or("Stand still"), style) {
-                        let to = to.clone();
-                        self.asking = None;
-                        if to != now {
-                            let message = to.as_ref().map_or("The camera stands still".into(), |n| format!("The camera follows {n}"));
-                            self.change("", message, move |d| d.put(None, "camera", to.as_deref()));
+                        let mut all = now.clone();
+                        match to {
+                            None => {
+                                all.clear();
+                                self.asking = None;
+                            }
+                            Some(n) if on => all.retain(|other| other != n),
+                            Some(n) => all.push(n.clone()),
                         }
+                        let all = (!all.is_empty()).then(|| all.join(" "));
+                        let message = all.as_ref().map_or("The camera stands still".into(), |n| format!("The camera follows {n}"));
+                        self.change("", message, move |d| d.put(None, "camera", all.as_deref()));
                     }
                 }
             }
+        }
+
+        if !now.is_empty() {
+            let how = &game.follow;
+            self.explained(f, "How fast the camera follows. A small number is soft and slow", |e, f| {
+                e.one_number(f, part, "Speed", "camera.speed", how.speed, 0.5, [0.05, 1000.0]);
+            });
+            self.explained(f, "It looks to where the berry will be in so many seconds", |e, f| {
+                e.one_number(f, part, "Ahead", "camera.ahead", how.ahead, 0.05, [-5.0, 5.0]);
+            });
+            self.explained(f, "The berry can walk in a place this big before the camera moves", |e, f| {
+                e.two_numbers(f, part, "Free room", "camera.room", how.room, 10.0, [0.0, 1e5]);
+            });
+            self.explained(f, "The camera looks so far next to the berry, and above it", |e, f| {
+                e.two_numbers(f, part, "Offset", "camera.offset", how.offset, 10.0, [-1e5, 1e5]);
+            });
+            self.explained(f, "It goes away until all that it follows is in the picture, with this much around it", |e, f| {
+                e.one_number(f, part, "Fit all", "camera.fit", how.fit.unwrap_or(0.0), 10.0, [0.0, 1e5]);
+            });
+            self.explained(f, "It shows one screen of this size, and moves on when the berry walks into the next one", |e, f| {
+                e.two_numbers(f, part, "Screens", "camera.screens", how.screens.unwrap_or(game.size), 10.0, [64.0, 1e5]);
+            });
         }
 
         let (r, back) = f.with_cross(&mut self.ui, "Size", game.world.is_some());

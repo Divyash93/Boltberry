@@ -73,7 +73,8 @@ pub enum What {
     /// Sound, volume, pitch, and true if it comes from the place of the berry.
     Play(Sound, Expr, Expr, bool),
     /// Moves an own value softly: its name, where to, in how many seconds, and how.
-    Glide(String, Expr, Expr, Glide),
+    /// `None` in front, or what stands before the dot, like the camera.
+    Glide(Option<String>, String, Expr, Expr, Glide),
     /// File and volume.
     Music(String, Expr),
     StopMusic,
@@ -154,7 +155,7 @@ pub enum Setting {
 }
 
 /// Settings that are only one word.
-pub(crate) const FLAGS: [&str; 7] = ["solid", "platform", "physics", "turns", "fixed", "always", "choice"];
+pub(crate) const FLAGS: [&str; 9] = ["solid", "platform", "physics", "turns", "fixed", "always", "choice", "endless", "clear"];
 
 /// The `game` part, one `berry`, one `piece` or one `level`.
 #[derive(Clone, Debug)]
@@ -643,7 +644,12 @@ impl<'a> Rows<'a> {
                 What::Play(sound, volume, pitch, here)
             } else if matches!(r.tokens, [Token::Name(a), Token::Name(_), ..] if a == "glide") {
                 r.tokens = &r.tokens[1..];
-                let name = r.any_name("the value that moves")?;
+                let mut name = r.any_name("the value that moves")?;
+                let mut owner = None;
+                if r.sign(".") {
+                    owner = Some(name);
+                    name = r.any_name("a name after the dot")?;
+                }
                 let example = || Error { at, message: format!("Write where to and how long, like: glide {name} to 100 in 0.5") };
                 if !r.word("to") {
                     return Err(example());
@@ -656,7 +662,7 @@ impl<'a> Rows<'a> {
                 r.word("seconds");
                 let how = [("soft", Glide::Soft), ("straight", Glide::Straight), ("bounce", Glide::Bounce), ("spring", Glide::Spring)];
                 let how = how.into_iter().find(|(word, _)| r.word(word)).map_or(Glide::Soft, |h| h.1);
-                What::Glide(name, to, seconds, how)
+                What::Glide(owner, name, to, seconds, how)
             } else {
                 let mut name = r.any_name("an instruction")?;
                 let mut owner = None;

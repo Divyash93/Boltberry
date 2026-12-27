@@ -256,7 +256,7 @@ impl<G: Game> App<G> {
             for p in engine.letters.painted.drain(..) {
                 engine.gpu.update_texture(sheet, p.at, p.size, &p.rgba);
             }
-            engine.gpu.draw(frame, engine.background, [&engine.camera.matrix, &engine.screen.matrix], &mut engine.berries.tables, &mut engine.eye);
+            engine.gpu.draw(frame, engine.background, [&engine.camera, &engine.screen], &mut engine.berries.tables, &mut engine.eye);
             engine.letters.new_frame();
             engine.frames += 1;
         } else {

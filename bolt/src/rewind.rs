@@ -292,6 +292,22 @@ berry Coin
             };
             (0..frames).map(one).collect()
         }
+
+        /// Goes back to each of these frames and plays all the rest again.
+        fn same_again(&mut self, states: &[Vec<u32>], starts: &[u64]) {
+            for start in starts.iter().copied() {
+                let place = self.tape.copy_before(start).unwrap();
+                let copy = self.tape.copy(place);
+                assert!(copy.at <= start && start - copy.at <= EVERY * 8);
+                self.berries.go_back(&copy.berries);
+                self.world = copy.world.clone();
+                for n in copy.at..states.len() as u64 {
+                    let input = self.tape.input(n).unwrap().clone();
+                    self.play(&input);
+                    assert!(self.state() == states[n as usize], "from {start}, frame {n}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -300,18 +316,16 @@ berry Coin
         let states = t.record(400);
         // Coins came and went.
         assert!(states.iter().map(Vec::len).collect::<std::collections::HashSet<_>>().len() > 5);
-        for start in [390, 45, 200, 0, 31] {
-            let place = t.tape.copy_before(start).unwrap();
-            let copy = t.tape.copy(place);
-            assert!(copy.at <= start && start - copy.at <= EVERY * 8);
-            t.berries.go_back(&copy.berries);
-            t.world = copy.world.clone();
-            for n in copy.at..400 {
-                let input = t.tape.input(n).unwrap().clone();
-                t.play(&input);
-                assert!(t.state() == states[n as usize], "from {start}, frame {n}");
-            }
-        }
+        t.same_again(&states, &[390, 45, 200, 0, 31]);
+    }
+
+    #[test]
+    fn the_camera_does_the_same_again() {
+        let script = "game\n  camera A B\n  camera.ahead 0.4\n  camera.room 60 20\n  camera.fit 50\n  start\n    make A\n    make B\n    glide camera.zoom to 3 in 5\n    glide camera.angle to 40 in 4 spring\n\
+                      berry A\n  every frame\n    x += random(-9, 14)\n    y = camera.x * 0.3 + camera.y * 0.1\nberry B\n  every frame\n    x -= random(0, 9)\n";
+        let mut t = Test::with(script);
+        let states = t.record(300);
+        t.same_again(&states, &[250, 31, 100, 299]);
     }
 
     #[test]

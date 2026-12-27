@@ -360,7 +360,7 @@ fn hero(program: &Program) -> Option<String> {
     let walks = |i: &usize| program.kinds[*i].text.is_none() && !program.kinds[*i].fixed && runs(*i);
     let all = 0..program.kinds.len();
     let physics = |i: &usize| program.kinds[*i].body == boltberry_script::Body::Physics;
-    let found = program.game.camera.or_else(|| all.clone().filter(physics).find(walks)).or_else(|| all.clone().find(walks));
+    let found = program.game.camera.first().copied().or_else(|| all.clone().filter(physics).find(walks)).or_else(|| all.clone().find(walks));
     found.map(|i| program.kinds[i].name.clone())
 }
 
@@ -632,7 +632,7 @@ impl Play {
     fn show_views(&mut self, engine: &mut Engine, views: [View; 2], window: Vec2, dt: f32) -> [View; 2] {
         let world = self.world.as_mut().unwrap();
         let views = self.show.frame(engine, world, views, dt);
-        [engine.camera, engine.screen] = views.map(|v| Camera::flat(v.center, v.width * window / window.x));
+        [engine.camera, engine.screen] = views.map(|v| Camera::turned(v.center, v.width * window / window.x, v.angle));
         world.write(&mut engine.berries, &mut engine.letters, views);
         views
     }
@@ -923,7 +923,7 @@ mod tests {
 
     #[test]
     fn sounds_come_from_their_place() {
-        let view = View { center: Vec2::new(100.0, 0.0), width: 1000.0, window: Vec2::ONE };
+        let view = View { center: Vec2::new(100.0, 0.0), width: 1000.0, window: Vec2::ONE, angle: 0.0 };
         assert_eq!(heard(Vec2::NAN, view), (1.0, 0.0));
         assert_eq!(heard(view.center, view), (1.0, 0.0));
         let (left, right) = (heard(Vec2::new(-200.0, 0.0), view), heard(Vec2::new(900.0, 0.0), view));

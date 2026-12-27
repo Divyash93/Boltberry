@@ -64,8 +64,12 @@ pub struct GameInfo {
     pub sharp: bool,
     /// How much faster falling berries become each second.
     pub gravity: f32,
-    /// The kind of berry that the camera follows.
-    pub camera: Option<usize>,
+    /// The kinds of berries that the camera follows. With more than one it looks between them.
+    pub camera: Vec<usize>,
+    /// How it follows them.
+    pub follow: Follow,
+    /// Shared values that glide: their place, and the first of the [`GLIDE`] places that belong to them.
+    pub glides: Vec<(usize, usize)>,
     /// The camera shows nothing outside of a place this big.
     pub world: Option<[f32; 2]>,
     /// How big one part of an endless world is.
@@ -76,9 +80,31 @@ pub struct GameInfo {
     pub shader: Option<Shading>,
 }
 
+/// How the camera goes after its berries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Follow {
+    /// A higher number is faster.
+    pub speed: f32,
+    /// They can walk in a place this big before the camera moves.
+    pub room: [f32; 2],
+    /// It looks to where they will be in so many seconds.
+    pub ahead: f32,
+    pub offset: [f32; 2],
+    /// It goes away until all of them are in the picture, with this much around them.
+    pub fit: Option<f32>,
+    /// It shows one screen of this size and then the next one.
+    pub screens: Option<[f32; 2]>,
+}
+
+impl Default for Follow {
+    fn default() -> Self {
+        Self { speed: 8.0, room: [0.0; 2], ahead: 0.0, offset: [0.0; 2], fit: None, screens: None }
+    }
+}
+
 impl Default for GameInfo {
     fn default() -> Self {
-        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: None, world: None, area: None, tint: [255; 4], shader: None }
+        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None }
     }
 }
 
@@ -205,6 +231,12 @@ pub struct KindInfo {
     pub gravity: f32,
     /// It stays in its place on the screen when the camera moves.
     pub fixed: bool,
+    /// How much it moves when the camera moves: 1 is like the world, less is farther away.
+    pub parallax: [f32; 2],
+    /// It is there again and again in these steps. 0 is only once, less than 0 is its own width.
+    pub endless: [f32; 2],
+    /// The screen effects do not change it.
+    pub clear: bool,
     /// It finds its way to this kind of berry. Then it also has the value speed.
     pub chase: Option<usize>,
     /// True if it has words on it, which are its text blocks.
@@ -233,6 +265,16 @@ pub struct KindInfo {
 }
 
 impl KindInfo {
+    /// How far from its place it is seen, when the camera is here.
+    pub fn drift(&self, camera: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| (1.0 - self.parallax[i]) * camera[i])
+    }
+
+    /// How far it is to the next one of the same. 0 if there is none.
+    pub fn steps(&self) -> [f32; 2] {
+        std::array::from_fn(|i| if self.endless[i] < 0.0 { self.size[i].abs().max(8.0) } else { self.endless[i] })
+    }
+
     /// True if the shape stands like `angle` says.
     pub fn stands_turned(&self) -> bool {
         self.turns || matches!(self.body, Body::Solid | Body::Platform)
@@ -288,6 +330,9 @@ impl Default for KindInfo {
             weight: 1.0,
             gravity: 1.0,
             fixed: false,
+            parallax: [1.0; 2],
+            endless: [0.0; 2],
+            clear: false,
             light: None,
             stream: None,
             shader: None,

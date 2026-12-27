@@ -51,7 +51,7 @@ const KNOWN: &[&str] = &[
     "width", "height", "at", "volume", "pitch", "title", "size", "background", "pixels", "picture", "bones", "skin", "video", "animate", "once", "chase", "frames", "text",
     "align", "color", "layer", "reach", "random", "min", "max", "clamp", "distance", "count", "abs", "sign", "sqrt",
     "floor", "ceil", "round", "sin", "cos", "solid", "platform", "physics", "fixed", "box", "capsule", "bounce",
-    "friction", "weight", "gravity", "camera", "world", "save", "level", "go", "to", "next", "restart", "mouse",
+    "friction", "weight", "gravity", "camera", "parallax", "endless", "clear", "ahead", "offset", "fit", "screens", "room", "world", "save", "level", "go", "to", "next", "restart", "mouse",
     "rightmouse", "wheel", "zoom", "over", "clicked", "vx", "vy", "ground", "chase",
     "tile", "map", "edges", "piece", "use", "glide", "in", "soft", "straight", "spring", "here", "paused", "always",
     "left", "right", "top", "bottom", "label", "choice", "chosen", "clip", "speed", "states", "state", "lasted", "busy",

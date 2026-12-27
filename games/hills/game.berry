@@ -1,0 +1,134 @@
+# Run through the hills. The far ones move slower than the near ones.
+game
+  title "Hills"
+  size 960 540
+  background 126 186 226
+  camera Player
+  camera.offset 0 90
+  camera.ahead 0.35
+  camera.room 60 160
+
+  every area 600 4000
+    make Coin at area.x + random(-250, 250), random(-40, 90)
+    if random(0, 1) > 0.4
+      make Step at area.x + random(-200, 200), random(-60, 20)
+
+  start
+    make Sky
+    make Sun at 260, 190
+    make Cloud at -300, 180
+    make Cloud at 120, 130
+    make Far at -200, -190
+    make Far at 160, -250
+    make Near at 0, -330
+    make Near at 330, -390
+    make Ground
+    make Grass at -110, -262
+    make Grass at 90, -275
+    make Player at 0, -100
+    make Score at -455, 240
+    # Begin close, then show the whole place.
+    camera.zoom = 2
+    glide camera.zoom to 1 in 2
+  coins = 0
+
+# The background, from far away to near.
+berry Sky
+  picture square
+  size 2000 260
+  y = -80
+  color 214 236 240 150
+  fixed
+  layer -10
+
+berry Sun
+  picture ball
+  size 90
+  color 255 236 150
+  parallax 0
+  layer -9
+
+berry Cloud
+  picture ball
+  size 190 46
+  color 255 255 255 190
+  parallax 0.1 0.05
+  endless 900
+  layer -8
+  every frame
+    x += 12 * dt
+
+berry Far
+  picture ball
+  size 560 420
+  color 128 176 178
+  parallax 0.25 0.2
+  endless 720
+  layer -7
+
+berry Near
+  picture ball
+  size 520 460
+  color 92 152 116
+  parallax 0.55 0.5
+  endless 660
+  layer -6
+
+# What the player walks on.
+berry Ground
+  picture square
+  size 4000 300
+  y = -320
+  color 74 122 74
+  solid
+  always
+  every frame
+    x = Player.x
+
+berry Step
+  picture square
+  size 170 26
+  color 122 92 66
+  platform
+
+berry Coin
+  picture ball
+  size 26
+  color 255 206 64
+  touch Player
+    coins += 1
+    burst sparks
+    play coin
+    remove me
+
+berry Player
+  picture square
+  size 34 48
+  color 240 92 84
+  physics
+  every frame
+    vx = 0
+    if key left
+      vx = -330
+    if key right
+      vx = 330
+    if pressed space and ground
+      vy = 560
+      play jump
+
+# In front of everything, so it moves faster than the world.
+berry Grass
+  picture ball
+  size 150 70
+  color 40 84 50
+  parallax 1.5 1.2
+  endless 480
+  layer 5
+
+berry Score
+  text "Coins {coins}"
+  size 26
+  align left
+  fixed top left
+  clear
+  layer 10

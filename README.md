@@ -410,10 +410,41 @@ If one of two is removed, the rope is gone too. Ropes are not drawn.
 
 | Write | What it does |
 |---|---|
-| `camera Player` | Under `game`: the camera follows the Player smoothly |
+| `camera Player` | Under `game`: the camera follows the Player smoothly. `camera Player Enemy` looks between both |
+| `camera.speed 3` | How fast it follows. 8 is normal, less is softer |
+| `camera.room 200 120` | The Player can walk in a place this big before the camera moves |
+| `camera.ahead 0.4` | It looks to where the Player will be in 0.4 seconds |
+| `camera.offset 0 80` | It looks a little higher than the Player |
+| `camera.fit 100` | It goes away until all that it follows is in the picture, with 100 around them |
+| `camera.screens 960 640` | It shows one screen, and moves on when the Player walks into the next one |
 | `world 3000 640` | Under `game`: how big the world is. The camera shows nothing outside of it |
 | `camera.x`, `camera.y`, `camera.zoom` | Move the camera yourself. `camera.zoom = 2` is twice as close |
+| `camera.angle = 20` | Turns the camera |
+| `glide camera.zoom to 2 in 0.5` | Goes closer softly. It works with `x`, `y` and `angle` too, and with every value of the game, like `glide blur to 0 in 1` |
 | `fixed` | This berry stays at its place on the screen, like a score |
+| `clear` | The screen effects do not change this berry. A score stays sharp when everything else is blurred |
+
+### Backgrounds
+
+Things that are far away move slower than things that are near. That makes a flat game look deep:
+
+    berry Hills
+      picture "hills.png"
+      parallax 0.3
+      endless
+      layer -5
+
+| Write | What it does |
+|---|---|
+| `parallax 0.3` | It moves only 0.3 as much as the world when the camera moves. 0 stands still, like the sun. More than 1 is in front of everything |
+| `parallax 0.3 1` | To the sides like above, but up and down like the world |
+| `endless` | It is there again and again, to the left and right, as wide as the picture is |
+| `endless 1200` | The same, but the next one comes after 1200. With `endless 1200 800` also up and down |
+
+An endless layer is one berry, or a few, however far the player walks. In the editor these are under "Body".
+Such a layer is only there to look at, so it can not be solid. `games/hills` shows all of this:
+
+    cargo run --release -p bolt -- games/hills
 
 ### Particles, light and screen effects
 
@@ -666,7 +697,6 @@ What professional 2D engines have and Boltberry does not have yet:
 
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
-- **Worlds**: layers that move slower far away.
 - **Looks**: shadows, shaders for texts.
   See-through kinds are layered as a whole, so a player can not yet be behind one tree and in front
   of another.

@@ -222,8 +222,9 @@ impl Show {
                 }
             }
         }
-        self.stream(engine, world, dt);
-        self.lights(engine, world);
+        engine.eye.over = world.clear().collect();
+        self.stream(engine, world, views[0].center, dt);
+        self.lights(engine, world, views[0].center);
         self.shade(engine, world, time);
 
         let shared = &world.ctx.host.shared;
@@ -252,7 +253,7 @@ impl Show {
     }
 
     /// What berries leave behind.
-    fn stream(&mut self, engine: &mut Engine, world: &World, dt: f32) {
+    fn stream(&mut self, engine: &mut Engine, world: &World, eye: Vec2, dt: f32) {
         for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
             let Some(effect) = kind.stream else { continue };
             let table = engine.berries.table(*id);
@@ -267,7 +268,7 @@ impl Show {
                 // Half a particle is one in every second frame.
                 let count = (wanted + (self.chance >> 8) as f32 / (1 << 24) as f32) as usize;
                 if count > 0 {
-                    let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                    let at = Vec2::new(table.column(X)[row], table.column(Y)[row]) + Vec2::from(kind.drift(eye.into()));
                     // It turns with the berry, like the fire of a rocket.
                     let direction = Some(info.direction + table.column(ANGLE)[row]);
                     engine.eye.effects.burst(effect, Burst { at, count, direction, color: None, over: dt });
@@ -276,7 +277,7 @@ impl Show {
         }
     }
 
-    fn lights(&self, engine: &mut Engine, world: &World) {
+    fn lights(&self, engine: &mut Engine, world: &World, eye: Vec2) {
         let lights = &mut engine.eye.lights;
         lights.shining.iter_mut().for_each(Vec::clear);
         let dark = self.places.first().copied().flatten().map_or(0.0, |p| world.ctx.host.shared[p]);
@@ -291,7 +292,7 @@ impl Show {
             let column = |name: &str| table.column(kind.columns.iter().position(|c| c.0 == name).expect("always there"));
             let (reach, bright) = (column("light"), column("bright"));
             for row in 0..table.len() {
-                let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                let at = Vec2::new(table.column(X)[row], table.column(Y)[row]) + Vec2::from(kind.drift(eye.into()));
                 if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) {
                     let color = color.map(|c| c * bright[row].min(100.0));
                     lights.shining[kind.fixed as usize].push(Light { at, reach: reach[row].min(1e6), color });

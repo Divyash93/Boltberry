@@ -315,7 +315,7 @@ impl Editor {
         let window = self.ui.size * s;
         let zoom = page.closer * s;
         let off = (self.rig_area(page.moves).middle() * s - window * 0.5) * Vec2::new(1.0, -1.0);
-        Some(Eye { zoom, center: page.look - off / zoom, window })
+        Some(Eye { zoom, center: page.look - off / zoom, window, angle: 0.0 })
     }
 
     pub(super) fn rig_page(&mut self) {

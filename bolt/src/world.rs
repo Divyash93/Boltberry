@@ -7,7 +7,7 @@ use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
 use crate::why::{Cause, Watch};
 use boltberry::{
-    ANGLE, Align, Berries, Blend, Body, Font, Frames, Kind, KindId, Letters, Look, Moves, Shape, TextureId, Vec2, View, Writing,
+    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, Shape, TextureId, Vec2, View, Writing,
     X, Y, Z,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Picture, Program};
@@ -44,6 +44,9 @@ pub struct World {
     /// What the camera looks at, and how much closer than normal it is.
     eye: Vec2,
     zoom: f32,
+    /// How many degrees the camera is turned.
+    turn: f32,
+    chased: Chased,
     /// True when the camera should jump to its berry and not glide there.
     jump: bool,
     /// How much of the world the window shows with a normal zoom.
@@ -63,6 +66,16 @@ pub struct World {
     watch: Option<Box<Watch>>,
 }
 
+/// What the camera remembers of the berries that it follows.
+#[derive(Clone, Copy)]
+struct Chased {
+    last: Vec2,
+    /// How far it looks ahead now.
+    lead: Vec2,
+    /// How much smaller everything is so that all of them fit.
+    fit: f32,
+}
+
 /// Where the shared values and columns are that the game itself fills in, if the scripts use them.
 #[derive(Clone)]
 struct Places {
@@ -70,7 +83,7 @@ struct Places {
     /// The same, but seen from the middle of the screen.
     screen: [Option<usize>; 2],
     wheel: Option<usize>,
-    camera: [Option<usize>; 3],
+    camera: [Option<usize>; 4],
     paused: Option<usize>,
     area: [Option<usize>; 2],
     level: Option<usize>,
@@ -90,7 +103,7 @@ impl Places {
             mouse: ["mouse x", "mouse y"].map(|n| program.find(n)),
             screen: ["screen x", "screen y"].map(|n| program.find(n)),
             wheel: program.find("mouse wheel"),
-            camera: ["camera x", "camera y", "camera zoom"].map(|n| program.find(n)),
+            camera: ["camera x", "camera y", "camera zoom", "camera angle"].map(|n| program.find(n)),
             paused: program.find("paused now"),
             area: ["area x", "area y"].map(|n| program.find(n)),
             level: program.find("level number"),
@@ -238,6 +251,7 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
             visible: k.text.is_none(),
             fixed: k.fixed,
         });
+        berries.table_mut(id).far = far_of(k);
         // A ball is the same however it is turned.
         if !k.corners.is_empty() || (k.half.is_some() && k.stands_turned()) {
             berries.table_mut(id).set_form(&parts_of(k), k.stands_turned(), more);
@@ -247,11 +261,17 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
     program.kinds.iter().map(add).collect()
 }
 
+/// How it goes along with the camera, if it is a layer of the background.
+fn far_of(k: &KindInfo) -> Option<Far> {
+    let far = Far { parallax: k.parallax.into(), endless: k.steps().into() };
+    (far != Far { parallax: Vec2::ONE, endless: Vec2::ZERO }).then_some(far)
+}
+
 /// Adds a table for the letters of every text.
 fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Option<KindId>> {
     let add = |k: &KindInfo| {
         (k.text.is_some() || k.label).then(|| {
-            berries.add_kind(Kind {
+            let id = berries.add_kind(Kind {
                 texture: p.letters,
                 blend: Blend::Soft,
                 layer: k.layer,
@@ -261,7 +281,9 @@ fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Op
                 half: None,
                 visible: true,
                 fixed: k.fixed,
-            })
+            });
+            berries.table_mut(id).far = far_of(k);
+            id
         })
     };
     program.kinds.iter().map(add).collect()
@@ -293,6 +315,8 @@ impl World {
             first_level: None,
             eye: Vec2::ZERO,
             zoom: 1.0,
+            turn: 0.0,
+            chased: Chased { last: Vec2::ZERO, lead: Vec2::ZERO, fit: 1.0 },
             jump: true,
             window: program.game.size.into(),
             kinds,
@@ -444,6 +468,7 @@ impl World {
         new.areas = std::mem::take(&mut self.areas);
         (new.level, new.first_level) = (self.level, self.first_level);
         (new.eye, new.zoom, new.jump, new.window) = (self.eye, self.zoom, self.jump, self.window);
+        (new.turn, new.chased) = (self.turn, self.chased);
         *berries = new_berries;
         *self = new;
     }
@@ -457,7 +482,7 @@ impl World {
         }
         self.stay_in_corners(berries);
         self.saw(berries, Cause::Corner);
-        menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, self.mouse_at.map(|m| [self.eye + m / self.zoom, m]));
+        menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, self.mouse_at.map(|m| [self.seen(m), m]), self.eye);
         self.saw(berries, Cause::Menu);
         self.mouse_at = None;
         if self.paused() {
@@ -473,6 +498,7 @@ impl World {
             return self.look(berries, dt);
         }
         self.run_all(berries, |_, happens| happens == Happens::Frame);
+        glide::step_shared(&self.program, &mut self.ctx.host.shared, dt);
         glide::step(&self.program, &self.kinds, berries, dt, false);
         self.saw(berries, Cause::Glide(None));
         for chase in &mut self.chases {
@@ -504,7 +530,7 @@ impl World {
     fn come_near(&mut self, berries: &mut Berries) {
         let Some(size) = self.program.game.area.map(Vec2::from) else { return };
         let Some(block) = self.program.blocks.iter().position(|b| b.happens == Happens::Area) else { return };
-        let Some((new, far)) = self.areas.step(self.eye, self.window / self.zoom * 0.5, size) else {
+        let Some((new, far)) = self.areas.step(self.eye, self.half(), size) else {
             return;
         };
         if new.len() > MOST_AREAS {
@@ -636,6 +662,7 @@ impl World {
                     if let Some(paused) = self.places.paused {
                         self.ctx.host.shared[paused] = 0.0;
                     }
+                    glide::stop_shared(&self.program, &mut self.ctx.host.shared);
                     self.use_saved(&saved);
                     self.ctx.time = 0.0;
                     self.areas.forget();
@@ -659,25 +686,92 @@ impl World {
         }
         let zoom = self.places.camera[2].map_or(1.0, |place| shared[place]);
         self.zoom = if zoom.is_finite() { zoom.clamp(0.01, 100.0) } else { 1.0 };
-        let table = self.program.game.camera.map(|k| berries.table(self.kinds[k]));
-        let row = table.and_then(|t| (0..t.len()).find(|row| !t.is_leaving(*row)));
-        if let (Some(table), Some(row)) = (table, row) {
-            let goal = Vec2::new(table.column(X)[row], table.column(Y)[row]);
-            let part = if std::mem::take(&mut self.jump) { 1.0 } else { 1.0 - (-8.0 * dt).exp() };
-            self.eye += (goal - self.eye) * part;
+        let turn = self.places.camera[3].map_or(0.0, |place| shared[place]);
+        self.turn = if turn.is_finite() { turn } else { 0.0 };
+        if let Some([low, high]) = self.followed(berries) {
+            let jump = std::mem::take(&mut self.jump);
+            self.follow(low, high, jump, dt);
         }
+        self.zoom = (self.zoom * self.chased.fit).max(0.01);
         if let Some(world) = self.program.game.world {
-            let room = (Vec2::from(world) - self.window / self.zoom).max(Vec2::ZERO) * 0.5;
+            let room = (Vec2::from(world) * 0.5 - self.half()).max(Vec2::ZERO);
             self.eye = self.eye.clamp(-room, room);
         }
         if !self.eye.is_finite() {
             self.eye = Vec2::ZERO;
         }
+        let shared = &mut self.ctx.host.shared;
         for (i, place) in self.places.camera[..2].iter().enumerate() {
             if let Some(place) = place {
                 shared[*place] = self.eye[i];
             }
         }
+    }
+
+    /// The corners around all berries that the camera follows.
+    fn followed(&self, berries: &Berries) -> Option<[Vec2; 2]> {
+        let game = &self.program.game;
+        let mut found: Option<[Vec2; 2]> = None;
+        for kind in &game.camera {
+            let table = berries.table(self.kinds[*kind]);
+            let (xs, ys) = (table.column(X), table.column(Y));
+            // When all must fit, all count. Otherwise the first one of each kind.
+            let count = if game.follow.fit.is_some() { usize::MAX } else { 1 };
+            for row in (0..table.len()).filter(|row| !table.is_leaving(*row)).take(count) {
+                let at = Vec2::new(xs[row], ys[row]);
+                found = Some(found.map_or([at; 2], |[low, high]| [low.min(at), high.max(at)]));
+            }
+        }
+        found
+    }
+
+    /// Moves the camera after what is between these corners.
+    fn follow(&mut self, low: Vec2, high: Vec2, jump: bool, dt: f32) {
+        let how = &self.program.game.follow;
+        let part = |speed: f32| if jump { 1.0 } else { 1.0 - (-speed * dt).exp() };
+        if let Some(edge) = how.fit {
+            let most = self.window / (high - low + edge * 2.0).max(Vec2::ONE);
+            let fit = most.min_element().clamp(0.02, 1.0);
+            self.chased.fit += (fit - self.chased.fit) * part(how.speed * 0.5);
+        }
+        let middle = (low + high) * 0.5;
+        if how.ahead != 0.0 {
+            let way = middle - self.chased.last;
+            // Whoever is suddenly somewhere else did not run there.
+            if jump || way.abs().cmpgt(self.window * 0.25).any() {
+                self.chased.lead = Vec2::ZERO;
+            } else if dt > 0.0 {
+                let lead = (way / dt * how.ahead).clamp(self.window * -0.35, self.window * 0.35);
+                self.chased.lead += (lead - self.chased.lead) * part(3.0);
+            }
+            self.chased.last = middle;
+        }
+        let mut goal = middle + self.chased.lead + Vec2::from(how.offset);
+        if let Some(size) = how.screens.map(Vec2::from) {
+            goal = (goal / size).round() * size;
+        }
+        let mut away = goal - self.eye;
+        if !jump {
+            let room = Vec2::from(how.room) * 0.5;
+            away -= away.clamp(-room, room);
+        }
+        self.eye += away * part(how.speed);
+    }
+
+    /// Half of what the window shows of the world. A turned window reaches farther.
+    fn half(&self) -> Vec2 {
+        let half = self.window / self.zoom * 0.5;
+        if self.turn == 0.0 {
+            return half;
+        }
+        let (sin, cos) = self.turn.to_radians().sin_cos();
+        Vec2::new(half.x * cos.abs() + half.y * sin.abs(), half.x * sin.abs() + half.y * cos.abs())
+    }
+
+    /// Which place of the world is at this place of the screen.
+    fn seen(&self, screen: Vec2) -> Vec2 {
+        let way = screen / self.zoom;
+        self.eye + if self.turn == 0.0 { way } else { Vec2::from_angle(self.turn.to_radians()).rotate(way) }
     }
 
     /// Tells the game where the mouse is, in pixels from the top left corner of the window.
@@ -692,8 +786,9 @@ impl World {
             self.mouse_at = Some(screen);
             self.last_mouse = mouse;
         }
+        let seen = self.seen(screen);
         let shared = &mut self.ctx.host.shared;
-        for (places, at) in [(self.places.screen, screen), (self.places.mouse, self.eye + screen / self.zoom)] {
+        for (places, at) in [(self.places.screen, screen), (self.places.mouse, seen)] {
             for (i, place) in places.iter().enumerate() {
                 if let Some(place) = place {
                     shared[*place] = at[i];
@@ -705,11 +800,17 @@ impl World {
         }
     }
 
+    /// The tables that the screen effects leave alone.
+    pub fn clear(&self) -> impl Iterator<Item = KindId> {
+        let clear = self.program.kinds.iter().zip(self.kinds.iter().zip(&self.letters)).filter(|k| k.0.clear);
+        clear.flat_map(|(_, (kind, letters))| [*kind].into_iter().chain(*letters))
+    }
+
     /// What the window shows of the world, and of berries that are fixed on the screen.
     pub fn views(&self, window: Vec2) -> [View; 2] {
         [
-            View { center: self.eye, width: self.window.x / self.zoom, window },
-            View { center: Vec2::ZERO, width: self.window.x, window },
+            View { center: self.eye, width: self.window.x / self.zoom, window, angle: self.turn },
+            View { center: Vec2::ZERO, width: self.window.x, window, angle: 0.0 },
         ]
     }
 
@@ -1062,7 +1163,7 @@ mod tests {
     use super::*;
     use boltberry_script::Sound;
 
-    const VIEW: View = View { center: Vec2::ZERO, width: 960.0, window: Vec2::new(960.0, 640.0) };
+    const VIEW: View = View { center: Vec2::ZERO, width: 960.0, window: Vec2::new(960.0, 640.0), angle: 0.0 };
 
     struct Test {
         berries: Berries,
@@ -1596,6 +1697,113 @@ mod tests {
             t.step(0.1);
         }
         assert_eq!(t.world.eye, Vec2::new(450.0, 20.0), "it shows nothing outside of the world");
+    }
+
+    /// A game of 200 x 100 with this in its game part, and an A at 0, 0 that goes `vx` to the side.
+    fn filmed(game: &str) -> Test {
+        let mut t = Test::new(&format!("game\n  size 200 100\n{game}\n  start\n    make A\n    make B at 0, 0\nberry A\n  vx = 0\n  every frame\n    x += vx * dt\nberry B\n"));
+        t.step(0.1);
+        t
+    }
+
+    fn put(t: &mut Test, kind: usize, x: f32) {
+        t.berries.table_mut(t.world.kinds[kind]).column_mut(X)[0] = x;
+    }
+
+    #[test]
+    fn the_camera_can_follow_in_many_ways() {
+        // It starts with its offset, and is there sooner with more speed.
+        let mut t = filmed("  camera A\n  camera.offset 10 -5\n  camera.speed 2");
+        t.step(0.1);
+        assert_eq!(t.world.eye, Vec2::new(10.0, -5.0));
+        put(&mut t, 0, 100.0);
+        t.step(0.1);
+        assert!((t.world.eye.x - (10.0 + 100.0 * (1.0 - (-0.2f32).exp()))).abs() < 0.01, "{}", t.world.eye);
+
+        // Nothing moves while it stays in its room, and then only as far as it must.
+        let mut t = filmed("  camera A\n  camera.room 80 40\n  camera.speed 1000");
+        t.step(0.1);
+        put(&mut t, 0, 39.0);
+        t.step(0.1);
+        assert_eq!(t.world.eye.x, 0.0);
+        put(&mut t, 0, 60.0);
+        t.step(0.1);
+        assert_eq!(t.world.eye.x, 20.0);
+
+        // It looks to where A will be in half a second, and back when A stands still.
+        let mut t = filmed("  camera A\n  camera.ahead 0.5\n  camera.speed 1000");
+        t.step(0.02);
+        t.berries.table_mut(t.world.kinds[0]).column_mut(4)[0] = 100.0;
+        for _ in 0..200 {
+            t.step(0.02);
+        }
+        let ahead = t.world.eye.x - t.values("A", "x")[0];
+        assert!((ahead - 50.0).abs() < 0.5, "{ahead}");
+        t.berries.table_mut(t.world.kinds[0]).column_mut(4)[0] = 0.0;
+        for _ in 0..200 {
+            t.step(0.02);
+        }
+        assert!((t.world.eye.x - t.values("A", "x")[0]).abs() < 0.5);
+
+        // One screen, and then the next one.
+        let mut t = filmed("  camera A\n  camera.screens 200 100\n  camera.speed 1000");
+        for (x, eye) in [(99.0, 0.0), (101.0, 200.0), (-120.0, -200.0)] {
+            put(&mut t, 0, x);
+            t.step(0.1);
+            assert_eq!(t.world.eye.x, eye);
+        }
+    }
+
+    #[test]
+    fn the_camera_keeps_everybody_in_the_picture() {
+        let mut t = filmed("  camera A B\n  camera.fit 20\n  camera.speed 1000");
+        t.step(0.1);
+        assert_eq!(t.world.zoom, 1.0, "it never comes closer than normal");
+        put(&mut t, 1, 360.0);
+        t.step(0.1);
+        assert_eq!((t.world.eye.x, t.world.zoom), (180.0, 0.5));
+        // Without `fit` it only looks between them.
+        let mut t = filmed("  camera A B\n  camera.speed 1000");
+        put(&mut t, 1, 360.0);
+        t.step(0.1);
+        assert_eq!((t.world.eye.x, t.world.zoom), (180.0, 1.0));
+    }
+
+    #[test]
+    fn the_camera_turns_and_glides() {
+        let mut t = Test::new("game\n  size 200 100\n  start\n    glide camera.zoom to 2 in 1 straight\n    camera.angle = 90\n    glide open to 1 in 0.5\n  open = 0\n  at = 0\n  every frame\n    at = mouse.y\n");
+        for _ in 0..5 {
+            t.step(0.1);
+        }
+        assert!((t.world.zoom - 1.5).abs() < 0.001 && t.world.turn == 90.0, "{}", t.world.zoom);
+        assert_eq!(t.shared("open"), 1.0);
+        for _ in 0..6 {
+            t.step(0.1);
+        }
+        assert_eq!(t.world.zoom, 2.0);
+        // What is on the right of the screen is above the middle of the world.
+        let window = Vec2::new(200.0, 100.0);
+        t.world.point(window, Vec2::new(140.0, 50.0), 0.0);
+        t.step(0.1);
+        assert!((t.shared("at") - 20.0).abs() < 0.001, "{}", t.shared("at"));
+        // A turned window is as wide as it was high.
+        assert!(t.world.half().distance(Vec2::new(25.0, 50.0)) < 0.001);
+    }
+
+    #[test]
+    fn far_layers_are_clicked_where_they_are_seen() {
+        let mut t = Test::new("game\n  size 200 100\n  start\n    make Hill at 0, 0\n    camera.x = 100\nberry Hill\n  size 20\n  parallax 0.25 1\n  endless\n  on = 0\n  every frame\n    on = over\n");
+        let window = Vec2::new(200.0, 100.0);
+        t.step(0.1);
+        assert_eq!(t.world.eye.x, 100.0);
+        // It moved 25 to the left.
+        for (x, on) in [(-25.0, 1.0), (0.0, 0.0), (-100.0, 0.0)] {
+            t.world.point(window, window * 0.5 + Vec2::new(x, 0.0), 0.0);
+            t.step(0.1);
+            assert_eq!(t.values("Hill", "on"), [on], "at {x}");
+        }
+        let far = t.berries.table(t.world.kinds[0]).far.unwrap();
+        assert_eq!((far.parallax, far.endless), (Vec2::new(0.25, 1.0), Vec2::new(20.0, 0.0)));
     }
 
     #[test]

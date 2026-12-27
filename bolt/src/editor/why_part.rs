@@ -59,8 +59,8 @@ impl Editor {
         let s = self.ui.scale;
         let mut found: Option<(f32, _)> = None;
         for (info, kind) in world.program().kinds.iter().zip(world.kinds()) {
-            let eye = self.held_eye(info.fixed as usize);
-            let place = eye.center + (mouse * s - eye.window * 0.5) * Vec2::new(1.0, -1.0) / eye.zoom;
+            let eye = self.held_eye_of(info);
+            let place = eye.world(mouse * s);
             let table = engine.berries.table(*kind);
             // Small things can be clicked too.
             let half = (Vec2::from(info.size).abs() * 0.5).max(Vec2::splat(5.0 * s / eye.zoom));
@@ -185,12 +185,12 @@ impl Editor {
             return;
         }
         let (Some(world), s) = (self.play.world.as_ref(), self.ui.scale) else { return };
-        let on_screen = |eye: Eye, p: Vec2| ((p - eye.center) * eye.zoom * Vec2::new(1.0, -1.0) + eye.window * 0.5) / s;
+        let on_screen = |eye: Eye, p: Vec2| eye.pixel(p) / s;
         let room = Rect::new(0.0, 0.0, self.script_side().at.x, self.ui.size.y - HIGH);
         if let Some(berry) = self.held.why.berry {
             let Some(row) = engine.berries.row(berry) else { return };
             let Some(info) = world.kinds().iter().position(|k| *k == berry.kind()).map(|i| &world.program().kinds[i]) else { return };
-            let eye = self.held_eye(info.fixed as usize);
+            let eye = self.held_eye_of(info);
             let table = engine.berries.table(berry.kind());
             let [x, y, angle] = [X, Y, ANGLE].map(|c| table.column(c)[row]);
             let half = Vec2::from(info.size).abs() * 0.5 + 3.0 * s / eye.zoom;

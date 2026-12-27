@@ -333,7 +333,7 @@ impl Editor {
         let game = Vec2::from(self.program().game.size);
         let zoom = (area.size * s / (game * 1.12)).min_element() * self.closer;
         let off = (area.middle() * s - window * 0.5) * Vec2::new(1.0, -1.0);
-        Eye { zoom, center: self.look - off / zoom, window }
+        Eye { zoom, center: self.look - off / zoom, window, angle: 0.0 }
     }
 
     fn area(&self, i: usize) -> Area {
@@ -667,7 +667,8 @@ impl Editor {
     pub fn draw_scene(&mut self, engine: &mut Engine, visible: bool) {
         self.play.show_shaders(engine, visible, self.clock);
         let eye = self.eye();
-        engine.camera = Camera::flat(eye.center, eye.window / eye.zoom);
+        // Far layers are at their place here, wherever one looks.
+        engine.camera = Camera { middle: Vec2::ZERO, ..eye.camera() };
         // Here even fixed berries stand in the world, at their place in the first picture.
         engine.screen = engine.camera;
         engine.background = [0.0048, 0.0052, 0.0048];

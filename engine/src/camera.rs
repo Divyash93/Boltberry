@@ -7,6 +7,8 @@ use glam::{Mat4, Vec2, Vec3};
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub matrix: Mat4,
+    /// Where it stands. Far layers go along with it, see [`crate::Far`]. At 0 they are at their place.
+    pub middle: Vec2,
 }
 
 impl Camera {
@@ -16,12 +18,18 @@ impl Camera {
     /// A 2D camera. One unit is one pixel when `view_size` is the window size.
     /// `center` is the middle of the screen, y points up, and a higher z is in front.
     pub fn flat(center: Vec2, view_size: Vec2) -> Self {
+        Self::turned(center, view_size, 0.0)
+    }
+
+    /// A 2D camera that is turned to the left by this many degrees. The world seems to turn right.
+    pub fn turned(center: Vec2, view_size: Vec2, angle: f32) -> Self {
         let half = view_size.max(Vec2::ONE) * 0.5;
         let d = Self::FLAT_DEPTH;
         // Depth 0 is nearest: z = +d maps to 0 and z = -d maps to 1.
         let matrix = Mat4::from_scale(Vec3::new(1.0 / half.x, 1.0 / half.y, -0.5 / d))
+            * Mat4::from_rotation_z(-angle.to_radians())
             * Mat4::from_translation(Vec3::new(-center.x, -center.y, -d));
-        Self { matrix }
+        Self { matrix, middle: center }
     }
 
     /// A 3D camera at `eye` looking at `target`.
@@ -44,7 +52,14 @@ impl Camera {
             glam::Vec4::new(0.0, 0.0, r, -1.0),
             glam::Vec4::new(0.0, 0.0, r * near, 0.0),
         );
-        Self { matrix: proj * view }
+        Self { matrix: proj * view, middle: eye.truncate() }
+    }
+
+    /// The lower left and upper right corner of what a flat camera shows. More, if it is turned.
+    pub fn shows(&self) -> [Vec2; 2] {
+        let back = self.matrix.inverse();
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| back.project_point3(Vec3::new(x, y, 0.5)).truncate());
+        [corners.into_iter().reduce(Vec2::min).unwrap(), corners.into_iter().reduce(Vec2::max).unwrap()]
     }
 }
 
@@ -62,6 +77,15 @@ mod tests {
         close(c.matrix.project_point3(Vec3::new(100.0, 50.0, 1000.0)), Vec3::ZERO);
         close(c.matrix.project_point3(Vec3::new(200.0, 100.0, 0.0)), Vec3::new(1.0, 1.0, 0.5));
         close(c.matrix.project_point3(Vec3::new(0.0, 0.0, -1000.0)), Vec3::new(-1.0, -1.0, 1.0));
+    }
+
+    #[test]
+    fn a_turned_camera_turns_the_world_the_other_way() {
+        let c = Camera::turned(Vec2::new(100.0, 50.0), Vec2::new(200.0, 100.0), 90.0);
+        // What is above the middle is now on the right.
+        close(c.matrix.project_point3(Vec3::new(100.0, 100.0, 0.0)), Vec3::new(0.5, 0.0, 0.5));
+        let [low, high] = c.shows();
+        assert!(low.distance(Vec2::new(50.0, -50.0)) < 0.01 && high.distance(Vec2::new(150.0, 150.0)) < 0.01, "{low} {high}");
     }
 
     #[test]

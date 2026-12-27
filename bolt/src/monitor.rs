@@ -37,7 +37,8 @@ fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Ve
     let window = engine.size().max(Vec2::ONE);
     for (info, kind) in world.program().kinds.iter().zip(world.kinds()).rev() {
         let view = views[info.fixed as usize];
-        let mouse = view.center + (engine.mouse() - window * 0.5) * Vec2::new(1.0, -1.0) * view.width / window.x;
+        let way = (engine.mouse() - window * 0.5) * Vec2::new(1.0, -1.0) * view.width / window.x;
+        let mouse = view.center + Vec2::from_angle(view.angle.to_radians()).rotate(way) - Vec2::from(info.drift(view.center.into()));
         let half = Vec2::from(info.size).abs() * 0.5;
         let table = engine.berries.table(*kind);
         let (xs, ys) = (table.column(X), table.column(Y));

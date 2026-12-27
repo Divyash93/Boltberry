@@ -326,15 +326,28 @@ pub struct Eye {
     pub zoom: f32,
     pub center: Vec2,
     pub window: Vec2,
+    /// How many degrees it is turned.
+    pub angle: f32,
 }
 
 impl Eye {
     pub fn world(&self, pixel: Vec2) -> Vec2 {
-        self.center + (pixel - self.window * 0.5) * Vec2::new(1.0, -1.0) / self.zoom
+        let way = (pixel - self.window * 0.5) * Vec2::new(1.0, -1.0) / self.zoom;
+        self.center + if self.angle == 0.0 { way } else { Vec2::from_angle(self.angle.to_radians()).rotate(way) }
+    }
+
+    /// Where this place of the world is in the window.
+    pub fn pixel(&self, world: Vec2) -> Vec2 {
+        let way = Vec2::from_angle(-self.angle.to_radians()).rotate(world - self.center);
+        way * self.zoom * Vec2::new(1.0, -1.0) + self.window * 0.5
+    }
+
+    pub fn camera(&self) -> Camera {
+        Camera::turned(self.center, self.window / self.zoom, self.angle)
     }
 
     pub fn view(&self) -> View {
-        View { center: self.center, width: self.window.x / self.zoom, window: self.window }
+        View { center: self.center, width: self.window.x / self.zoom, window: self.window, angle: self.angle }
     }
 }
 
@@ -949,7 +962,7 @@ mod tests {
 
     #[test]
     fn the_eye_finds_the_right_place() {
-        let eye = Eye { zoom: 2.0, center: Vec2::new(100.0, 50.0), window: Vec2::new(800.0, 600.0) };
+        let eye = Eye { zoom: 2.0, center: Vec2::new(100.0, 50.0), window: Vec2::new(800.0, 600.0), angle: 0.0 };
         assert_eq!(eye.world(Vec2::new(400.0, 300.0)), Vec2::new(100.0, 50.0));
         assert_eq!(eye.world(Vec2::new(0.0, 0.0)), Vec2::new(-100.0, 200.0));
     }

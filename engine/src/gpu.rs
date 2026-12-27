@@ -1,4 +1,5 @@
 use crate::berries::{OWN, Table};
+use crate::camera::Camera;
 use crate::eye::{Drawer, Sight, Kit};
 use crate::mesh::{MeshBuffers, MeshPipelines};
 use crate::picture::{FRAME_LEVELS, Picture, dimmed, smaller_and_smaller};
@@ -140,6 +141,9 @@ pub(crate) struct Gpu {
     depth: wgpu::TextureView,
     /// One that moves, and one for berries that stay in their place on the screen.
     cameras: [(wgpu::Buffer, wgpu::BindGroup); 2],
+    /// One for each copy of a far layer, and which of them belong to which table.
+    far: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    far_of: Vec<Option<std::ops::Range<usize>>>,
     camera_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     /// Particles, lights, screen effects and own shaders.
@@ -217,20 +221,7 @@ impl Gpu {
                 count: None,
             }],
         });
-        let cameras = [(); 2].map(|_| {
-            let camera = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("camera"),
-                size: size_of::<Mat4>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("camera"),
-                layout: &camera_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
-            });
-            (camera, group)
-        });
+        let cameras = [(); 2].map(|_| new_camera(&device, &camera_layout));
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("picture"),
             entries: &[
@@ -311,6 +302,8 @@ impl Gpu {
             queue,
             config,
             cameras,
+            far: Vec::new(),
+            far_of: Vec::new(),
             camera_layout,
             texture_layout,
             drawer: Drawer::default(),
@@ -490,14 +483,15 @@ impl Gpu {
         &mut self,
         frame: wgpu::SurfaceTexture,
         clear: [f64; 3],
-        cameras: [&Mat4; 2],
+        cameras: [&Camera; 2],
         tables: &mut [Table],
         eye: &mut Sight,
     ) {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for ((buffer, _), camera) in self.cameras.iter().zip(cameras) {
-            self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(camera));
+            self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&camera.matrix));
         }
+        self.place_layers(cameras, tables);
         self.batches.resize_with(tables.len(), || BatchBuffers {
             places: std::array::from_fn(|_| Stream::new()),
             looks: None,
@@ -590,9 +584,12 @@ impl Gpu {
                         pass.set_pipeline(sprites);
                     }
                     let own = drawer.shade(&mut pass, i, OWN as u32 + 1);
-                    pass.set_bind_group(0, &self.cameras[table.kind.fixed as usize].1, &[]);
+                    let cameras = self.cameras_of(i, table);
                     if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &buffers.mesh, &self.meshes) {
-                        meshes.draw(&mut pass, mesh, buffers, &self.textures);
+                        for camera in cameras {
+                            pass.set_bind_group(0, &camera.1, &[]);
+                            meshes.draw(&mut pass, mesh, buffers, &self.textures);
+                        }
                         pass.set_pipeline(sprites);
                         continue;
                     }
@@ -601,7 +598,10 @@ impl Gpu {
                         pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
                     }
                     pass.set_vertex_buffer(OWN as u32, buffers.looks.as_ref().unwrap().slice(..));
-                    pass.draw(0..4, 0..table.len() as u32);
+                    for camera in cameras {
+                        pass.set_bind_group(0, &camera.1, &[]);
+                        pass.draw(0..4, 0..table.len() as u32);
+                    }
                     if own {
                         pass.set_pipeline(sprites);
                     }
@@ -622,6 +622,37 @@ impl Gpu {
 }
 
 impl Gpu {
+    /// A camera for every copy of every far layer.
+    fn place_layers(&mut self, cameras: [&Camera; 2], tables: &[Table]) {
+        self.far_of.clear();
+        let mut count = 0;
+        for table in tables {
+            let camera = cameras[table.kind.fixed as usize];
+            let seen = !table.is_empty() && table.kind.visible;
+            let range = table.copies(camera).filter(|_| seen).map(|places| {
+                let first = count;
+                for at in places {
+                    if count == self.far.len() {
+                        self.far.push(new_camera(&self.device, &self.camera_layout));
+                    }
+                    let matrix = camera.matrix * Mat4::from_translation(at.extend(0.0));
+                    self.queue.write_buffer(&self.far[count].0, 0, bytemuck::bytes_of(&matrix));
+                    count += 1;
+                }
+                first..count
+            });
+            self.far_of.push(range);
+        }
+    }
+
+    /// The table is drawn once with each of these.
+    fn cameras_of(&self, place: usize, table: &Table) -> &[(wgpu::Buffer, wgpu::BindGroup)] {
+        match &self.far_of[place] {
+            Some(range) => &self.far[range.clone()],
+            None => std::slice::from_ref(&self.cameras[table.kind.fixed as usize]),
+        }
+    }
+
     /// Draws these tables onto the finished picture.
     fn draw_over(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, tables: &[Table], order: impl Iterator<Item = usize>) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -643,15 +674,32 @@ impl Gpu {
         for i in order {
             let (table, buffers) = (&tables[i], &self.batches[i]);
             let Some(looks) = buffers.looks.as_ref().filter(|_| !table.is_empty() && table.kind.visible) else { continue };
-            pass.set_bind_group(0, &self.cameras[table.kind.fixed as usize].1, &[]);
             pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
             for (column, stream) in buffers.places.iter().enumerate() {
                 pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
             }
             pass.set_vertex_buffer(OWN as u32, looks.slice(..));
-            pass.draw(0..4, 0..table.len() as u32);
+            for camera in self.cameras_of(i, table) {
+                pass.set_bind_group(0, &camera.1, &[]);
+                pass.draw(0..4, 0..table.len() as u32);
+            }
         }
     }
+}
+
+fn new_camera(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let camera = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("camera"),
+        size: size_of::<Mat4>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("camera"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+    });
+    (camera, group)
 }
 
 /// How the lists of a table are given to a shader.
