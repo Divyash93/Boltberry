@@ -110,7 +110,6 @@ fn mistakes_say_how_to_write_it() {
         ("berry A\n  light 1 2\n", "light 200"),
         ("berry A\n  bright 2\n", "light 200"),
         ("berry A\n  shader \"a.wgsl\" nope\n", "nope = 1"),
-        ("berry A\n  text \"a\"\n  shader \"a.wgsl\"\n", "picture"),
         ("game\n  dark 5\n", "from 0 to 1"),
         ("game\n  vignete 1\n", "vignette"),
         ("game\n  exposure 9\n", "from -4 to 4"),

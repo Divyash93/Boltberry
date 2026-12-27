@@ -1,5 +1,6 @@
 //! Gamepads. All that are plugged in count as one, so it does not matter which one is used.
 
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder};
 use glam::Vec2;
 
@@ -57,6 +58,9 @@ pub struct Gamepad {
     down: [bool; BUTTONS.len()],
     pressed: [bool; BUTTONS.len()],
     arrows: [bool; 4],
+    /// It can shake. That needs a second thread, so only games that use it have it.
+    can_rumble: bool,
+    rumbling: Option<Effect>,
     /// From -1 to 1. Up is 1.
     pub left: Vec2,
     pub right: Vec2,
@@ -81,15 +85,51 @@ fn arrows(stick: Vec2, before: [bool; 4]) -> [bool; 4] {
     std::array::from_fn(|i| far[i] > ARROW[before[i] as usize])
 }
 
+fn find(rumble: bool) -> Option<Gilrs> {
+    match GilrsBuilder::new().with_force_feedback(rumble).build() {
+        Ok(source) | Err(gilrs::Error::NotImplemented(source)) => Some(source),
+        Err(_) => None,
+    }
+}
+
 impl Gamepad {
     pub(crate) fn new() -> Self {
-        // Without rumble it does not start a second thread.
-        let source = GilrsBuilder::new().with_force_feedback(false).build();
-        let source = match source {
-            Ok(source) | Err(gilrs::Error::NotImplemented(source)) => Some(source),
-            Err(_) => None,
-        };
-        Self { source, ..Self::default() }
+        Self { source: find(false), ..Self::default() }
+    }
+
+    /// Gets ready for [`Gamepad::rumble`]. Does nothing if it was called before.
+    pub fn expect_rumble(&mut self) {
+        if !std::mem::replace(&mut self.can_rumble, true) {
+            self.source = find(true).or(self.source.take());
+        }
+    }
+
+    /// Lets every gamepad that can do it shake: how strongly, from 0 to 1, and for how many seconds.
+    /// A new one takes the place of the last one.
+    pub fn rumble(&mut self, strength: f32, seconds: f32) {
+        self.expect_rumble();
+        self.rumbling = None;
+        let Some(source) = &mut self.source else { return };
+        let pads: Vec<_> = source.gamepads().filter(|p| p.1.is_ff_supported()).map(|p| p.0).collect();
+        // Not a number is no strength at all.
+        if pads.is_empty() || !(strength > 0.0 && seconds > 0.0) {
+            return;
+        }
+        let magnitude = (strength.min(1.0) * u16::MAX as f32) as u16;
+        let time = Ticks::from_ms((seconds.min(10.0) * 1000.0) as u32);
+        let shake = |kind| BaseEffect { kind, scheduling: Replay { play_for: time, ..Default::default() }, ..Default::default() };
+        let made = EffectBuilder::new()
+            .add_effect(shake(BaseEffectType::Strong { magnitude }))
+            .add_effect(shake(BaseEffectType::Weak { magnitude }))
+            .repeat(gilrs::ff::Repeat::For(time))
+            .gamepads(&pads)
+            .finish(source);
+        // A gamepad that was pulled out just now is no reason to stop the game.
+        self.rumbling = made.ok().filter(|e| e.play().is_ok());
+    }
+
+    pub fn stop_rumble(&mut self) {
+        self.rumbling = None;
     }
 
     /// Asks all gamepads. Called once in each frame.

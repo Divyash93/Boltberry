@@ -1,4 +1,5 @@
 use crate::berries::{OWN, Table};
+use crate::crowd::{Crowd, Run};
 use crate::camera::Camera;
 use crate::eye::{Drawer, Sight, Kit};
 use crate::mesh::{MeshBuffers, MeshPipelines};
@@ -152,6 +153,7 @@ pub(crate) struct Gpu {
     soft: wgpu::RenderPipeline,
     cutout: wgpu::RenderPipeline,
     batches: Vec<BatchBuffers>,
+    crowd: Crowd,
     layout: wgpu::PipelineLayout,
     meshes: Option<MeshPipelines>,
     videos: Option<VideoPainter>,
@@ -311,6 +313,7 @@ impl Gpu {
             soft,
             cutout,
             batches: Vec::new(),
+            crowd: Crowd::default(),
             layout,
             meshes: None,
             videos: None,
@@ -498,7 +501,16 @@ impl Gpu {
             mesh: None,
         });
 
-        for (table, buffers) in tables.iter_mut().zip(&mut self.batches) {
+        let mut over = vec![false; tables.len()];
+        for kind in &eye.over {
+            if let Some(over) = over.get_mut(kind.0 as usize) {
+                *over = true;
+            }
+        }
+        // Those that stand are drawn one after the other, from the back to the front.
+        let stands: Vec<bool> = tables.iter().zip(&over).map(|(t, over)| t.stands.is_some() && t.far.is_none() && !over).collect();
+
+        for ((table, buffers), stands) in tables.iter_mut().zip(&mut self.batches).zip(&stands) {
             if table.is_empty() || !table.kind.visible {
                 continue;
             }
@@ -507,6 +519,9 @@ impl Gpu {
                 let buffers = buffers.mesh.get_or_insert_with(MeshBuffers::new);
                 buffers.write(&self.device, &mut encoder, mesh, table.kind.layer, direct);
                 self.meshes.get_or_insert_with(|| MeshPipelines::new(&self.device, &self.layout, self.config.format));
+                continue;
+            }
+            if *stands {
                 continue;
             }
             for (column, stream) in buffers.places.iter_mut().enumerate() {
@@ -532,14 +547,10 @@ impl Gpu {
 
         // Low layers first, so higher ones are painted over them. Equal layers keep their order.
         let mut order: Vec<usize> = (0..tables.len()).collect();
-        order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer));
-
-        let mut over = vec![false; tables.len()];
-        for kind in &eye.over {
-            if let Some(over) = over.get_mut(kind.0 as usize) {
-                *over = true;
-            }
-        }
+        // Those that stand come after the ground of the same layer.
+        order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer).then(stands[a].cmp(&stands[b])));
+        self.crowd.gather(tables, &order, &stands, cameras, &eye.shaded);
+        self.crowd.send(&self.device, &mut encoder, self.info.direct_upload);
         let view = frame.texture.create_view(&Default::default());
         let mut drawer = std::mem::take(&mut self.drawer);
         drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1]);
@@ -583,12 +594,19 @@ impl Gpu {
                     if wanted == Blend::Soft && drawer.between(&mut pass, &mut done, place, eye, &self.cameras, &self.textures) {
                         pass.set_pipeline(sprites);
                     }
+                    if stands[i] {
+                        for run in self.crowd.runs_from(place) {
+                            self.draw_run(&mut pass, &drawer, tables, run);
+                        }
+                        pass.set_pipeline(sprites);
+                        continue;
+                    }
                     let own = drawer.shade(&mut pass, i, OWN as u32 + 1);
                     let cameras = self.cameras_of(i, table);
                     if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &buffers.mesh, &self.meshes) {
                         for camera in cameras {
                             pass.set_bind_group(0, &camera.1, &[]);
-                            meshes.draw(&mut pass, mesh, buffers, &self.textures);
+                            meshes.draw(&mut pass, mesh, buffers, &self.textures, 0..mesh.parts.len());
                         }
                         pass.set_pipeline(sprites);
                         continue;
@@ -622,6 +640,26 @@ impl Gpu {
 }
 
 impl Gpu {
+    /// Draws some berries of one table that stand next to each other in the crowd.
+    fn draw_run(&self, pass: &mut wgpu::RenderPass, drawer: &Drawer, tables: &[Table], run: &Run) {
+        let table = &tables[run.table];
+        pass.set_bind_group(0, &self.cameras[table.kind.fixed as usize].1, &[]);
+        if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &self.batches[run.table].mesh, &self.meshes) {
+            meshes.draw(pass, mesh, buffers, &self.textures, run.part.clone());
+            return;
+        }
+        if drawer.shade(pass, run.table, OWN as u32 + 1) {
+            pass.set_vertex_buffer(OWN as u32 + 1, self.crowd.own().slice(..));
+        } else {
+            pass.set_pipeline(&self.soft);
+        }
+        pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
+        for (slot, buffer) in self.crowd.lists().enumerate() {
+            pass.set_vertex_buffer(slot as u32, buffer.slice(..));
+        }
+        pass.draw(0..4, run.part.start as u32..run.part.end as u32);
+    }
+
     /// A camera for every copy of every far layer.
     fn place_layers(&mut self, cameras: [&Camera; 2], tables: &[Table]) {
         self.far_of.clear();
@@ -703,7 +741,7 @@ fn new_camera(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> (wgpu::B
 }
 
 /// How the lists of a table are given to a shader.
-fn sprite_lists() -> [Option<wgpu::VertexBufferLayout<'static>>; OWN + 1] {
+pub(crate) fn sprite_lists() -> [Option<wgpu::VertexBufferLayout<'static>>; OWN + 1] {
     const ONE: [[wgpu::VertexAttribute; 1]; OWN] = [
         wgpu::vertex_attr_array![0 => Float32],
         wgpu::vertex_attr_array![1 => Float32],

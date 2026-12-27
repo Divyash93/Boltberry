@@ -8,6 +8,7 @@ use crate::gpu::TextureId;
 use crate::sprites::Look;
 use glam::Vec2;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Width and height of the picture that holds the painted letters.
 pub(crate) const SHEET: u32 = 1024;
@@ -33,6 +34,20 @@ pub enum Font {
     Plain,
     /// A bit thicker than plain.
     Strong,
+    /// One of those from [`Letters::set_own`].
+    Own(u8),
+}
+
+/// A font file that was read.
+#[derive(Clone)]
+pub struct FontFile(Arc<fontdue::Font>);
+
+impl FontFile {
+    /// From the bytes of a .ttf or .otf file.
+    pub fn new(file: &[u8]) -> Result<Self, String> {
+        let font = fontdue::Font::from_bytes(file, Default::default()).map_err(|_| "it is no font. It must be a .ttf or .otf file")?;
+        Ok(Self(font.into()))
+    }
 }
 
 /// One line of text and how it should look.
@@ -46,6 +61,21 @@ pub struct Writing<'a> {
     pub color: [u8; 4],
     pub align: Align,
     pub font: Font,
+    /// Every letter has some empty room around it, for a shader that draws there.
+    pub room: bool,
+}
+
+/// So many fonts are always there.
+const BUILT_IN: usize = 4;
+
+fn place(font: Font) -> usize {
+    match font {
+        Font::Bold => 0,
+        Font::Code => 1,
+        Font::Plain => 2,
+        Font::Strong => 3,
+        Font::Own(i) => BUILT_IN + i as usize,
+    }
 }
 
 /// What part of the world the window shows. Needed to paint letters in the right size.
@@ -79,9 +109,10 @@ pub(crate) struct Painted {
 }
 
 pub struct Letters {
-    fonts: [fontdue::Font; 4],
+    /// First the built in ones, then the own ones of the game.
+    fonts: Vec<Arc<fontdue::Font>>,
     texture: TextureId,
-    known: HashMap<(char, u16, Font), Letter>,
+    known: HashMap<(char, u16, Font, bool), Letter>,
     pub(crate) painted: Vec<Painted>,
     /// Where the next letter goes, and how high the current line of letters is.
     next: [u32; 2],
@@ -107,10 +138,10 @@ impl Letters {
     /// `texture` must be an empty picture of [`SHEET`] by [`SHEET`] pixels.
     pub fn new(texture: TextureId) -> Self {
         let font = |file| {
-            fontdue::Font::from_bytes(file, Default::default()).expect("the built in font is fine")
+            Arc::new(fontdue::Font::from_bytes(file, Default::default()).expect("the built in font is fine"))
         };
         Self {
-            fonts: [
+            fonts: vec![
                 font(dejavu::sans::bold()),
                 font(dejavu::sans_mono::regular()),
                 font(dejavu::sans::regular()),
@@ -128,9 +159,26 @@ impl Letters {
     /// Uses another font file (.ttf or .otf). False if it is no font; then nothing changes.
     pub fn set_font(&mut self, font: Font, file: &[u8]) -> bool {
         let Ok(new) = fontdue::Font::from_bytes(file, Default::default()) else { return false };
-        self.fonts[font as usize] = new;
+        self.fonts[place(font)] = new.into();
         self.known.retain(|k, _| k.2 != font);
         true
+    }
+
+    /// The fonts of a game, for [`Font::Own`].
+    pub fn set_own(&mut self, fonts: &[FontFile]) {
+        let old = &self.fonts[BUILT_IN..];
+        if old.len() == fonts.len() && old.iter().zip(fonts).all(|(old, new)| Arc::ptr_eq(old, &new.0)) {
+            return;
+        }
+        self.fonts.truncate(BUILT_IN);
+        self.fonts.extend(fonts.iter().map(|f| f.0.clone()));
+        self.known.retain(|k, _| !matches!(k.2, Font::Own(_)));
+    }
+
+    /// The font for this letter. If an own one does not have it, a built in one helps out.
+    fn face(&self, c: char, font: Font) -> &fontdue::Font {
+        let first = &self.fonts[0];
+        self.fonts.get(place(font)).filter(|f| !matches!(font, Font::Own(_)) || f.lookup_glyph_index(c) != 0).unwrap_or(first)
     }
 
     /// The picture that tables with letters must use.
@@ -149,14 +197,14 @@ impl Letters {
 
     /// How wide a text is, in the unit of `size`.
     pub fn width(&self, text: &str, size: f32, font: Font) -> f32 {
-        text.chars().map(|c| self.fonts[font as usize].metrics(c, size).advance_width).sum()
+        text.chars().map(|c| self.face(c, font).metrics(c, size).advance_width).sum()
     }
 
-    fn letter(&mut self, c: char, pixels: u16, font: Font) -> Letter {
-        if let Some(letter) = self.known.get(&(c, pixels, font)) {
+    fn letter(&mut self, c: char, pixels: u16, font: Font, room: bool) -> Letter {
+        if let Some(letter) = self.known.get(&(c, pixels, font, room)) {
             return *letter;
         }
-        let (m, cover) = self.fonts[font as usize].rasterize(c, pixels as f32);
+        let (m, cover) = self.face(c, font).rasterize(c, pixels as f32);
         let mut letter = Letter {
             uv: [0; 4],
             size: Vec2::ZERO,
@@ -164,8 +212,9 @@ impl Letters {
             advance: m.advance_width,
         };
         if m.width > 0 && m.height > 0 {
-            // One empty pixel around each letter.
-            let (w, h) = (m.width as u32 + 2, m.height as u32 + 2);
+            // At least one empty pixel around each letter.
+            let pad = if room { (pixels as u32).div_ceil(6).max(2) } else { 1 };
+            let (w, h) = (m.width as u32 + pad * 2, m.height as u32 + pad * 2);
             if self.next[0] + w > SHEET {
                 self.next = [0, self.next[1] + self.line];
                 self.line = 0;
@@ -178,7 +227,7 @@ impl Letters {
             let [x, y] = self.next;
             let mut rgba = [255, 255, 255, 0].repeat((w * h) as usize);
             for (i, cover) in cover.iter().enumerate() {
-                let (px, py) = (i % m.width + 1, i / m.width + 1);
+                let (px, py) = (i % m.width + pad as usize, i / m.width + pad as usize);
                 rgba[(py * w as usize + px) * 4 + 3] = *cover;
             }
             self.painted.push(Painted { at: [x, y], size: [w, h], rgba });
@@ -186,11 +235,11 @@ impl Letters {
             self.line = self.line.max(h);
             // The empty pixels are drawn too: they give turned letters soft edges.
             letter.size = Vec2::new(w as f32, h as f32);
-            letter.corner -= Vec2::ONE;
+            letter.corner -= Vec2::splat(pad as f32);
             let part = |pixel: u32| (pixel as f32 / SHEET as f32 * u16::MAX as f32).round() as u16;
             letter.uv = [part(x), part(y), part(x + w), part(y + h)];
         }
-        self.known.insert((c, pixels, font), letter);
+        self.known.insert((c, pixels, font, room), letter);
         letter
     }
 
@@ -211,10 +260,10 @@ impl Letters {
         let mut line = Vec::with_capacity(w.text.len());
         for c in w.text.chars().filter(|c| !c.is_control()) {
             if let Some(before) = before {
-                width += self.fonts[w.font as usize].horizontal_kern(before, c, pixels).unwrap_or(0.0);
+                width += self.face(c, w.font).horizontal_kern(before, c, pixels).unwrap_or(0.0);
             }
             before = Some(c);
-            let letter = self.letter(c, pixels as u16, w.font);
+            let letter = self.letter(c, pixels as u16, w.font, w.room);
             line.push((width, letter));
             width += letter.advance;
         }
@@ -224,7 +273,7 @@ impl Letters {
             Align::Right => -width,
         };
         // The middle of a capital letter sits exactly on the place.
-        let capital = self.fonts[w.font as usize].metrics('H', pixels).height as f32;
+        let capital = self.face('H', w.font).metrics('H', pixels).height as f32;
         let mut origin = Vec2::new(start, capital * -0.5);
         let turned = w.angle != 0.0;
         if !turned {
@@ -280,7 +329,7 @@ mod tests {
 
     fn writing(text: &str) -> Writing<'_> {
         let place = Vec2::new(10.3, -7.7);
-        Writing { text, place, angle: 0.0, size: 32.0, color: [1, 2, 3, 4], align: Align::Center, font: Font::Bold }
+        Writing { text, place, angle: 0.0, size: 32.0, color: [1, 2, 3, 4], align: Align::Center, font: Font::Bold, room: false }
     }
 
     fn edges((places, looks): &(Vec<Vec2>, Vec<Look>)) -> (Vec2, Vec2) {

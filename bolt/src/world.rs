@@ -3,11 +3,12 @@
 use crate::actors::{self, Cast, Puppet};
 use crate::chase::{self, Chase};
 use crate::areas::Areas;
+use crate::bindings::Bindings;
 use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
 use crate::why::{Cause, Watch};
 use boltberry::{
-    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, Shape, TextureId, Vec2, View, Writing,
+    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, TextureId, Vec2, View, Writing,
     X, Y, Z, cores,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Parts, Picture, Program};
@@ -36,6 +37,7 @@ pub struct World {
     knots: Knots,
     casts: Vec<Cast>,
     places: Places,
+    bindings: Bindings,
     started: bool,
     /// Counted from 0.
     level: usize,
@@ -258,6 +260,7 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
             fixed: k.fixed,
         });
         berries.table_mut(id).far = far_of(k);
+        berries.table_mut(id).stands = k.foot().map(Stand::Below);
         // A ball is the same however it is turned.
         if !k.corners.is_empty() || (k.half.is_some() && k.stands_turned()) {
             berries.table_mut(id).set_form(&parts_of(k), k.stands_turned(), more);
@@ -273,6 +276,16 @@ fn far_of(k: &KindInfo) -> Option<Far> {
     (far != Far { parallax: Vec2::ONE, endless: Vec2::ZERO }).then_some(far)
 }
 
+/// Columns of letters, if their text stands or has a shader: where the feet of the berry are, and
+/// then the own values of the shader.
+const LETTER_FOOT: usize = OWN;
+pub const LETTER_VALUES: usize = OWN + 1;
+
+/// Is this a text whose letters have a shader?
+pub fn shaded_text(k: &KindInfo) -> bool {
+    k.text.is_some() && k.shader.is_some()
+}
+
 /// Adds a table for the letters of every text.
 fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Option<KindId>> {
     let add = |k: &KindInfo| {
@@ -283,12 +296,14 @@ fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Op
                 layer: k.layer,
                 look: Look::new(Vec2::ONE),
                 reach: 0.0,
-                fields: Vec::new(),
+                fields: if k.stands.is_some() || shaded_text(k) { vec![0.0; 5] } else { Vec::new() },
                 half: None,
                 visible: true,
                 fixed: k.fixed,
             });
             berries.table_mut(id).far = far_of(k);
+            // All letters stand where their berry stands.
+            berries.table_mut(id).stands = k.stands.map(|_| Stand::Column(LETTER_FOOT));
             id
         })
     };
@@ -308,7 +323,10 @@ impl World {
                 }
             }
         }
+        let bindings = Bindings::new(&program);
+        bindings.write_names(&mut ctx);
         Self {
+            bindings,
             letters: add_letters(&program, berries, pictures),
             moving: find_moving(&program, pictures),
             bodies: find_bodies(&program, &kinds),
@@ -470,6 +488,8 @@ impl World {
             let name = &self.program.kinds[old].name;
             new.program.kinds.iter().position(|k| k.name == *name).map(|i| new.kinds[i])
         });
+        new.bindings.keep(&new.program, &self.bindings, &self.program);
+        new.bindings.write_names(&mut new.ctx);
         new.ctx.time = self.ctx.time;
         new.started = self.started;
         new.areas = std::mem::take(&mut self.areas);
@@ -482,6 +502,12 @@ impl World {
 
     /// Moves the game on by `dt` seconds.
     pub fn step(&mut self, berries: &mut Berries, dt: f32) {
+        self.bindings.look(&mut self.ctx);
+        self.play(berries, dt);
+        self.bindings.answer(&self.program, &mut self.ctx);
+    }
+
+    fn play(&mut self, berries: &mut Berries, dt: f32) {
         self.ctx.dt = dt;
         self.ctx.time += dt;
         if !self.started {
@@ -827,12 +853,16 @@ impl World {
             let value = self.ctx.host.shared[*i];
             value.is_finite().then(|| format!("{} {value}\n", self.program.shared[*i].0))
         };
-        self.program.saved.iter().filter_map(line).collect()
+        let values: String = self.program.saved.iter().filter_map(line).collect();
+        values + &self.bindings.saved(&self.program)
     }
 
     /// Takes over what [`World::saved`] gave back. Names that the game does not know are left out.
     pub fn use_saved(&mut self, text: &str) {
         for line in text.lines() {
+            if self.bindings.use_saved(&self.program, line) {
+                continue;
+            }
             let Some((name, value)) = line.trim().rsplit_once(' ') else { continue };
             let place = self.program.saved.iter().find(|i| self.program.shared[**i].0 == name.trim());
             if let (Some(place), Ok(value)) = (place, value.parse::<f32>())
@@ -957,7 +987,8 @@ impl World {
                         Some(boltberry_script::Align::Right) => Align::Right,
                         _ => Align::Center,
                     },
-                    font: Font::Bold,
+                    font: info.font.map_or(Font::Bold, |i| Font::Own(i as u8)),
+                    room: shaded_text(info),
                 };
                 if info.label {
                     // Half as high as the berry, and dark on something light.
@@ -967,7 +998,17 @@ impl World {
                     writing.color = if light { [28, 26, 38, info.color[3]] } else { [255, 255, 255, info.color[3]] };
                 }
                 let view = if info.fixed { screen } else { view };
+                let foot = writing.place.y - info.foot().unwrap_or(0.0);
+                let own = info.shader.as_ref().filter(|_| shaded_text(info)).map(|s| s.own.iter().map(|c| from.column(*c)[row]).collect::<Vec<_>>());
+                let begin = berries.table(sheet).len();
                 let width = letters.write(berries.table_mut(sheet), view, writing);
+                if info.stands.is_some() || own.is_some() {
+                    let sheet = berries.table_mut(sheet);
+                    sheet.column_mut(LETTER_FOOT)[begin..].fill(foot);
+                    for (i, value) in own.into_iter().flatten().enumerate().take(4) {
+                        sheet.column_mut(LETTER_VALUES + i)[begin..].fill(value);
+                    }
+                }
                 if let Some(wide) = self.places.wide[kind] {
                     berries.table_mut(self.kinds[kind]).column_mut(wide)[row] = width * 0.5;
                 }
@@ -1209,6 +1250,38 @@ mod tests {
             let c = self.world.program.kinds[i].columns.iter().position(|c| c.0 == name).unwrap();
             self.berries.table(self.world.kinds[i]).column(c).to_vec()
         }
+    }
+
+    #[test]
+    fn letters_stand_and_shine_like_their_berry() {
+        let script = "game\n  start\n    make A at 0, 100\n    make T at 0, 50\nberry A\n  picture square\n  size 40 60\n  stands\n  label \"ab\"\n\
+            berry T\n  text \"xyz\"\n  size 20\n  much = 7\n  shader \"a.wgsl\" much\n";
+        let mut t = Test::new(script);
+        t.step(0.1);
+        t.world.write(&mut t.berries, &mut Letters::new(Default::default()), [VIEW; 2]);
+        let [label, text] = [0, 1].map(|i| t.berries.table(t.world.letters[i].unwrap()));
+        assert_eq!((label.stands, label.column(LETTER_FOOT)), (Some(Stand::Column(LETTER_FOOT)), &[70.0; 2][..]));
+        assert_eq!((text.stands, text.column(LETTER_VALUES)), (None, &[7.0; 3][..]));
+        assert_eq!(t.berries.table(t.world.kinds[0]).stands, Some(Stand::Below(30.0)));
+    }
+
+    #[test]
+    fn chosen_keys_stay_after_a_change_of_the_script() {
+        let script = "game\n  n = 0\n  keys jump space\n  every frame\n    if key jump\n      n += 1\n    if pressed f\n      ask key jump\n";
+        let mut t = Test::new(script);
+        for name in ["f", "k"] {
+            let i = KEYS.iter().position(|k| *k == name).unwrap();
+            (t.world.ctx.host.keys[i], t.world.ctx.host.keys[i + KEYS.len()]) = (1, 1);
+            t.step(0.1);
+            t.world.ctx.host.keys.fill(0);
+        }
+        assert_eq!(t.world.saved(), "keys jump k\n");
+        let new = Program::new(&[script.replace("+= 1", "+= 2")]).unwrap_or_else(|e| panic!("{}", e.message));
+        t.world.replace(new, &mut t.berries, &Default::default(), false);
+        t.step(0.1);
+        t.world.ctx.host.keys[KEYS.iter().position(|k| *k == "k").unwrap()] = 1;
+        t.step(0.1);
+        assert_eq!((t.shared("n"), t.world.ctx.host.key_names[0].as_str()), (2.0, "K"));
     }
 
     #[test]

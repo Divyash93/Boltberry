@@ -212,6 +212,12 @@ pub enum Ask {
     Flash { color: Option<[Expr; 3]>, seconds: Expr },
     /// True goes to the colour, false comes back from it.
     Fade { out: bool, color: Option<[Expr; 3]>, seconds: Expr },
+    /// How strongly the gamepad shakes, and how long.
+    Rumble(Expr, Expr),
+    /// The next key that is pressed is the new one for this.
+    Key(String),
+    /// All keys are again as the script says.
+    ResetKeys,
 }
 
 /// What a running script asked for. Values that were not given are NaN.
@@ -223,14 +229,21 @@ pub enum Asked {
     Shaking(bool),
     Flash { seconds: f32, color: [f32; 3] },
     Fade { out: bool, seconds: f32, color: [f32; 3] },
+    Rumble { strength: f32, seconds: f32 },
+    /// Place in [`crate::Program::actions`].
+    Key(usize),
+    ResetKeys,
 }
 
 const SHAKE: u32 = 0;
 const SHAKING: u32 = 1;
 const FLASH: u32 = 2;
 const FADE: u32 = 3;
+const RUMBLE: u32 = 4;
+const KEY: u32 = 5;
+const RESET_KEYS: u32 = 6;
 /// This number and all above it are bursts.
-const BURST: u32 = 4;
+const BURST: u32 = 7;
 
 impl Asked {
     pub(crate) fn new(what: u32, values: &[f32]) -> Self {
@@ -240,6 +253,9 @@ impl Asked {
             SHAKING => Self::Shaking(n(0) != 0.0),
             FLASH => Self::Flash { seconds: n(0), color: [n(1), n(2), n(3)] },
             FADE => Self::Fade { seconds: n(0), color: [n(1), n(2), n(3)], out: n(4) != 0.0 },
+            RUMBLE => Self::Rumble { strength: n(0), seconds: n(1) },
+            KEY => Self::Key(n(0) as usize),
+            RESET_KEYS => Self::ResetKeys,
             _ => Self::Burst { effect: (what - BURST) as usize, at: [n(0), n(1)], count: n(2), direction: n(3), color: [n(4), n(5), n(6)] },
         }
     }
@@ -308,6 +324,20 @@ pub(crate) fn read(r: &mut Reader) -> Result<Option<Ask>> {
         } else {
             Ask::Shake(r.expr()?)
         }
+    } else if r.word("rumble") {
+        let alone = r.tokens.is_empty();
+        let strength = if alone { Expr::Number(0.6) } else { r.expr()? };
+        let time = if r.tokens.is_empty() { Expr::Number(0.25) } else {
+            r.word("for");
+            seconds(r, 0.25)?
+        };
+        Ask::Rumble(strength, time)
+    } else if matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "ask" && b == "key") {
+        r.tokens = &r.tokens[2..];
+        Ask::Key(r.any_name("for what, like: ask key jump")?)
+    } else if matches!(r.tokens, [Token::Name(a), Token::Name(b)] if a == "reset" && b == "keys") {
+        r.tokens = &[];
+        Ask::ResetKeys
     } else if r.word("flash") {
         let (color, seconds) = both(r, 0.25)?;
         Ask::Flash { color, seconds }
@@ -337,7 +367,7 @@ pub(crate) fn effect_named(all: &mut Checked, at: At, name: &str) -> Result<usiz
     Ok(all.effects.len() - 1)
 }
 
-/// Turns an instruction into numbers. `effect` is the place of its effect, `me` is true in a
+/// Turns an instruction into numbers. `effect` is the place of its effect or key, `me` is true in a
 /// berry, and `num` works out one number.
 pub(crate) fn check_ask(ask: &Ask, effect: usize, me: bool, mut num: impl FnMut(&Expr) -> Result<Num>) -> Result<Do> {
     const NONE: Num = Num::Const(f32::NAN);
@@ -357,6 +387,9 @@ pub(crate) fn check_ask(ask: &Ask, effect: usize, me: bool, mut num: impl FnMut(
             Do::Ask(BURST + effect as u32, values)
         }
         Ask::Shake(n) => Do::Ask(SHAKE, list(&[Some(n)])?),
+        Ask::Rumble(strength, seconds) => Do::Ask(RUMBLE, list(&[Some(strength), Some(seconds)])?),
+        Ask::Key(_) => Do::Ask(KEY, vec![Num::Const(effect as f32)]),
+        Ask::ResetKeys => Do::Ask(RESET_KEYS, Vec::new()),
         Ask::Shaking(on) => Do::Ask(SHAKING, vec![Num::Const(*on as u8 as f32)]),
         Ask::Flash { color, seconds } => {
             let [r, g, b] = three(color);
@@ -567,9 +600,6 @@ pub(crate) fn connect(all: &mut Checked, parts: &[Part]) -> Result<()> {
             match (name.as_str(), setting, kind) {
                 ("stream", Setting::Words(w), Some(kind)) => all.kinds[kind].stream = Some(effect_named(all, *at, &w[0])?),
                 ("shader", _, Some(kind)) => {
-                    if all.kinds[kind].text.is_some() {
-                        return fail(*at, "A text can not have a shader. It works for berries with a picture");
-                    }
                     let shading = check_shader(all, *at, setting, |all, n| all.kinds[kind].columns.iter().position(|c| c.0 == n))?;
                     all.kinds[kind].shader = Some(shading);
                 }

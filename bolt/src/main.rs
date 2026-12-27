@@ -16,6 +16,7 @@ mod cinema;
 mod editor;
 mod files;
 mod areas;
+mod bindings;
 mod glide;
 mod menu;
 mod monitor;

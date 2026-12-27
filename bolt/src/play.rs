@@ -35,20 +35,21 @@ pub struct Version {
     rigs: Vec<Arc<Rig>>,
     films: Vec<Arc<Film>>,
     shaders: Vec<String>,
+    fonts: Vec<FontFile>,
 }
 
 impl From<Loaded> for Version {
     fn from(l: Loaded) -> Self {
-        let Loaded { program, paths, clips, songs, pictures, rigs, films, shaders } = l;
-        Self { program: program.into(), paths, clips, songs, pictures, rigs, films, shaders }
+        let Loaded { program, paths, clips, songs, pictures, rigs, films, shaders, fonts } = l;
+        Self { program: program.into(), paths, clips, songs, pictures, rigs, films, shaders, fonts }
     }
 }
 
 /// Without any files.
 #[cfg(test)]
 pub fn version(program: Rc<Program>) -> Rc<Version> {
-    let (clips, songs, pictures, rigs, films, shaders) = Default::default();
-    Rc::new(Version { program, paths: Vec::new(), clips, songs, pictures, rigs, films, shaders })
+    let (clips, songs, pictures, rigs, films, shaders, fonts) = Default::default();
+    Rc::new(Version { program, paths: Vec::new(), clips, songs, pictures, rigs, films, shaders, fonts })
 }
 
 pub struct Play {
@@ -166,7 +167,7 @@ impl Play {
         self.made += 1;
         engine.berries = Berries::default();
         let mut world = World::new(version.program.clone(), &mut engine.berries, &self.pictures, random);
-        if !world.program().saved.is_empty() {
+        if !world.program().saved.is_empty() || !world.program().actions.is_empty() {
             world.use_saved(&std::fs::read_to_string(self.keep_file()).unwrap_or_default());
         }
         self.kept = world.saved();
@@ -175,6 +176,7 @@ impl Play {
         self.mouse_waits = true;
         self.mistake = None;
         self.show.begin(engine);
+        engine.gamepad.stop_rumble();
         self.use_version(engine, &version);
         self.newest = Some(version);
     }
@@ -288,6 +290,7 @@ impl Play {
             if i < self.films_on_card.len() { self.films_on_card[i] = (film.clone(), id) } else { self.films_on_card.push((film.clone(), id)) }
         }
         self.pictures.videos = self.films_on_card.iter().map(|f| f.1).collect();
+        engine.letters.set_own(&loaded.fonts);
         self.songs = loaded.songs.clone();
         engine.speaker.forget_all();
         self.sounds = loaded.clips.iter().map(|clip| engine.speaker.add(clip.clone())).collect();
@@ -297,6 +300,9 @@ impl Play {
     fn use_version(&mut self, engine: &mut Engine, version: &Rc<Version>) {
         self.version = Some(version.clone());
         self.use_settings(engine);
+        if version.program.find("rumble used").is_some() {
+            engine.gamepad.expect_rumble();
+        }
         self.use_eye(engine, version.shaders.clone());
     }
 
@@ -656,6 +662,7 @@ impl Play {
             return None;
         }
         if self.monitor.held && !one_more {
+            engine.gamepad.stop_rumble();
             self.hold(engine, real);
             return None;
         }
@@ -808,6 +815,7 @@ impl Play {
         }
         let views = world.views(input.window);
         let views = self.show_views(engine, views, input.window, dt);
+        let rumble = self.show.rumble.take();
         let world = self.world.as_mut().unwrap();
         if !live {
             world.ctx.host.played.clear();
@@ -822,6 +830,9 @@ impl Play {
             }
             self.cinema.follow(engine, world, dt);
             return None;
+        }
+        if let Some((strength, seconds)) = rumble {
+            engine.gamepad.rumble(strength, seconds);
         }
         self.monitor.draw(engine, world, &self.pictures, views);
         let view = world.views(input.window)[0];

@@ -38,6 +38,8 @@ pub enum Expr {
     Call(String, Vec<Expr>),
     /// Is this key down? With `true`: was it pressed just now?
     Key(usize, bool),
+    /// The same for something that the game gave a name, like `key jump`.
+    Action(String, bool),
     Minus(Box<Expr>),
     Not(Box<Expr>),
     Op(Op, Box<Expr>, Box<Expr>),
@@ -155,7 +157,7 @@ pub enum Setting {
 }
 
 /// Settings that are only one word.
-pub(crate) const FLAGS: [&str; 9] = ["solid", "platform", "physics", "turns", "fixed", "always", "choice", "endless", "clear"];
+pub(crate) const FLAGS: [&str; 10] = ["stands", "solid", "platform", "physics", "turns", "fixed", "always", "choice", "endless", "clear"];
 
 /// The `game` part, one `berry`, one `piece` or one `level`.
 #[derive(Clone, Debug)]
@@ -430,18 +432,16 @@ impl<'a> Reader<'a> {
             "true" => return Ok(Expr::Number(1.0)),
             "false" => return Ok(Expr::Number(0.0)),
             "key" | "pressed" => {
-                let key = match self.tokens.first() {
-                    Some(Token::Name(n)) => n.to_lowercase(),
+                let said = match self.tokens.first() {
+                    Some(Token::Name(n)) => n.clone(),
                     Some(Token::Number(n)) => n.to_string(),
                     _ => return fail(self.at, format!("Which key? Write it like: {name} left")),
                 };
+                let key = said.to_lowercase();
                 self.tokens = &self.tokens[1..];
                 return match KEYS.iter().position(|k| *k == key) {
                     Some(i) => Ok(Expr::Key(i, name == "pressed")),
-                    None => fail(
-                        self.at,
-                        format!("I do not know the key \"{key}\". Use a letter, a number, or: {}", KEYS[..8].join(", ")),
-                    ),
+                    None => Ok(Expr::Action(said, name == "pressed")),
                 };
             }
             _ => {}
@@ -939,6 +939,7 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                         .filter(|t| name != "ignore" || **t != Token::Sign(","))
                         .map(|t| match t {
                             Token::Name(n) => Ok(n.clone()),
+                            Token::Number(n) if name == "keys" => Ok(n.to_string()),
                             _ => fail(at, format!("I do not understand this setting of \"{name}\"")),
                         })
                         .collect::<Result<_>>()?,

@@ -29,7 +29,15 @@ fn bolt_screen(@builtin(vertex_index) i: u32) -> bolt_Out {
 @fragment
 fn bolt_pixel(in: bolt_Out) -> @location(0) vec4<f32> {
     bolt_part = in.part;
-    let texels = in.uv * (in.part.zw - in.part.xy) * vec2<f32>(textureDimensions(bolt_picture));
+    var pixels = abs(in.part.zw - in.part.xy) * vec2<f32>(textureDimensions(bolt_picture));
+    let corners = bolt_info.corners;
+    if any(corners > vec4<f32>(0.0)) {
+        let size = max(abs(in.size), vec2<f32>(0.001));
+        bolt_cut = min(corners.xy / max(pixels, vec2<f32>(1.0)), vec2<f32>(0.5));
+        bolt_shown = min(corners.zw / size, vec2<f32>(0.5));
+        pixels = size * corners.xy / max(corners.zw, vec2<f32>(0.001));
+    }
+    let texels = in.uv * pixels;
     let a = dpdx(texels);
     let b = dpdy(texels);
     bolt_level = max(0.5 * log2(max(max(dot(a, a), dot(b, b)), 0.0001)), 0.0);

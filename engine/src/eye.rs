@@ -10,14 +10,26 @@ use crate::lights::{Lamps, Lights};
 use crate::screen::{Finisher, Screen};
 use crate::shaders::{Info, Shader, ShaderId};
 
+/// A kind of berries that is not drawn in the normal way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shade {
+    pub kind: KindId,
+    /// None shows the picture as it is, for `corners`.
+    pub shader: Option<ShaderId>,
+    /// Which columns the shader gets as its own values.
+    pub own: [Option<usize>; 4],
+    /// The corners of the picture that keep their size when it is stretched: how wide and high
+    /// they are in the picture, and in the game. 0 is none.
+    pub corners: [f32; 4],
+}
+
 /// What a game shows besides its berries.
 #[derive(Default)]
 pub struct Sight {
     pub effects: Effects,
     pub lights: Lights,
     pub screen: Screen,
-    /// Kinds of berries with an own shader, and which of their columns it gets.
-    pub shaded: Vec<(KindId, ShaderId, [Option<usize>; 4])>,
+    pub shaded: Vec<Shade>,
     /// Seconds, for shaders.
     pub time: f32,
     /// How big the screen is in units of the game, for shaders.
@@ -194,14 +206,19 @@ enum Extra {
 /// Values for the own shader of one kind.
 struct Shaded {
     table: usize,
-    shader: usize,
+    /// None is the plain one.
+    shader: Option<usize>,
     own: usize,
+    info: usize,
 }
 
 struct Shading {
     layout: wgpu::BindGroupLayout,
-    /// For berries, and for the whole screen.
-    infos: [(wgpu::Buffer, wgpu::BindGroup); 2],
+    /// For the whole screen.
+    screen: (wgpu::Buffer, wgpu::BindGroup),
+    /// For berries. The first one has no corners.
+    infos: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    plain: Option<Shader>,
     /// None is a shader that never worked.
     shaders: Vec<Option<Shader>>,
     own: Vec<wgpu::Buffer>,
@@ -250,14 +267,19 @@ fn plan(tables: &[Option<(f32, bool)>], effects: &Effects, dark: bool, extras: &
     extras.extend(sorted.into_iter().map(|s| (s.0, s.3)));
 }
 
+impl Shading {
+    fn new(kit: &Kit) -> Self {
+        let layout = kit.uniform_layout("own shader", wgpu::ShaderStages::VERTEX_FRAGMENT);
+        let info = || kit.uniform("own shader", size_of::<Info>(), &layout);
+        let (screen, infos) = (info(), vec![info()]);
+        Self { layout, screen, infos, plain: None, shaders: Vec::new(), own: Vec::new(), values: Vec::new() }
+    }
+}
+
 impl Drawer {
     /// Takes over a shader with this number, or a new one. If it has a mistake, the old one stays.
     pub fn set_shader(&mut self, kit: &Kit, sprites: &[Option<wgpu::VertexBufferLayout>], id: Option<ShaderId>, source: &str) -> Result<ShaderId, String> {
-        let shading = self.shading.get_or_insert_with(|| {
-            let layout = kit.uniform_layout("own shader", wgpu::ShaderStages::VERTEX_FRAGMENT);
-            let infos = [(); 2].map(|_| kit.uniform("own shader", size_of::<Info>(), &layout));
-            Shading { layout, infos, shaders: Vec::new(), own: Vec::new(), values: Vec::new() }
-        });
+        let shading = self.shading.get_or_insert_with(|| Shading::new(kit));
         let new = Shader::new(kit, &shading.layout, sprites, source)?;
         match id {
             Some(id) => {
@@ -301,16 +323,35 @@ impl Drawer {
         if self.apart || eye.screen.needed() || eye.expect[1] {
             self.finisher.get_or_insert_with(|| Finisher::new(kit)).prepare(kit, &eye.screen, own);
         }
-        let Some(shading) = &mut self.shading else { return };
-        let info = Info { own: [0.0; 4], size: eye.size, window: kit.size.map(|s| s as f32), time: eye.time, empty: [0.0; 3] };
-        for (own, (buffer, _)) in [[0.0; 4], eye.screen.shader.map_or([0.0; 4], |s| s.1)].into_iter().zip(&shading.infos) {
-            kit.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&Info { own, ..info }));
+        if self.shading.is_none() && eye.shaded.iter().any(|s| s.corners != [0.0; 4]) {
+            self.shading = Some(Shading::new(kit));
         }
-        for (kind, shader, own) in &eye.shaded {
-            let (table, shader) = (kind.0 as usize, shader.0 as usize);
+        let Some(shading) = &mut self.shading else { return };
+        let info = Info { own: [0.0; 4], size: eye.size, window: kit.size.map(|s| s as f32), time: eye.time, empty: [0.0; 3], corners: [0.0; 4] };
+        kit.queue.write_buffer(&shading.infos[0].0, 0, bytemuck::bytes_of(&info));
+        let own = eye.screen.shader.map_or([0.0; 4], |s| s.1);
+        kit.queue.write_buffer(&shading.screen.0, 0, bytemuck::bytes_of(&Info { own, ..info }));
+        let mut infos = 1;
+        for Shade { kind, shader, own, corners } in &eye.shaded {
+            let table = kind.0 as usize;
             let Some(t) = tables.get(table).filter(|t| t.kind.visible && !t.is_empty()) else { continue };
-            if !shading.shaders.get(shader).is_some_and(Option::is_some) {
-                continue;
+            let shader = shader.map(|s| s.0 as usize).filter(|s| shading.shaders.get(*s).is_some_and(Option::is_some));
+            let mut place_of_info = 0;
+            if *corners != [0.0; 4] {
+                if infos == shading.infos.len() {
+                    shading.infos.push(kit.uniform("own shader", size_of::<Info>(), &shading.layout));
+                }
+                kit.queue.write_buffer(&shading.infos[infos].0, 0, bytemuck::bytes_of(&Info { corners: *corners, ..info }));
+                (place_of_info, infos) = (infos, infos + 1);
+            }
+            if shader.is_none() {
+                if place_of_info == 0 {
+                    continue;
+                }
+                if shading.plain.is_none() {
+                    let new = Shader::new(kit, &shading.layout, &crate::gpu::sprite_lists(), crate::shaders::PLAIN);
+                    shading.plain = Some(new.expect("the plain shader is fine"));
+                }
             }
             shading.values.clear();
             shading.values.resize(t.len(), [0.0; 4]);
@@ -331,7 +372,7 @@ impl Drawer {
                 if place < shading.own.len() { shading.own[place] = buffer } else { shading.own.push(buffer) }
             }
             kit.queue.write_buffer(&shading.own[place], 0, bytes);
-            self.shaded.push(Shaded { table, shader, own: place });
+            self.shaded.push(Shaded { table, shader, own: place, info: place_of_info });
         }
     }
 
@@ -386,8 +427,12 @@ impl Drawer {
     pub fn shade(&self, pass: &mut wgpu::RenderPass, table: usize, slot: u32) -> bool {
         let Some(shaded) = self.shaded.iter().find(|s| s.table == table) else { return false };
         let shading = self.shading.as_ref().expect("was prepared");
-        pass.set_pipeline(&shading.shaders[shaded.shader].as_ref().expect("was checked").berry);
-        pass.set_bind_group(2, &shading.infos[0].1, &[]);
+        let shader = match shaded.shader {
+            Some(i) => &shading.shaders[i],
+            None => &shading.plain,
+        };
+        pass.set_pipeline(&shader.as_ref().expect("was checked").berry);
+        pass.set_bind_group(2, &shading.infos[shaded.info].1, &[]);
         pass.set_vertex_buffer(slot, shading.own[shaded.own].slice(..));
         true
     }
@@ -403,7 +448,7 @@ impl Drawer {
             move |pass: &mut wgpu::RenderPass| {
                 pass.set_pipeline(&shader.screen);
                 pass.set_bind_group(0, camera, &[]);
-                pass.set_bind_group(2, &shading.unwrap().infos[1].1, &[]);
+                pass.set_bind_group(2, &shading.unwrap().screen.1, &[]);
                 pass.draw(0..3, 0..1);
             }
         });

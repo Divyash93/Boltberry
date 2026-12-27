@@ -124,6 +124,9 @@ pub fn check(source: &str) -> Result<(), String> {
     })
 }
 
+/// Shows the picture as it is.
+pub(crate) const PLAIN: &str = "fn pixel(in: Pixel) -> vec4<f32> { return picture(in.uv) * in.color; }";
+
 pub(crate) struct Shader {
     pub berry: wgpu::RenderPipeline,
     pub screen: wgpu::RenderPipeline,
@@ -138,6 +141,8 @@ pub(crate) struct Info {
     pub window: [f32; 2],
     pub time: f32,
     pub empty: [f32; 3],
+    /// Corners that keep their size: in the picture, and in the game.
+    pub corners: [f32; 4],
 }
 
 impl Shader {

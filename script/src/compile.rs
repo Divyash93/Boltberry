@@ -9,7 +9,7 @@ use crate::effects::{Asked, EffectInfo};
 use crate::check::{Checked, Code, Do, Num, One, Yes, check};
 use crate::read::{Op, Sound, read};
 use crate::tiles::Map;
-use crate::{Animation, PictureFile, At, Block, Error, GameInfo, Happens, KEYS, KindInfo, Tie, Words};
+use crate::{Action, Animation, PictureFile, At, Block, Error, GameInfo, Happens, KEYS, KindInfo, Tie, Words};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::Ieee32;
 use cranelift_codegen::ir::{AbiParam, FuncRef, InstBuilder, MemFlagsData, Type, Value, types::*};
@@ -81,6 +81,8 @@ pub struct Host {
     values: Vec<f32>,
     first_values: Vec<Vec<f32>>,
     texts: Vec<Vec<Words>>,
+    /// How the key for each of [`Program::actions`] is called, for texts.
+    pub key_names: Vec<String>,
     /// The shared value with the language.
     language: Option<usize>,
     /// Slower machine code runs, which says in which line it is and what it changes. The values
@@ -183,6 +185,7 @@ impl Host {
             values: Vec::new(),
             first_values: Vec::new(),
             texts: Vec::new(),
+            key_names: Vec::new(),
             language: None,
             tells: false,
             line: At::default(),
@@ -286,10 +289,15 @@ unsafe extern "C" fn host_value(ctx: *mut Ctx, value: f32) {
 }
 
 /// Puts the words of a text and the waiting values together.
-fn join(line: &mut String, words: &Words, values: &mut Vec<f32>) {
+fn join(line: &mut String, words: &Words, values: &mut Vec<f32>, keys: &[String]) {
     for (i, part) in words.parts.iter().enumerate() {
         line.push_str(part);
-        if let Some(value) = words.values.get(i).map(|v| values[*v]) {
+        if let Some(place) = words.values.get(i) {
+            let value = values[*place];
+            if words.names.contains(place) {
+                line.push_str(keys.get(value as usize).map_or("", |k| k));
+                continue;
+            }
             // At most 2 digits after the point, and never "-0".
             let tidy = (value as f64 * 100.0).round() / 100.0 + 0.0;
             let _ = write!(line, "{tidy}");
@@ -303,7 +311,7 @@ unsafe extern "C" fn host_show(ctx: *mut Ctx, text: u32) {
     let mut line = host.shown.take().unwrap_or_default();
     line.clear();
     let language = host.text(text);
-    join(&mut line, &host.texts[text as usize][language], &mut host.values);
+    join(&mut line, &host.texts[text as usize][language], &mut host.values, &host.key_names);
     host.shown = Some(line);
 }
 
@@ -311,7 +319,7 @@ unsafe extern "C" fn host_write(ctx: *mut Ctx, text: u32, row: u64) {
     let host = unsafe { &mut (*ctx).host };
     let start = host.words.len();
     let language = host.text(text);
-    join(&mut host.words, &host.texts[text as usize][language], &mut host.values);
+    join(&mut host.words, &host.texts[text as usize][language], &mut host.values, &host.key_names);
     host.written.push((row as u32, start..host.words.len()));
 }
 
@@ -412,6 +420,9 @@ pub struct Program {
     pub effects: Vec<EffectInfo>,
     /// Every shader file, and where the script says so.
     pub shaders: Vec<(At, String)>,
+    /// Every font file, and where it is used first.
+    pub fonts: Vec<(At, String)>,
+    pub actions: Vec<Action>,
     /// How the game's `start` is written. When this changes, the game must start again.
     pub start: String,
     pub levels: Vec<String>,
@@ -452,8 +463,8 @@ impl Program {
         let functions = compile(&checked, false)
             .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
         let files = files.iter().map(|f| f.as_ref().to_string()).collect();
-        let Checked { game, shared, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, .. } = checked;
-        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, texts, functions, telling: OnceCell::new(), files })
+        let Checked { game, shared, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, start, levels, saved, maps, ties, rays, .. } = checked;
+        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, start, levels, saved, maps, ties, rays, texts, functions, telling: OnceCell::new(), files })
     }
 
     /// Makes the code for [`Host::tells`] ready. False if that is not possible.

@@ -36,6 +36,7 @@ pub struct Triangles {
     points: Vec<[f32; 2]>,
     clip: Vec<[[f32; 2]; 3]>,
     corners: Vec<u32>,
+    apart: bool,
 }
 
 impl Triangles {
@@ -46,15 +47,23 @@ impl Triangles {
         self.vertices.clear();
         self.indices.clear();
         self.batches.clear();
+        self.apart = false;
+    }
+
+    /// What comes next begins a new batch, even if it has the same picture.
+    pub fn part(&mut self) {
+        self.apart = true;
     }
 
     fn batch(&mut self, page: u32, blend: Blend, dark: [u8; 3], added: usize) {
         if let Some(b) = self.batches.last_mut()
+            && !self.apart
             && (b.page, b.blend, b.dark) == (page, blend, dark)
         {
             b.index_count += added as u32;
         } else if added > 0 {
             let first_index = (self.indices.len() - added) as u32;
+            self.apart = false;
             self.batches.push(Batch { page, blend, dark, first_index, index_count: added as u32 });
         }
     }

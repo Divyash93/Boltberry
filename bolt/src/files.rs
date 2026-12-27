@@ -1,6 +1,6 @@
 //! Finds and reads the files of a game: scripts, pictures and sounds.
 
-use boltberry::{Clip, Frames, Picture, Song, Vec2, shaders::check};
+use boltberry::{Clip, FontFile, Frames, Picture, Song, Vec2, shaders::check};
 use boltberry_bones::{Character, Skeleton};
 use boltberry_video::{Frame, Kind, Settings, Video};
 use boltberry_script::{Error, Program, Sound};
@@ -25,6 +25,7 @@ pub struct Album {
     clips: Shelf<PathBuf, Clip>,
     songs: Shelf<PathBuf, Song>,
     shaders: Shelf<PathBuf, String>,
+    fonts: Shelf<PathBuf, FontFile>,
     ready: HashMap<String, Clip>,
     /// With the time of every file that belongs to it.
     rigs: HashMap<PathBuf, (Stamp, Arc<Rig>)>,
@@ -169,6 +170,7 @@ pub struct Loaded {
     pub films: Vec<Arc<Film>>,
     /// The text of every shader.
     pub shaders: Vec<String>,
+    pub fonts: Vec<FontFile>,
 }
 
 fn saved(path: &Path) -> Option<SystemTime> {
@@ -241,7 +243,7 @@ impl Files {
             Sound::File(name) => Some(name),
             _ => None,
         });
-        let names = sounds.chain(program.pictures.iter().map(|p| &p.name)).chain(program.songs.iter().chain(&program.shaders).map(|s| &s.1));
+        let names = sounds.chain(program.pictures.iter().map(|p| &p.name)).chain(program.songs.iter().chain(&program.shaders).chain(&program.fonts).map(|s| &s.1));
         self.used = names.map(|n| folder.join(n)).collect();
 
         let mut pictures = Vec::new();
@@ -348,7 +350,13 @@ impl Files {
             });
             shaders.push(made.map_err(|e| Error { at: *at, message: format!("I can not use the shader {name}: {e}") })?);
         }
-        Ok(Loaded { program, paths: self.paths.clone(), clips, songs, pictures, rigs, films, shaders })
+        let mut fonts = Vec::new();
+        for (at, name) in &program.fonts {
+            let path = folder.join(name);
+            let made = take(&mut album.fonts, &album.packed, path.clone(), &path, |bytes| FontFile::new(&bytes));
+            fonts.push(made.map_err(|e| Error { at: *at, message: format!("I can not use the font {name}: {e}") })?);
+        }
+        Ok(Loaded { program, paths: self.paths.clone(), clips, songs, pictures, rigs, films, shaders, fonts })
     }
 
     pub fn explain(&self, e: &Error) -> String {

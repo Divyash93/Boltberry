@@ -46,6 +46,8 @@ pub struct Mesh {
     /// Three for every triangle.
     pub indices: Vec<u32>,
     pub parts: Vec<MeshPart>,
+    /// Only needed if the kind stands: for each character how high its feet are, and its first part.
+    pub feet: Vec<(f32, usize)>,
 }
 
 impl Mesh {
@@ -53,6 +55,7 @@ impl Mesh {
         self.vertices.clear();
         self.indices.clear();
         self.parts.clear();
+        self.feet.clear();
     }
 }
 
@@ -155,6 +158,7 @@ impl MeshPipelines {
         mesh: &Mesh,
         buffers: &MeshBuffers,
         textures: &[(wgpu::Texture, wgpu::BindGroup)],
+        parts: std::ops::Range<usize>,
     ) {
         if mesh.parts.is_empty() {
             return;
@@ -162,7 +166,7 @@ impl MeshPipelines {
         pass.set_vertex_buffer(0, buffers.vertices.buffer().slice(..));
         pass.set_vertex_buffer(1, buffers.own.buffer().slice(..));
         pass.set_index_buffer(buffers.indices.buffer().slice(..), wgpu::IndexFormat::Uint32);
-        for (i, part) in mesh.parts.iter().enumerate() {
+        for (i, part) in mesh.parts.iter().enumerate().take(parts.end).skip(parts.start) {
             pass.set_pipeline(match part.mix {
                 Mix::Normal | Mix::Add => &self.normal,
                 Mix::Multiply => &self.multiply,

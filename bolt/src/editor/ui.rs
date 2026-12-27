@@ -1108,7 +1108,7 @@ impl Ui {
                     let size = size * s / eye.zoom;
                     let table = engine.berries.table_mut(tables.text);
                     let first = table.len();
-                    let writing = Writing { text: &text, place, angle: 0.0, size, color, align, font };
+                    let writing = Writing { text: &text, place, angle: 0.0, size, color, align, font, room: false };
                     engine.letters.write(table, eye.view(), writing);
                     (table, first)
                 }

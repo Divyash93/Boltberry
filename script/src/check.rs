@@ -7,7 +7,7 @@ use crate::tiles::{Group, Map, Tile, cells};
 use crate::corners::cut;
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
-    ANGLE, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, Tie, To, Wanted, Words, X, Y, Z,
+    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, Tie, To, Wanted, Words, X, Y, Z,
 };
 
 /// Something that gives a number.
@@ -109,6 +109,10 @@ pub struct Checked {
     pub effects: Vec<EffectInfo>,
     /// Every shader file, and where it is used first.
     pub shaders: Vec<(At, String)>,
+    /// Every font file, and where it is used first.
+    pub fonts: Vec<(At, String)>,
+    /// What the player does with keys that have a name.
+    pub actions: Vec<Action>,
     pub start: String,
     pub levels: Vec<String>,
     /// Shared values that are kept when the game is closed.
@@ -269,6 +273,18 @@ impl Scope<'_> {
         // A far layer is seen at another place.
         let drift = Num::Op(Op::Mul, Num::Const(1.0 - parallax).into(), self.hidden(format!("camera {name}"), 0.0).into());
         Num::Op(Op::Sub, mouse.into(), drift.into())
+    }
+
+    /// The place of something that the player does with a key.
+    fn action(&self, at: At, name: &str) -> Result<usize> {
+        self.all.actions.iter().position(|a| a.name == *name).map_or_else(
+            || {
+                let hint = guess(name, self.all.actions.iter().map(|a| a.name.as_str()));
+                let known = KEYS[..8].join(", ");
+                fail(at, format!("I do not know the key \"{name}\"{hint}. Use a letter, a number, or: {known}. Or give a key this name under \"game\", like: keys {name} space"))
+            },
+            Ok,
+        )
     }
 
     /// Is the mouse over this berry?
@@ -483,6 +499,10 @@ impl Scope<'_> {
             Expr::Call(name, parts) => return self.call(at, name, parts),
             Expr::Key(key, fresh) => {
                 Num::Flag(Yes::Key(key + if *fresh { crate::KEYS.len() } else { 0 }).into())
+            }
+            Expr::Action(name, fresh) => {
+                self.action(at, name)?;
+                self.hidden(format!("{} {name}", if *fresh { "pressed" } else { "key" }), 0.0)
             }
             Expr::Minus(e) => Num::One(One::Minus, self.num(at, e)?.into()),
             Expr::Not(e) => Num::Flag(Yes::Not(self.yes(at, e)?.into()).into()),
@@ -759,6 +779,12 @@ impl Scope<'_> {
             What::Ask(ask) => {
                 let effect = match ask {
                     Ask::Burst { effect, .. } => effects::effect_named(self.all, at, effect)?,
+                    Ask::Key(name) => self.action(at, name)?,
+                    Ask::Rumble(..) => {
+                        // So that the game can get ready for it.
+                        self.hidden("rumble used", 0.0);
+                        0
+                    }
                     _ => 0,
                 };
                 effects::check_ask(ask, effect, self.kind.is_some(), |e| self.num(at, e))?
@@ -849,18 +875,25 @@ impl Scope<'_> {
     /// Remembers the words of a text. Gives back their place and the values between them.
     fn text(&mut self, at: At, pieces: &[Piece]) -> Result<(usize, Vec<Num>)> {
         let mut text = vec![String::new()];
-        let mut values = Vec::new();
+        let (mut values, mut names) = (Vec::new(), Vec::new());
         for piece in pieces {
             match piece {
                 Piece::Text(t) => text.last_mut().unwrap().push_str(t),
                 Piece::Value(e) => {
-                    values.push(self.num(at, e)?);
+                    let action = if let Expr::Action(name, false) = e { Some(self.action(at, name)?) } else { None };
+                    if action.is_some() {
+                        names.push(values.len());
+                    }
+                    values.push(match action {
+                        Some(i) => Num::Const(i as f32),
+                        None => self.num(at, e)?,
+                    });
                     text.push(String::new());
                 }
             }
         }
         let order: Vec<usize> = (0..values.len()).collect();
-        let mut all = vec![Words { parts: text, values: order }];
+        let mut all = vec![Words { parts: text, values: order, names: names.clone() }];
         // The same text in every language that has it. Values can come in another order there.
         let show = |pieces: &[Piece]| pieces.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>();
         let mine = show(pieces);
@@ -870,7 +903,7 @@ impl Scope<'_> {
                 all.push(all[0].clone());
                 continue;
             };
-            let mut one = Words { parts: vec![String::new()], values: Vec::new() };
+            let mut one = Words { parts: vec![String::new()], values: Vec::new(), names: names.clone() };
             for piece in crate::read::pieces(*at, new)? {
                 match &piece {
                     Piece::Text(t) => one.parts.last_mut().unwrap().push_str(t),
@@ -973,6 +1006,50 @@ fn numbers<const N: usize>(at: At, name: &str, setting: &Setting, example: &str)
     fail(at, format!("Write {name} like this: {example}"))
 }
 
+const FONT: &str = "Write the file with the letters, like: font \"round.ttf\"";
+
+fn font_file(all: &mut Checked, at: At, file: &str) -> usize {
+    all.fonts.iter().position(|f| f.1 == file).unwrap_or_else(|| {
+        all.fonts.push((at, file.into()));
+        all.fonts.len() - 1
+    })
+}
+
+/// `keys jump space w`
+fn action(all: &Checked, at: At, words: &[String]) -> Result<Action> {
+    let name = words[0].clone();
+    if KEYS.contains(&name.to_lowercase().as_str()) || name.parse::<f32>().is_ok() {
+        return fail(at, format!("\"{name}\" is already a key. Begin with what the player does, like: keys jump {name}"));
+    }
+    if all.actions.iter().any(|a| a.name == name) {
+        return fail(at, format!("There are two lines with keys for \"{name}\". Write all of them in one line"));
+    }
+    let mut keys = Vec::new();
+    for word in &words[1..] {
+        let Some(key) = KEYS.iter().position(|k| *k == word.to_lowercase()) else {
+            return fail(at, format!("I do not know the key \"{word}\"{}. Use a letter, a number, or: {}", guess(word, KEYS.into_iter()), KEYS[..8].join(", ")));
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(Action { name, keys })
+}
+
+/// `corners 12`, `corners 12 8`, or `corners 4 to 12`.
+fn corners(at: At, setting: &Setting) -> Result<[f32; 4]> {
+    let two = |n: &[f32]| matches!(n.len(), 1 | 2).then(|| [n[0], *n.get(1).unwrap_or(&n[0])]);
+    let both = match setting {
+        Setting::Numbers(n) => two(n).map(|n| (n, n)),
+        Setting::Range(a, b) => two(a).zip(two(b)),
+        _ => None,
+    };
+    match both {
+        Some(([a, b], [c, d])) if [a, b, c, d].iter().all(|n| *n >= 0.0) => Ok([a, b, c, d]),
+        _ => fail(at, "Write how big the corners are that keep their size, like: corners 12. If 4 pixels in the picture should become 12: corners 4 to 12"),
+    }
+}
+
 pub(crate) fn color(at: At, name: &str, setting: &Setting) -> Result<[u8; 4]> {
     let example = "255 200 60";
     let c = match setting {
@@ -1046,9 +1123,16 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("tile", _) => return fail(*at, "Write a tile like this: tile \"#\" Ground"),
                     ("save", _) => return fail(*at, "Write which values to keep, like: save best"),
                     ("shader", _) => {}
+                    ("font", Setting::Text(file)) => all.game.font = Some(font_file(&mut all, *at, file)),
+                    ("font", _) => return fail(*at, FONT),
+                    ("keys", Setting::Words(w)) if w.len() > 1 => {
+                        let action = action(&all, *at, w)?;
+                        all.actions.push(action);
+                    }
+                    ("keys", _) => return fail(*at, "Write a name, and the keys for it, like: keys jump space w padA"),
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "tile", "shader", "tint"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "tile", "shader", "tint", "font", "keys"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }
@@ -1129,6 +1213,11 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     kind.wanted = Wanted::Exact;
                 }
                 ("layer", _) => [kind.layer] = numbers(*at, name, setting, "layer 2")?,
+                ("stands", Setting::Words(w)) if w.is_empty() => kind.stands = Some(f32::NAN),
+                ("stands", _) => kind.stands = Some(numbers::<1>(*at, name, setting, "stands. Or how far the feet are below its middle: stands 20")?[0]),
+                ("font", Setting::Text(file)) => kind.font = Some(font_file(&mut all, *at, file)),
+                ("font", _) => return fail(*at, FONT),
+                ("corners", _) => kind.corners_stay = Some(corners(*at, setting)?),
                 ("always", Setting::Words(w)) if w.is_empty() => kind.always = true,
                 ("choice", Setting::Words(w)) if w.is_empty() => kind.choice = true,
                 ("choice", _) => return fail(*at, "Write only: choice"),
@@ -1244,7 +1333,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
-                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -1274,6 +1363,16 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         if kind.endless != [0.0; 2] && matches!(kind.picture, Picture::Bones(_)) {
             return fail(part.at, "A character with bones can not be endless");
+        }
+        if kind.stands.is_some() && (layer || kind.fixed || kind.clear) {
+            return fail(part.at, "\"stands\" is for berries that stand in the world. It does not go together with fixed, clear, parallax or endless");
+        }
+        let words = kind.text.is_some() || kind.label;
+        if kind.font.is_some() && !words {
+            return fail(part.at, "Only a berry with words has a font, like: text \"Hello\"");
+        }
+        if kind.corners_stay.is_some() && (kind.text.is_some() || matches!(kind.picture, Picture::Bones(_) | Picture::Video(_))) {
+            return fail(part.at, "\"corners\" is only for a berry with a picture");
         }
         if !kind.clips.is_empty() && kind.frames.is_none() {
             return fail(part.at, "A clip needs a picture with frames, like: picture \"hero.png\", and: frames 8 4");
@@ -1387,6 +1486,9 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
             kind.columns.push(("stays always".into(), 0.0));
         }
         all.kinds.push(kind);
+    }
+    for kind in all.kinds.iter_mut().filter(|k| k.text.is_some() || k.label) {
+        kind.font = kind.font.or(all.game.font);
     }
     for (kind, at, names) in ignores {
         let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };

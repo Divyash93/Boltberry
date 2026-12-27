@@ -148,7 +148,7 @@ impl Monitor {
         for (i, (text, color)) in lines.iter().enumerate() {
             let place = corner + Vec2::new(8.0, -(6.0 + high * (i as f32 + 0.5))) * one;
             let writing =
-                Writing { text, place, angle: 0.0, size: SIZE * one, color: *color, align: Align::Left, font: Font::Plain };
+                Writing { text, place, angle: 0.0, size: SIZE * one, color: *color, align: Align::Left, font: Font::Plain, room: false };
             wide = wide.max(engine.letters.write(table, views[1], writing));
         }
         let size = Vec2::new(wide + 16.0 * one, (high * lines.len() as f32 + 12.0) * one);

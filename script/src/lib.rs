@@ -78,6 +78,8 @@ pub struct GameInfo {
     pub tint: [u8; 4],
     /// Changes the whole picture.
     pub shader: Option<Shading>,
+    /// The letters of all texts that do not have their own. Place in [`Program::fonts`].
+    pub font: Option<usize>,
 }
 
 /// How the camera goes after its berries.
@@ -104,7 +106,7 @@ impl Default for Follow {
 
 impl Default for GameInfo {
     fn default() -> Self {
-        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None }
+        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None }
     }
 }
 
@@ -155,6 +157,16 @@ pub struct Clip {
 pub struct Words {
     pub parts: Vec<String>,
     pub values: Vec<usize>,
+    /// Which of the values are the number of an [`Action`]. The name of its key is shown.
+    pub names: Vec<usize>,
+}
+
+/// Something that the player does with a key, like `keys jump space w`. The key can be changed while playing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub name: String,
+    /// Places in [`KEYS`].
+    pub keys: Vec<usize>,
 }
 
 /// The columns of a value that glides: where to (not a number: nowhere new), seconds, how (as a [`Glide`]),
@@ -207,6 +219,14 @@ pub struct KindInfo {
     pub size: [f32; 2],
     pub wanted: Wanted,
     pub layer: f32,
+    /// Berries of one layer that stand on the ground: whoever is lower is in front. How far their feet are
+    /// below their place, or not a number for the lower edge.
+    pub stands: Option<f32>,
+    /// The letters of a text or label. Place in [`Program::fonts`].
+    pub font: Option<usize>,
+    /// The corners of the picture keep their size when it is stretched: how wide and high they are in the
+    /// picture, and in the game.
+    pub corners_stay: Option<[f32; 4]>,
     pub reach: f32,
     /// True when the script says how far it can touch.
     pub reach_given: bool,
@@ -265,6 +285,11 @@ pub struct KindInfo {
 }
 
 impl KindInfo {
+    /// How far its feet are below its place, if it stands on the ground.
+    pub fn foot(&self) -> Option<f32> {
+        self.stands.map(|foot| if foot.is_nan() { self.size[1].abs() * 0.5 } else { foot })
+    }
+
     /// How far from its place it is seen, when the camera is here.
     pub fn drift(&self, camera: [f32; 2]) -> [f32; 2] {
         std::array::from_fn(|i| (1.0 - self.parallax[i]) * camera[i])
@@ -316,6 +341,9 @@ impl Default for KindInfo {
             size: [32.0; 2],
             wanted: Wanted::Own,
             layer: 0.0,
+            stands: None,
+            font: None,
+            corners_stay: None,
             reach: 0.0,
             reach_given: false,
             half: None,

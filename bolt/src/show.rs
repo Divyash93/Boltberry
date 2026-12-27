@@ -1,7 +1,7 @@
 //! Brings what scripts say about particles, lights, screen effects and shaders to the engine.
 
-use crate::world::{Pictures, World};
-use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, ShaderId, Vec2, View, X, Y};
+use crate::world::{LETTER_VALUES, Pictures, World, shaded_text};
+use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, Shade, ShaderId, Vec2, View, X, Y};
 use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading, control_place};
 
 /// How strongly the camera shakes between `shake on` and `shake off`.
@@ -29,6 +29,8 @@ pub struct Show {
     fade: Cover,
     time: f32,
     chance: u32,
+    /// How strongly the gamepad should shake now, and how long.
+    pub rumble: Option<(f32, f32)>,
 }
 
 /// A screen colour as amounts of light, by the official sRGB formula.
@@ -177,16 +179,22 @@ impl Show {
         self.shaders.get(shading.file)?.1
     }
 
-    /// Gives berries their own shaders.
+    /// Gives berries their own shaders, and corners that keep their size.
     pub fn shade(&self, engine: &mut Engine, world: &World, time: f32) {
         engine.eye.time = time;
         engine.eye.shaded.clear();
-        for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
-            if let Some(shading) = &kind.shader
-                && let Some(shader) = self.shader(shading)
-            {
-                engine.eye.shaded.push((*id, shader, std::array::from_fn(|i| shading.own.get(i).copied())));
+        for ((kind, id), letters) in world.program().kinds.iter().zip(world.kinds()).zip(world.letters()) {
+            let shader = kind.shader.as_ref().and_then(|s| self.shader(s));
+            if shader.is_none() && kind.corners_stay.is_none() {
+                continue;
             }
+            let own = |i: usize| kind.shader.as_ref()?.own.get(i).copied();
+            engine.eye.shaded.push(match letters {
+                Some(letters) if shaded_text(kind) => {
+                    Shade { kind: *letters, shader, own: std::array::from_fn(|i| own(i).map(|_| LETTER_VALUES + i)), corners: [0.0; 4] }
+                }
+                _ => Shade { kind: *id, shader, own: std::array::from_fn(own), corners: kind.corners_stay.unwrap_or_default() },
+            });
         }
     }
 
@@ -210,6 +218,9 @@ impl Show {
                 }
                 Asked::Shake(n) if n.is_finite() => self.shake = self.shake.max(n.min(1000.0)),
                 Asked::Shake(_) => {}
+                Asked::Rumble { strength, seconds } => self.rumble = Some((strength, seconds)),
+                // The world itself takes care of keys.
+                Asked::Key(_) | Asked::ResetKeys => {}
                 Asked::Shaking(on) => self.shaking = on,
                 Asked::Flash { seconds, color } => {
                     self.flash = Cover { color: tone(color).unwrap_or([255; 3]), now: 0.8, way: -0.8 * way(seconds) };

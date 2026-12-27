@@ -29,6 +29,8 @@ struct Actor {
 pub struct Cast {
     pub kind: KindId,
     fixed: bool,
+    /// How far the feet are below its place, if whoever is lower is in front.
+    foot: Option<f32>,
     parallax: Vec2,
     puppet: Puppet,
     scale: Vec2,
@@ -59,6 +61,7 @@ pub fn find(program: &Program, kinds: &[KindId], puppets: &[Puppet]) -> Vec<Cast
         Some(Cast {
             kind: kinds[i],
             fixed: k.fixed,
+            foot: k.foot(),
             parallax: k.parallax.into(),
             scale: Vec2::from(k.size) / puppet.rig.size,
             skin: k.skin.clone(),
@@ -126,6 +129,7 @@ impl Cast {
         self.triangles.vertices = bytemuck::allocation::cast_vec::<MeshVertex, Vertex>(std::mem::take(&mut mesh.vertices));
         self.triangles.indices = std::mem::take(&mut mesh.indices);
         self.triangles.clear();
+        mesh.feet.clear();
         for actor in self.actors.iter_mut().flatten() {
             actor.seen = false;
         }
@@ -183,6 +187,10 @@ impl Cast {
             // A turned camera sees farther to the sides.
             if away.x > view.width * if view.angle == 0.0 { 0.5 } else { 1.0 } || away.y > view.width {
                 continue;
+            }
+            if let Some(foot) = self.foot {
+                self.triangles.part();
+                mesh.feet.push((at.y - foot, self.triangles.batches.len()));
             }
             let begin = self.triangles.vertices.len();
             c.draw(&mut self.triangles);
@@ -271,6 +279,17 @@ mod tests {
 
     const SCRIPT: &str = "game\n  start\n    make Hero at -100, 50\n    make Hero at 100, 50\n    make Hero at 90000, 0\n\
         berry Hero\n  bones \"hero/showcase.json\"\n  size 200\n  t = 0\n  every frame\n    animate \"walk\"\n    t += 1\n    if t == 3 and x < 0\n      animate \"jump\" once\n    if t == 200\n      remove me\n";
+
+    #[test]
+    fn each_character_that_stands_has_its_own_parts() {
+        let folder = Folder::new("stand", &SCRIPT.replace("  size 200\n", "  size 200\n  stands 10\n"));
+        let mut berries = Berries::default();
+        let mut world = world(folder.load().unwrap(), &mut berries);
+        world.step(&mut berries, 1.0 / 60.0);
+        let mesh = berries.table(world.kinds()[0]).mesh.as_ref().unwrap();
+        assert_eq!(mesh.feet.iter().map(|f| f.0).collect::<Vec<_>>(), [40.0; 2]);
+        assert!(mesh.feet[0].1 == 0 && mesh.feet[1].1 * 2 == mesh.parts.len(), "{:?} {}", mesh.feet, mesh.parts.len());
+    }
 
     #[test]
     fn characters_move_and_only_those_on_the_screen_are_drawn() {

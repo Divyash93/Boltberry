@@ -76,6 +76,15 @@ pub(crate) struct Slot {
     leaving: bool,
 }
 
+/// Berries of one layer that stand on the ground hide each other: whoever is lower is in front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stand {
+    /// The feet are so far below the place of the berry.
+    Below(f32),
+    /// The height of the feet in the world is in this column.
+    Column(usize),
+}
+
 /// How a layer of the background goes along with the camera, and if it has an end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Far {
@@ -143,6 +152,8 @@ pub struct Table {
     pub mesh: Option<crate::Mesh>,
     /// Set for a layer that moves slower than the world, or has no end.
     pub far: Option<Far>,
+    /// Set if whoever is lower is drawn in front of the others, also of those in other tables.
+    pub stands: Option<Stand>,
     pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
     pub(crate) turned: u64,
@@ -172,6 +183,7 @@ impl Table {
             looks_changed: false,
             mesh: None,
             far: None,
+            stands: None,
             changes: 0,
             turned: 1,
             tilted: (0, false),
