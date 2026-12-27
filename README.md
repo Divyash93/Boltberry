@@ -10,9 +10,15 @@ what comes next.
 
 ![The Boltberry editor](docs/pics/editor.webp)
 
-## Run it
+## Download it
 
-Open a terminal in this folder.
+[Download Boltberry for Windows](https://github.com/Divyash93/Boltberry/releases/latest), unpack the whole
+.zip and double-click `Boltberry.exe`. Windows may warn you, because the program is new and not signed: click
+"More info", then "Run anyway".
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs). Open a terminal in this folder.
 
 Play Catch, a tiny game written in it. Move with the arrow keys or A and D,
 catch the gold coins and stay away from the red rocks:
@@ -667,3 +673,7 @@ On Windows the editor uses the fonts that Windows has: Segoe UI and Consolas.
 
 Boltberry is free under the [MIT licence](LICENSE). You may use, change and sell it and the games you make
 with it. Keep the licence text with copies of Boltberry. The libraries it uses have their own free licences.
+All texts are in [LICENCES.txt](LICENCES.txt). They are also inside every finished game: start it with the word
+`licences` to read them. After changing a library, run `python tools/make_licences.py`.
+
+`python tools/make_release.py` makes the .zip for the download page.

@@ -18,7 +18,15 @@
 <p>From nothing to your own game as an .exe file. You do not need to know how to program.</p>
 
 <h2 id="install">Install</h2>
-<p>You need Windows. There is no ready download yet, so your computer builds Boltberry once.</p>
+<p>You need Windows 10 or 11.</p>
+<ol>
+<li>Open the <a href="https://github.com/Divyash93/Boltberry/releases/latest">download page</a> and take the file that ends in <code>-windows.zip</code>.</li>
+<li>Unpack the whole .zip: right click, then Extract All.</li>
+<li>Double-click <strong>Boltberry.exe</strong>. The editor opens. Your games are in the folder <code>games</code> next to it.</li>
+</ol>
+<p class="note">Windows may say "Windows protected your PC", because Boltberry is new and not signed. If you got the file from the page above,
+click More info, then Run anyway.</p>
+<h3>Or build it yourself</h3>
 <ol>
 <li>Install Rust from <a href="https://rustup.rs">rustup.rs</a>. If it asks for the Visual Studio C++ build tools, say yes.</li>
 <li>Get Boltberry. With <a href="https://git-scm.com">Git</a>, write this in a terminal:
@@ -27,7 +35,7 @@ Without Git, open <a href="https://github.com/Divyash93/Boltberry">the GitHub pa
 <li>Open a terminal in the Boltberry folder and start the editor:
 <pre><code>cargo run --release -p bolt -- edit</code></pre></li>
 </ol>
-<p class="note">The first start takes a few minutes, because everything is being built. After that it is quick.</p>
+<p>The first start takes a few minutes, because everything is being built. After that it is quick.</p>
 
 <h2 id="the-home-page">The home page</h2>
 <figure><a href="pics/home.webp"><img src="pics/home.webp" width="1600" height="517" alt="The home page with new games and recent projects" loading=lazy></a></figure>
@@ -139,13 +147,14 @@ press Create.</p>
 <li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
-<li><strong>Check a game without playing it:</strong><pre><code>cargo run --release -p bolt -- games/catch check</code></pre></li>
+<li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):<pre><code>cargo run --release -p bolt -- games/catch check</code></pre></li>
 </ul>
 
 <h2 id="give-your-game-to-friends">Give your game to friends</h2>
 <p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
-Windows and nothing else. In a terminal it is:</p>
-<pre><code>cargo run --release -p bolt -- export games/catch</code></pre>
+Windows and nothing else. A picture called <code>icon.png</code> in the game's folder becomes its icon.</p>
+<p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
+To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 </main></div>
 <footer><div>Boltberry is made by Divyash and free under the <a href="https://github.com/Divyash93/Boltberry/blob/main/LICENSE">MIT licence</a>.</div></footer>
 </body>

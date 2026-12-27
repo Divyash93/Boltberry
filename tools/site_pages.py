@@ -3,6 +3,7 @@ import re
 
 from make_site import REPO, README, berry, h2, markdown, name, page, part, picture, plain, table, words
 
+DOWNLOAD = REPO + "/releases/latest"
 OSTEON = "https://github.com/Divyash93/Osteon2D/releases/latest"
 
 FIRST_GAME = '''
@@ -80,7 +81,7 @@ def home():
 <h1>Make 2D games with a mouse and a few lines</h1>
 <p>Boltberry is a 2D game engine with its own editor and its own small script language. Scripts become real
 machine code, and a change in a script shows in the running game at once.</p>
-<a class="go" href="guide.html">Start with the user guide</a> <a href="{REPO}">See the code on GitHub</a>
+<a class="go" href="{DOWNLOAD}">Download for Windows</a> <a href="guide.html">Read the user guide</a>
 </div>
 {picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
 </section>
@@ -130,7 +131,15 @@ def guide():
 <p>From nothing to your own game as an .exe file. You do not need to know how to program.</p>
 
 {h2(side[0])}
-<p>You need Windows. There is no ready download yet, so your computer builds Boltberry once.</p>
+<p>You need Windows 10 or 11.</p>
+<ol>
+<li>Open the <a href="{DOWNLOAD}">download page</a> and take the file that ends in <code>-windows.zip</code>.</li>
+<li>Unpack the whole .zip: right click, then Extract All.</li>
+<li>Double-click <strong>Boltberry.exe</strong>. The editor opens. Your games are in the folder <code>games</code> next to it.</li>
+</ol>
+<p class="note">Windows may say "Windows protected your PC", because Boltberry is new and not signed. If you got the file from the page above,
+click More info, then Run anyway.</p>
+<h3>Or build it yourself</h3>
 <ol>
 <li>Install Rust from <a href="https://rustup.rs">rustup.rs</a>. If it asks for the Visual Studio C++ build tools, say yes.</li>
 <li>Get Boltberry. With <a href="https://git-scm.com">Git</a>, write this in a terminal:
@@ -139,7 +148,7 @@ Without Git, open <a href="{REPO}">the GitHub page</a>, choose Code, then Downlo
 <li>Open a terminal in the Boltberry folder and start the editor:
 {plain("cargo run --release -p bolt -- edit")}</li>
 </ol>
-<p class="note">The first start takes a few minutes, because everything is being built. After that it is quick.</p>
+<p>The first start takes a few minutes, because everything is being built. After that it is quick.</p>
 
 {h2(side[1])}
 {picture("home", "The home page with new games and recent projects")}
@@ -194,13 +203,14 @@ press Create.</p>
 <li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
-<li><strong>Check a game without playing it:</strong>{plain("cargo run --release -p bolt -- games/catch check")}</li>
+<li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):{plain("cargo run --release -p bolt -- games/catch check")}</li>
 </ul>
 
 {h2(side[7])}
 <p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
-Windows and nothing else. In a terminal it is:</p>
-{plain("cargo run --release -p bolt -- export games/catch")}
+Windows and nothing else. A picture called <code>icon.png</code> in the game's folder becomes its icon.</p>
+<p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
+To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 """
 
 
@@ -416,7 +426,6 @@ def future():
 
 {h2("In more places")}
 <ul>
-<li>A ready download, so you do not have to build Boltberry yourself.</li>
 <li>Games for several players over the internet.</li>
 <li>Phones and touch screens, the web, Mac and Linux.</li>
 </ul>
