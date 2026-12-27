@@ -380,6 +380,11 @@ impl Turning {
         self.on || self.any_ignored
     }
 
+    /// The same, before everything has its place.
+    pub fn needs_more(&self) -> bool {
+        self.is_needed() || !self.slopes.is_empty() || self.moving.iter().any(|t| t.now != Vec2::X || t.spin != 0.0)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rough.is_empty()
     }

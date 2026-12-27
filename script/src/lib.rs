@@ -19,7 +19,7 @@ mod read;
 mod scene;
 mod tiles;
 
-pub use compile::{Ctx, Go, Host, Made, Program, Ray, Told, Wish};
+pub use compile::{Ctx, Go, Host, Made, Parts, Program, Ray, Told, Wish};
 pub use effects::{Asked, Control, EFFECTS, EffectInfo, SCREEN, Shading, control_place, screen_word};
 pub use parts::{Part, check_name, parts, rename};
 pub use pieces::alone;
@@ -401,4 +401,6 @@ pub struct Block {
     pub changes_other: Vec<usize>,
     /// Kinds that a `ray( )` in it looks for.
     pub rays: Vec<usize>,
+    /// About how much one berry has to work out. 1 is one plus or one comparison.
+    pub work: usize,
 }

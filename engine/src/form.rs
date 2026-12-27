@@ -415,7 +415,7 @@ mod tests {
     }
 
     fn some_shapes() -> Vec<Form> {
-        let corners = |n: usize| (0..n).map(|i| Vec2::from_angle(i as f32 / n as f32 * 6.283) * 14.0).collect::<Vec<_>>();
+        let corners = |n: usize| (0..n).map(|i| Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU) * 14.0).collect::<Vec<_>>();
         vec![
             form(Shape::Round(9.0)),
             form(Shape::Box(Vec2::new(20.0, 6.0))),

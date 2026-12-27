@@ -86,23 +86,25 @@ A game at 60 FPS has 16.7 ms for each frame. Measure it yourself, about 5 second
 
     cargo run --release -p boltberry --example touch_speed
 
-Physics, same laptop, one CPU core. This is the usual (middle) time for one frame. The first three
+Physics, same laptop, on all CPU cores. This is the usual (middle) time for one frame. The first three
 columns stand in towers of ten. "Wild pile" is balls thrown on one big pile, which is the most work:
 
 | Things that move | Balls | Boxes | Capsules | Balls in a wild pile |
 |---:|---:|---:|---:|---:|
-| 1,000 | 0.3 ms | 0.4 ms | 0.4 ms | 0.8 ms |
-| 10,000 | 4.0 ms | 3.5 ms | 3.6 ms | 9.8 ms |
-| 30,000 | 11.6 ms | 10.7 ms | 8.8 ms | 23.7 ms |
+| 1,000 | 0.3 ms | 0.3 ms | 0.3 ms | 1.0 ms |
+| 10,000 | 2.0 ms | 1.9 ms | 1.9 ms | 4.0 ms |
+| 30,000 | 8.1 ms | 7.6 ms | 5.8 ms | 14.8 ms |
 
-So 10,000 fit into a game at 60 FPS, and 30,000 in a pile do not. When other programs are busy it can
+With one core, measured at the same time, 10,000 took 3.5, 3.3, 3.3 and 8.7 ms. All cores are used from
+1,500 moving things on. So 10,000 fit well into a game at 60 FPS, and 30,000 in a pile only just. When other programs are busy it can
 take twice as long.
 
-Things with `turns` need up to about twice as long: 10,000 boxes in towers 7.7 ms, and in a wild pile
+As soon as a game has things with `turns`, slopes, ropes or kinds that ignore each other, its physics
+uses one core. Things with `turns` also need up to about twice as long as others on one core: 10,000 boxes in towers 7.7 ms, and in a wild pile
 about 20 ms (measured on a hot laptop).
 
 A whole script game, where every ball also runs its own `every frame` lines (without drawing), takes
-1.3 ms for each frame with 2,000 balls and 9.9 ms with 10,000.
+1.2 ms for each frame with 2,000 balls and 5.9 ms with 10,000. With one core it was 2.8 and 12.3 ms.
 
 Measure it yourself, about half a minute:
 
@@ -688,6 +690,22 @@ is part of why they are slower. Run the race yourself, about 15 seconds:
 
     cargo run --release -p boltberry-script --example race
 
+When there is enough to do, such parts run on all CPU cores too. Nobody has to ask for that either, and
+what comes out is always exactly the same, so going back in time still works. Same laptop, one frame of
+a part with three times `sin` or `cos`:
+
+| Berries | One core | All cores |
+|---:|---:|---:|
+| 1,000 | 0.02 ms | 0.02 ms |
+| 10,000 | 0.17 ms | 0.04 ms |
+| 100,000 | 1.5 ms | 0.3 ms |
+| 1,000,000 | 19.2 ms | 4.4 ms |
+
+A very short part gains less: 2.7 times as fast with 100,000 berries, and nothing with 10,000. Measure it
+yourself:
+
+    cargo test --release -p bolt -- --ignored --nocapture speed_of_scripts
+
 Parts that make berries, use `random`, change shared values like `score`, or react to touch run one
 berry at a time. That is still machine code. Not compared with other script languages yet.
 
@@ -702,7 +720,7 @@ What professional 2D engines have and Boltberry does not have yet:
   of another.
 - **Playing**: touch screens, games for several players over the internet.
 - **Making games**: games for phones, the web, Mac and Linux.
-- **Speed**: scripts and physics use one CPU core.
+- **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.
 
 ## What is where

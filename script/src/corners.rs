@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn hollow_and_round_shapes_are_cut() {
         let around = |n: usize, r: fn(usize) -> f32| -> Vec<f32> {
-            (0..n).flat_map(|i| [(i as f32 / n as f32 * 6.2831).cos() * r(i), (i as f32 / n as f32 * 6.2831).sin() * r(i)]).collect()
+            (0..n).flat_map(|i| [(i as f32 / n as f32 * std::f32::consts::TAU).cos() * r(i), (i as f32 / n as f32 * std::f32::consts::TAU).sin() * r(i)]).collect()
         };
         for (corners, most) in [
             (vec![0.0, 0.0, 30.0, 0.0, 30.0, 10.0, 10.0, 10.0, 10.0, 30.0, 0.0, 30.0], 2),

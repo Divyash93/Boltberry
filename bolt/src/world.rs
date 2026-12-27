@@ -8,9 +8,9 @@ use crate::knots::{Eyes, Knots};
 use crate::why::{Cause, Watch};
 use boltberry::{
     ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, Shape, TextureId, Vec2, View, Writing,
-    X, Y, Z,
+    X, Y, Z, cores,
 };
-use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Picture, Program};
+use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Parts, Picture, Program};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -56,6 +56,8 @@ pub struct World {
     pairs: Vec<(usize, usize)>,
     me: Vec<*mut f32>,
     other: Vec<*mut f32>,
+    /// For blocks that run on many cores.
+    parts: Parts,
     /// Something went wrong while playing. In words for the person who wrote the script.
     pub problem: Option<String>,
     areas: Areas,
@@ -65,6 +67,10 @@ pub struct World {
     /// Somebody wants to know why something happens.
     watch: Option<Box<Watch>>,
 }
+
+/// From so much work on, a block runs on all cores. Less is done before the others are awake.
+const WORTH_IT: usize = 200_000;
+const MOST_PARTS: usize = 48;
 
 /// What the camera remembers of the berries that it follows.
 #[derive(Clone, Copy)]
@@ -324,6 +330,7 @@ impl World {
             program,
             started: false,
             areas: Areas::new(random),
+            parts: Parts::default(),
             mouse_at: None,
             last_mouse: Vec2::NAN,
             watch: None,
@@ -1027,8 +1034,16 @@ impl World {
             return;
         }
         self.prepare(berries, block);
+        let (info, rows) = (&self.program.blocks[block], end - start);
         // Safe: `prepare` just took the columns of this block's kind, and rows are inside it.
-        unsafe { self.program.run(block, &mut self.ctx, &self.me, &self.other, start, end) };
+        if info.wide && rows * info.work >= WORTH_IT && !self.ctx.host.tells {
+            let size = (WORTH_IT / 4 / info.work).max(rows / MOST_PARTS);
+            let parts = self.program.cut(block, &mut self.ctx, &self.me, start..end, size, &mut self.parts);
+            cores::each(parts, |_, part| unsafe { part.run() });
+            self.parts.finish(&mut self.ctx);
+        } else {
+            unsafe { self.program.run(block, &mut self.ctx, &self.me, &self.other, start, end) };
+        }
         self.hear();
         self.remove(berries, block);
     }
@@ -1791,6 +1806,25 @@ mod tests {
     }
 
     #[test]
+    fn scripts_do_the_same_on_all_cores() {
+        let run = |alone: bool| {
+            let mut t = Test::new(
+                "game\n  wind = 3\n  start\n    repeat 50003\n      make Leaf at random(-400, 400), random(-200, 400)\n        speed = random(1, 90)\n\
+                 berry Leaf\n  speed = 1\n  every frame\n    angle += speed * dt\n    x += sin(angle) * wind + cos(y * 0.01)\n    y -= speed * dt * 4\n    if y < -220 and speed > 20\n      remove me\n    if key left\n      x += 5\n",
+            );
+            t.world.ctx.host.keys[boltberry_script::KEYS.iter().position(|k| *k == "left").unwrap()] = 1;
+            assert!(t.world.program.blocks.iter().any(|b| b.wide && b.work * 45_000 > WORTH_IT), "too little work to test it");
+            for _ in 0..20 {
+                if alone { cores::alone(|| { t.step(0.02); }) } else { t.step(0.02); }
+            }
+            let table = t.berries.table(t.world.kinds[0]);
+            (table.len(), (0..table.width()).flat_map(|c| table.column(c).iter().map(|v| v.to_bits())).collect::<Vec<_>>())
+        };
+        let (one, all) = (run(true), run(false));
+        assert!(one.0 > 40_000 && one.0 < 50_000 && one == all);
+    }
+
+    #[test]
     fn far_layers_are_clicked_where_they_are_seen() {
         let mut t = Test::new("game\n  size 200 100\n  start\n    make Hill at 0, 0\n    camera.x = 100\nberry Hill\n  size 20\n  parallax 0.25 1\n  endless\n  on = 0\n  every frame\n    on = over\n");
         let window = Vec2::new(200.0, 100.0);
@@ -1952,6 +1986,31 @@ mod tests {
         t.berries.table_mut(hook).remove(0);
         seconds(&mut t, 1.0);
         assert!(t.values("Lamp", "y")[0] < -200.0 && t.berries.ties().count() == 0);
+    }
+
+    /// Run it with: cargo test --release -p bolt -- --ignored --nocapture speed_of_scripts
+    #[test]
+    #[ignore = "only for measuring"]
+    fn speed_of_scripts() {
+        let small = "    x += vx * dt\n    if x > 400 or x < -400\n      vx = -vx\n";
+        let big = "    x += sin(time + y * 0.02) * vx * dt\n    y += cos(time * 2 + x * 0.01) * 20 * dt\n    angle += vx * dt\n    vx += cos(time * 3 + x) * 4 * dt\n";
+        for (name, lines) in [("small", small), ("big", big)] {
+            for many in [1_000, 10_000, 30_000, 100_000, 1_000_000] {
+                let script = format!("game\n  start\n    repeat {many}\n      make A at random(-400, 400), random(-200, 200)\n        vx = random(-90, 90)\nberry A\n  vx = 1\n  every frame\n{lines}");
+                let mut t = Test::new(&script);
+                let block = t.world.program.blocks.iter().find(|b| b.happens == Happens::Frame).unwrap();
+                assert!(block.wide);
+                let work = block.work;
+                let mut times = [Vec::new(), Vec::new()];
+                for i in 0..400 {
+                    let start = std::time::Instant::now();
+                    if i % 40 < 20 { cores::alone(|| { t.step(1.0 / 60.0); }) } else { t.step(1.0 / 60.0); }
+                    times[(i % 40 >= 20) as usize].push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                let [one, all] = times.map(|mut t| { t.sort_by(f64::total_cmp); t[t.len() / 2] });
+                println!("{name} script, work {work:>3}, {many:>7} berries: one core {one:.3} ms, {} cores {all:.3} ms, {:.1} times", cores::count(), one / all);
+            }
+        }
     }
 
     /// Run it with: cargo test --release -p bolt -- --ignored --nocapture speed_of_a_physics_game

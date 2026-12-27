@@ -917,6 +917,33 @@ fn side_by_side(lines: &[Do]) -> bool {
     })
 }
 
+/// About how much these lines have to work out.
+fn work(lines: &[Do]) -> usize {
+    fn num(n: &Num) -> usize {
+        match n {
+            Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => 1 + num(a) + num(b),
+            Num::One(One::Sin | One::Cos, a) => 12 + num(a),
+            Num::One(_, a) => 1 + num(a),
+            Num::Flag(y) => yes(y),
+            _ => 0,
+        }
+    }
+    fn yes(y: &Yes) -> usize {
+        match y {
+            Yes::Compare(_, a, b) => 1 + num(a) + num(b),
+            Yes::And(a, b) | Yes::Or(a, b) => 1 + yes(a) + yes(b),
+            Yes::Not(a) => yes(a),
+            Yes::Key(_) => 0,
+        }
+    }
+    let one = |line: &Do| match line {
+        Do::Local(_, n) | Do::Me(_, n) => 1 + num(n),
+        Do::If(check, a, b) => yes(check) + work(a) + work(b),
+        _ => 1,
+    };
+    lines.iter().map(one).sum()
+}
+
 /// Columns of this berry and of the other one that the lines change.
 fn changes(lines: &[Do], mine: &mut Vec<usize>, others: &mut Vec<usize>) {
     for line in lines {
@@ -1455,6 +1482,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     changes_me: Vec::new(),
                     changes_other: Vec::new(),
                     rays,
+                    work: 1,
                 });
                 all.code.push(Code { lines: vec![Do::Write(text, values)], locals: 0 });
             }
@@ -1514,7 +1542,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
             let (mut mine, mut others) = (Vec::new(), Vec::new());
             changes(&code, &mut mine, &mut others);
             let wide = kind.is_some() && !matches!(happens, Happens::Touch(_)) && side_by_side(&code);
-            all.blocks.push(Block { at: *at, kind, happens, wide, changes_me: mine, changes_other: others, rays });
+            all.blocks.push(Block { at: *at, kind, happens, wide, changes_me: mine, changes_other: others, rays, work: work(&code) });
             all.code.push(Code { lines: code, locals });
         }
     }

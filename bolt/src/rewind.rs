@@ -329,6 +329,19 @@ berry Coin
     }
 
     #[test]
+    fn games_on_all_cores_do_the_same_again() {
+        let script = "game\n  start\n    repeat 2500\n      make Ball at random(-900, 900), random(0, 900)\n    repeat 60000\n      make Leaf at random(-900, 900), random(-400, 900)\n    make Floor at 0, -300\n\
+                      berry Ball\n  size 14\n  physics\n  bounce 0.4\n  every frame\n    if key left\n      vx -= 9\n\
+                      berry Leaf\n  every frame\n    x += sin(y * 0.05) * 2 + cos(time) * 3\n    y -= 90 * dt\n    if y < -400\n      remove me\n\
+                      berry Floor\n  size 1900 40\n  solid\n";
+        let mut t = Test::with(script);
+        let states = t.record(70);
+        t.same_again(&states, &[60, 3, 35]);
+        // And one core alone does it like many.
+        boltberry::cores::alone(|| t.same_again(&states, &[0]));
+    }
+
+    #[test]
     fn only_the_last_minute_is_kept() {
         let mut t = Test::new();
         t.record(4000);

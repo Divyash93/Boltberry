@@ -12,6 +12,7 @@
 
 mod berries;
 mod camera;
+pub mod cores;
 mod effects;
 mod eye;
 mod form;

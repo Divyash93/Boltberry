@@ -157,12 +157,12 @@ pub struct Made {
     pub by: At,
 }
 
-impl Ctx {
-    pub fn new(program: &Program, random: u32) -> Box<Self> {
-        let host = Host {
-            shared: program.shared.iter().map(|(_, v)| *v).collect(),
-            peeks: vec![0.0; program.peeks.len()],
-            counts: vec![0.0; program.kinds.len()],
+impl Host {
+    fn empty() -> Self {
+        Self {
+            shared: Vec::new(),
+            peeks: Vec::new(),
+            counts: Vec::new(),
             keys: [0; KEYS.len() * 2],
             removed: Vec::new(),
             emptied: Vec::new(),
@@ -179,17 +179,32 @@ impl Ctx {
             music: None,
             go: None,
             asked: Vec::new(),
-            random: random | 1,
+            random: 1,
             values: Vec::new(),
-            first_values: program.kinds.iter().map(|k| k.columns.iter().map(|c| c.1).collect()).collect(),
-            texts: program.texts.clone(),
-            language: program.find("language now"),
+            first_values: Vec::new(),
+            texts: Vec::new(),
+            language: None,
             tells: false,
             line: At::default(),
             removed_by: Vec::new(),
             emptied_by: Vec::new(),
             asks: [None; 2],
             told: Vec::new(),
+        }
+    }
+}
+
+impl Ctx {
+    pub fn new(program: &Program, random: u32) -> Box<Self> {
+        let host = Host {
+            shared: program.shared.iter().map(|(_, v)| *v).collect(),
+            peeks: vec![0.0; program.peeks.len()],
+            counts: vec![0.0; program.kinds.len()],
+            random: random | 1,
+            first_values: program.kinds.iter().map(|k| k.columns.iter().map(|c| c.1).collect()).collect(),
+            texts: program.texts.clone(),
+            language: program.find("language now"),
+            ..Host::empty()
         };
         let none = std::ptr::null_mut();
         Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host })
@@ -337,6 +352,43 @@ unsafe extern "C" fn host_random(ctx: *mut Ctx) -> f32 {
 
 type Compiled = unsafe extern "C" fn(*mut Ctx, *const *mut f32, *const *mut f32, u64, u64);
 
+/// Some of the rows of a wide block, for one core of the computer.
+pub struct Part {
+    code: Compiled,
+    ctx: Ctx,
+    me: *const *mut f32,
+    rows: Range<usize>,
+}
+
+// Safe: every part has its own `ctx`, and what its pointers lead to is only read, or belongs to its rows.
+unsafe impl Send for Part {}
+
+/// A block that is cut into parts. What it needs is kept for the next one.
+#[derive(Default)]
+pub struct Parts(Vec<Part>);
+
+impl Clone for Parts {
+    /// There is nothing in it that matters later.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Parts {
+    /// Puts together what the parts asked for, in the order of the rows.
+    pub fn finish(&mut self, ctx: &mut Ctx) {
+        self.0.iter_mut().for_each(|p| ctx.host.removed.append(&mut p.ctx.host.removed));
+    }
+}
+
+impl Part {
+    /// # Safety
+    /// Like [`Program::run`], and everything given to [`Program::cut`] is still as it was.
+    pub unsafe fn run(&mut self) {
+        unsafe { (self.code)(&mut self.ctx, self.me, std::ptr::null(), self.rows.start as u64, self.rows.end as u64) };
+    }
+}
+
 /// A compiled game.
 pub struct Program {
     pub game: GameInfo,
@@ -443,6 +495,32 @@ impl Program {
         unsafe {
             telling.unwrap_or(&self.functions).functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
         }
+    }
+
+    /// Cuts the rows of a wide block into parts of `size`, that can all run at the same time. What
+    /// comes out is the same as from [`Program::run`].
+    pub fn cut<'a>(&self, block: usize, ctx: &mut Ctx, me: &[*mut f32], rows: Range<usize>, size: usize, parts: &'a mut Parts) -> &'a mut [Part] {
+        assert!(self.blocks[block].wide && !ctx.host.tells);
+        // Always 4 berries together, so the same ones are together as without parts.
+        let size = size.next_multiple_of(4);
+        let count = rows.len().div_ceil(size);
+        parts.0.truncate(count);
+        for i in 0..count {
+            let start = rows.start + i * size;
+            if parts.0.len() == i {
+                let none = std::ptr::null_mut();
+                let own = Ctx { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host: Host::empty() };
+                parts.0.push(Part { code: self.functions.functions[block], ctx: own, me: me.as_ptr(), rows: 0..0 });
+            }
+            let part = &mut parts.0[i];
+            (part.code, part.me, part.rows) = (self.functions.functions[block], me.as_ptr(), start..rows.end.min(start + size));
+            part.ctx.shared = ctx.host.shared.as_mut_ptr();
+            part.ctx.peeks = ctx.host.peeks.as_ptr();
+            part.ctx.counts = ctx.host.counts.as_ptr();
+            part.ctx.keys = ctx.host.keys.as_ptr();
+            (part.ctx.dt, part.ctx.time) = (ctx.dt, ctx.time);
+        }
+        &mut parts.0
     }
 }
 

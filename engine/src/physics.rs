@@ -11,6 +11,7 @@
 //! Walls that touch in a row are joined to one long wall, so nothing trips over the gaps between
 //! tiles. Walls that did not move since the last frame are not looked at again.
 
+mod strips;
 mod ties;
 mod turning;
 
@@ -18,6 +19,7 @@ use crate::berries::{ANGLE, Berries, KindId, X, Y};
 use glam::{Vec2, Vec4, Vec4Swizzles};
 pub use ties::Tie;
 pub(crate) use ties::{Knot, Ties};
+use strips::Strips;
 use turning::{Turn, Turning, is_tilted};
 
 /// What a thing is for others that bump into it.
@@ -155,6 +157,81 @@ struct Contact {
     normal: Vec2,
     push: f32,
     came: f32,
+}
+
+impl Quick {
+    fn new(t: &Thing) -> Self {
+        Self { at: t.at, before: t.before, speed: t.speed, light: t.light, falls: t.falls }
+    }
+
+    /// One small step without anything in the way. Walls do not fall.
+    fn move_on(&mut self, h: f32) {
+        self.speed.y += self.falls * h;
+        self.before = self.at;
+        self.at += self.speed * h;
+    }
+}
+
+/// How often `dt` is cut into small steps, and how long one is.
+fn small_steps(dt: f32) -> (u32, f32) {
+    let steps = (dt / STEP - 0.1).ceil().clamp(1.0, MOST_STEPS);
+    (steps as u32, dt / steps)
+}
+
+impl Contact {
+    /// Whatever the game itself moved into something is put outside, without making it faster.
+    fn put_outside(&self, a: &mut Quick, b: &mut Quick) {
+        if let Some((normal, deep)) = overlap(self, a, b)
+            && deep > 0.05
+        {
+            let part = normal * deep * self.heavy * if b.light == 0.0 { 1.0 } else { 0.5 };
+            a.at += part * a.light;
+            b.at -= part * b.light;
+        }
+    }
+
+    /// Pushes them apart.
+    fn press(&mut self, a: &mut Quick, b: &mut Quick, h: f32) {
+        self.push = 0.0;
+        let Some((normal, deep)) = overlap(self, a, b) else { return };
+        self.came = (a.speed - b.speed).dot(normal);
+        // Things that already move apart need less, or they would become faster and faster.
+        let most = ((RECOVER - self.came) * h).max(0.0);
+        self.normal = normal;
+        self.push = deep.min(most) * self.heavy;
+        a.at += normal * self.push * a.light;
+        b.at -= normal * self.push * b.light;
+    }
+
+    /// Which of them stands on the other one.
+    fn stands(&self) -> Option<u32> {
+        (self.normal.y.abs() > 0.5).then_some(if self.normal.y > 0.0 { self.a } else { self.b })
+    }
+
+    /// Jumping back and friction, after they were pushed. `ground` begins with the thing `first`.
+    fn rub(&self, a: &mut Quick, b: &mut Quick, ground: &mut [bool], first: usize, h: f32) {
+        if self.push <= 0.0 {
+            return;
+        }
+        let mut change = Vec2::ZERO;
+        // Slow things do not jump, or nothing would ever lie still.
+        if self.bounce > 0.0 && self.came < -(20.0 + 2.0 * a.falls.abs().max(b.falls.abs()) * h) {
+            let speed = (a.speed - b.speed).dot(self.normal);
+            change += self.normal * (-self.came * self.bounce - speed).max(0.0);
+        }
+        // Only what stands on something is slowed down. Walls at the side are not sticky.
+        if let Some(upper) = self.stands() {
+            let along = self.normal.perp();
+            let speed = (a.speed - b.speed).dot(along);
+            let most = self.friction * self.push / (self.heavy * h);
+            change -= along * speed.clamp(-most, most);
+            if let Some(ground) = ground.get_mut((upper as usize).wrapping_sub(first)) {
+                *ground = true;
+            }
+        }
+        a.speed += change * a.light * self.heavy;
+        b.speed -= change * b.light * self.heavy;
+    }
 }
 
 /// The space something needs. Kept as low x, low y, minus high x, minus high y, because then the
@@ -416,6 +493,7 @@ pub(crate) struct Physics {
     /// Where the rows of each body begin.
     starts: Vec<u32>,
     turning: Turning,
+    strips: Strips,
     pub ties: Ties,
 }
 
@@ -518,6 +596,49 @@ fn overlap(c: &Contact, a: &Quick, b: &Quick) -> Option<(Vec2, f32)> {
     }
     let long = long.sqrt();
     Some((away / long, c.edge - long))
+}
+
+/// The space that something needs in this frame.
+fn area_of(t: &Thing, dt: f32) -> Area {
+    let way = t.speed * dt;
+    let more = t.half + 1.0 + t.falls.abs() * dt * dt;
+    Area::new(t.at + way.min(Vec2::ZERO) - more, t.at + way.max(Vec2::ZERO) + more)
+}
+
+/// Can they really meet in this frame, seen from one of them?
+fn can_meet(a: &Thing, b: &Thing, dt: f32) -> bool {
+    let (from, way) = (a.at - b.at, (a.speed - b.speed) * dt);
+    let more = a.half + b.half + 1.0 + (a.falls - b.falls).abs() * dt * dt;
+    from.min(from + way).cmple(more).all() && from.max(from + way).cmpge(-more).all()
+}
+
+/// Two upright things and their places, if they can touch in this frame.
+fn meet(one: &Thing, two: &Thing, a: usize, b: usize, bodies: &[Body], dt: f32) -> Option<Contact> {
+    if !can_meet(one, two, dt) {
+        return None;
+    }
+    let (x, y) = (&bodies[one.body as usize], &bodies[two.body as usize]);
+    let (axis, sign) = side(one, two, dt);
+    if y.moves == Moves::Platform {
+        let gap = one.at.y - two.at.y - one.half.y - two.half.y;
+        if axis != 1 || sign < 0.0 || gap < -1.0 || one.speed.y > two.speed.y + 1.0 {
+            return None;
+        }
+    }
+    Some(Contact {
+        a: a as u32,
+        b: b as u32,
+        axis: axis as u32,
+        sign,
+        inner: one.half + two.half - one.edge - two.edge,
+        edge: one.edge + two.edge,
+        friction: x.friction.min(y.friction),
+        bounce: x.bounce.max(y.bounce),
+        heavy: 1.0 / (one.light + two.light),
+        normal: Vec2::ZERO,
+        push: 0.0,
+        came: 0.0,
+    })
 }
 
 /// Two different things at once.
@@ -691,28 +812,31 @@ impl Physics {
         std::mem::swap(&mut self.things, &mut self.sorted);
     }
 
+    /// Squares as wide as a usual thing. Rounded, so they rarely change.
+    fn usual_square(&self) -> f32 {
+        let sum: f32 = self.things.iter().map(|t| t.half.max_element()).sum();
+        let usual = (sum / self.rows.len() as f32 * 2.5).clamp(1.0, 1e6);
+        ((usual.log2() * 2.0).round() * 0.5).exp2()
+    }
+
+    fn prepare_walls(&mut self, square: f32, dt: f32) {
+        if self.wall_square != square {
+            self.wall_square = square;
+            self.areas.clear();
+            self.areas.extend(self.joined.iter().map(|t| area_of(t, dt)));
+            self.wall_cells.build(&self.areas, square);
+        }
+    }
+
     fn find_contacts(&mut self, berries: &Berries, bodies: &[Body], dt: f32) {
         let free = self.rows.len();
-        // Squares as wide as a usual thing. Rounded, so they rarely change.
-        let sum: f32 = self.things.iter().map(|t| t.half.max_element()).sum();
-        let usual = (sum / free as f32 * 2.5).clamp(1.0, 1e6);
-        let square = ((usual.log2() * 2.0).round() * 0.5).exp2();
+        let square = self.usual_square();
         if free > FEW {
             self.sort(square);
         } else {
             self.rows.iter_mut().zip(0..).for_each(|(row, place)| row.1 = place);
         }
-        let area = |t: &Thing| {
-            let way = t.speed * dt;
-            let more = t.half + 1.0 + t.falls.abs() * dt * dt;
-            Area::new(t.at + way.min(Vec2::ZERO) - more, t.at + way.max(Vec2::ZERO) + more)
-        };
-        if self.wall_square != square {
-            self.wall_square = square;
-            self.areas.clear();
-            self.areas.extend(self.joined.iter().map(area));
-            self.wall_cells.build(&self.areas, square);
-        }
+        self.prepare_walls(square, dt);
         self.things.extend_from_slice(&self.joined);
         let moving = self.things.len();
         self.things.extend_from_slice(&self.moving);
@@ -724,64 +848,32 @@ impl Physics {
         // other only the speed counts that is different from what they have in common.
         let common = self.things[..free].iter().map(|t| t.speed).sum::<Vec2>() / free as f32;
         self.areas.clear();
-        self.areas.extend(self.things[..free].iter().map(|t| area(&Thing { speed: t.speed - common, ..*t })));
+        self.areas.extend(self.things[..free].iter().map(|t| area_of(&Thing { speed: t.speed - common, ..*t }, dt)));
         if free > FEW { self.cells.build(&self.areas, square) } else { self.cells.few(&self.areas) }
 
         self.contacts.clear();
         let (things, contacts) = (&self.things, &mut self.contacts);
         let (turning, ties) = (&mut self.turning, &self.ties);
         let special = turning.is_needed();
-        // Can they really meet in this frame, seen from one of them?
-        let meet = |a: &Thing, b: &Thing| {
-            let (from, way) = (a.at - b.at, (a.speed - b.speed) * dt);
-            let more = a.half + b.half + 1.0 + (a.falls - b.falls).abs() * dt * dt;
-            from.min(from + way).cmple(more).all() && from.max(from + way).cmpge(-more).all()
-        };
         let mut add = |turning: &mut Turning, a: usize, b: usize| {
             let (one, two) = (&things[a], &things[b]);
-            if !meet(one, two) || (special && turning.takes(things, a, b, dt, ties)) {
+            if special && can_meet(one, two, dt) && turning.takes(things, a, b, dt, ties) {
                 return;
             }
-            let (x, y) = (&bodies[one.body as usize], &bodies[two.body as usize]);
-            let (axis, sign) = side(one, two, dt);
-            if y.moves == Moves::Platform {
-                let gap = one.at.y - two.at.y - one.half.y - two.half.y;
-                if axis != 1 || sign < 0.0 || gap < -1.0 || one.speed.y > two.speed.y + 1.0 {
-                    return;
-                }
-            }
-            contacts.push(Contact {
-                a: a as u32,
-                b: b as u32,
-                axis: axis as u32,
-                sign,
-                inner: one.half + two.half - one.edge - two.edge,
-                edge: one.edge + two.edge,
-                friction: x.friction.min(y.friction),
-                bounce: x.bounce.max(y.bounce),
-                heavy: 1.0 / (one.light + two.light),
-                normal: Vec2::ZERO,
-                push: 0.0,
-                came: 0.0,
-            });
+            contacts.extend(meet(one, two, a, b, bodies, dt));
         };
         self.cells.pairs(&self.areas, |i, j| add(turning, i as usize, j as usize));
         turning.walls_begin();
         // Walls come last, so nothing ever ends up inside one.
         for i in 0..free {
-            self.wall_cells.near(&area(&things[i]), |j| add(turning, i, free + j as usize));
+            self.wall_cells.near(&area_of(&things[i], dt), |j| add(turning, i, free + j as usize));
             (moving..things.len()).for_each(|j| add(turning, i, j));
         }
     }
 
-    /// Moves everything on by `dt` seconds. `pull` is how fast falling things become faster.
-    pub fn step(&mut self, berries: &mut Berries, bodies: &[Body], pull: f32, dt: f32) {
-        self.gather(berries, bodies, pull, dt);
+    /// Plays the small steps of one frame, one thing after the other.
+    fn play(&mut self, berries: &Berries, bodies: &[Body], dt: f32) {
         let free = self.rows.len();
-        if free == 0 || dt <= 0.0 {
-            return;
-        }
-        self.find_contacts(berries, bodies, dt);
         // Walls that stand still need nothing.
         let moving = self.things.len() - self.moving.len();
         let (turning, ties) = (&mut self.turning, &mut self.ties);
@@ -789,42 +881,23 @@ impl Physics {
             let middle: Vec<Vec2> = (0..bodies.len()).map(|i| turning.form(i).middle).collect();
             ties.place(berries, bodies, &self.starts, &self.rows, |i| middle[i], &mut self.things, &mut turning.turns, dt);
         }
-        self.ground.clear();
-        self.ground.resize(free, false);
         self.quick.clear();
-        let quick = |t: &Thing| Quick { at: t.at, before: t.before, speed: t.speed, light: t.light, falls: t.falls };
-        self.quick.extend(self.things.iter().map(quick));
+        self.quick.extend(self.things.iter().map(Quick::new));
         let things = &mut self.quick;
-
-        // Whatever the game itself moved into something is put outside, without making it faster.
         for c in &self.contacts {
             let (a, b) = two(things, c.a, c.b);
-            if let Some((normal, deep)) = overlap(c, a, b)
-                && deep > 0.05
-            {
-                let part = normal * deep * c.heavy * if b.light == 0.0 { 1.0 } else { 0.5 };
-                a.at += part * a.light;
-                b.at -= part * b.light;
-            }
+            c.put_outside(a, b);
         }
 
-        let steps = (dt / STEP - 0.1).ceil().clamp(1.0, MOST_STEPS);
-        let h = dt / steps;
+        let (steps, h) = small_steps(dt);
         // Everything that asks for `rough` or `tied` is left out if there are only upright things.
         let (rough, tied) = (!turning.is_empty(), !ties.knots.is_empty());
         if rough {
             turning.put_outside(&self.things, things, h);
         }
-        for step in 0..steps as u32 {
-            for t in &mut things[..free] {
-                t.speed.y += t.falls * h;
-                t.before = t.at;
-                t.at += t.speed * h;
-            }
-            for t in &mut things[moving..] {
-                t.before = t.at;
-                t.at += t.speed * h;
-            }
+        for step in 0..steps {
+            things[..free].iter_mut().for_each(|t| t.move_on(h));
+            things[moving..].iter_mut().for_each(|t| t.move_on(h));
             if turning.on {
                 turning.move_on(moving, h);
             }
@@ -836,15 +909,7 @@ impl Physics {
             }
             for c in &mut self.contacts {
                 let (a, b) = two(things, c.a, c.b);
-                c.push = 0.0;
-                let Some((normal, deep)) = overlap(c, a, b) else { continue };
-                c.came = (a.speed - b.speed).dot(normal);
-                // Things that already move apart need less, or they would become faster and faster.
-                let most = ((RECOVER - c.came) * h).max(0.0);
-                c.normal = normal;
-                c.push = deep.min(most) * c.heavy;
-                a.at += normal * c.push * a.light;
-                b.at -= normal * c.push * b.light;
+                c.press(a, b, h);
             }
             if rough {
                 turning.held(&self.contacts, step);
@@ -853,31 +918,33 @@ impl Physics {
             for t in &mut things[..free] {
                 t.speed = (t.at - t.before) / h;
             }
-            for c in self.contacts.iter().filter(|c| c.push > 0.0) {
+            for c in &self.contacts {
                 let (a, b) = two(things, c.a, c.b);
-                let mut change = Vec2::ZERO;
-                // Slow things do not jump, or nothing would ever lie still.
-                if c.bounce > 0.0 && c.came < -(20.0 + 2.0 * a.falls.abs().max(b.falls.abs()) * h) {
-                    let speed = (a.speed - b.speed).dot(c.normal);
-                    change += c.normal * (-c.came * c.bounce - speed).max(0.0);
-                }
-                // Only what stands on something is slowed down. Walls at the side are not sticky.
-                if c.normal.y.abs() > 0.5 {
-                    let along = c.normal.perp();
-                    let speed = (a.speed - b.speed).dot(along);
-                    let most = c.friction * c.push / (c.heavy * h);
-                    change -= along * speed.clamp(-most, most);
-                    let upper = if c.normal.y > 0.0 { c.a } else { c.b };
-                    if let Some(ground) = self.ground.get_mut(upper as usize) {
-                        *ground = true;
-                    }
-                }
-                a.speed += change * a.light * c.heavy;
-                b.speed -= change * b.light * c.heavy;
+                c.rub(a, b, &mut self.ground, 0, h);
             }
             if turning.on {
                 turning.new_speeds(things, h);
             }
+        }
+    }
+
+    /// Moves everything on by `dt` seconds. `pull` is how fast falling things become faster.
+    pub fn step(&mut self, berries: &mut Berries, bodies: &[Body], pull: f32, dt: f32) {
+        self.gather(berries, bodies, pull, dt);
+        let free = self.rows.len();
+        if free == 0 || dt <= 0.0 {
+            return;
+        }
+        let strips = self.fits_in_strips();
+        if strips { self.find_in_strips(bodies, dt) } else { self.find_contacts(berries, bodies, dt) }
+        self.ground.clear();
+        self.ground.resize(free, false);
+        if strips {
+            self.quick.clear();
+            self.quick.extend(self.things.iter().map(Quick::new));
+            self.play_in_strips(dt);
+        } else {
+            self.play(berries, bodies, dt);
         }
 
         let mut rows = self.rows.as_slice();

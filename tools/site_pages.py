@@ -113,7 +113,7 @@ class, no bracket and nothing to import.</p>
 
 {h2("How fast is it?")}
 <p>Measured on a laptop with an Intel i7-8565U and its built-in graphics, at 1280 x 720:</p>
-{table(["| What | Result |", "| 10,000 moving sprites | 433 to 656 FPS |", "| 50,000 moving sprites | 148 to 212 FPS |", "| 10,000 balls with physics, in towers | 4.0 ms for each frame |", "| Updating 1,000,000 falling berries in a script | 0.44 ms (by hand in Rust: 0.74 ms) |"], kind="plain")}
+{table(["| What | Result |", "| 10,000 moving sprites | 433 to 656 FPS |", "| 50,000 moving sprites | 148 to 212 FPS |", "| 10,000 balls with physics, in towers | 2.0 ms for each frame |", "| Updating 1,000,000 falling berries in a script | 0.44 ms on one core (by hand in Rust: 0.74 ms) |"], kind="plain")}
 <p>A game at 60 FPS has 16.7 ms for each frame. Boltberry has not been compared with other engines yet.
 <a href="features.html#speed">All measurements</a></p>
 
@@ -461,7 +461,7 @@ def future():
 
 {h2("Faster")}
 <ul>
-<li>Use all CPU cores for scripts and physics. Today it is one.</li>
+<li>All CPU cores also for finding what touches, and for physics with things that turn, slopes and ropes. Scripts and all other physics use them already.</li>
 <li>Calm and quick piles, also with thousands of things that turn.</li>
 <li>Race against other engines and script languages, with the same games on the same computer.</li>
 </ul>
