@@ -232,7 +232,8 @@ impl Draft {
     /// Makes it a picture: `ball`, `square`, or a file in quotes.
     pub fn picture(&mut self, berry: &str, to: &str) -> Done {
         self.no_text(berry)?;
-        for other in ["text", "align", "bones", "skin", "video"] {
+        self.no_relief_file(berry)?;
+        for other in ["text", "align", "bones", "skin", "video", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
         }
         if !to.starts_with('"') {
@@ -244,7 +245,7 @@ impl Draft {
     /// Shows a character with bones or a video. `which` is the name of the setting.
     pub fn moving(&mut self, berry: &str, which: &str, file: &str) -> Done {
         self.no_text(berry)?;
-        for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "video"] {
+        for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
         }
         self.setting(Some(berry), which, Some(&format!("\"{file}\"")))
@@ -255,7 +256,7 @@ impl Draft {
         if words.contains(['"', '\n']) {
             return Err("A text can not have a \" inside".into());
         }
-        for picture_only in ["picture", "frames", "corners", "bones", "skin", "video"] {
+        for picture_only in ["picture", "frames", "corners", "bones", "skin", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), picture_only, None)?;
         }
         let (_, part) = self.part(Some(berry))?;
@@ -263,6 +264,31 @@ impl Draft {
             self.setting(Some(berry), "size", Some("32"))?;
         }
         self.setting(Some(berry), "text", Some(&format!("\"{words}\"")))
+    }
+
+    /// Makes it water. What it looked like before is gone.
+    pub fn water(&mut self, berry: &str) -> Done {
+        for other in [
+            "text", "align", "font", "label", "picture", "frames", "corners", "bones", "skin", "video", "shader", "relief", "stands", "fixed", "clear", "parallax",
+            "endless", "color",
+        ] {
+            self.setting(Some(berry), other, None)?;
+        }
+        let part = self.part(Some(berry))?.1;
+        // A new one is as big as a lake, and in front of who swims in it.
+        if part.setting("size").is_none_or(|s| s.split_whitespace().count() < 2) {
+            self.setting(Some(berry), "size", Some("480 160"))?;
+        }
+        if part.setting("layer").is_none() {
+            self.setting(Some(berry), "layer", Some("5"))?;
+        }
+        self.setting(Some(berry), "water", Some(""))
+    }
+
+    /// A normal map only fits its own picture. Another one gets a relief out of itself.
+    fn no_relief_file(&mut self, berry: &str) -> Done {
+        let file = self.part(Some(berry))?.1.setting("relief").is_some_and(|r| r.starts_with('"'));
+        if file { self.setting(Some(berry), "relief", Some("")) } else { Ok(()) }
     }
 
     fn has_berry(&self, name: &str) -> bool {
@@ -647,6 +673,28 @@ mod tests {
         assert!(!d.texts[&path].contains("corners") && !d.texts[&path].contains("shoot"));
         d.picture("A", "ball").unwrap();
         assert!(Files::new(&path, &d.texts).load(&mut Album::default()).is_ok(), "{}", d.texts[&path]);
+    }
+
+    #[test]
+    fn looks_can_become_water_and_back() {
+        let t = Test::new("water");
+        let path = t.folder.join("one.berry");
+        std::fs::write(&path, "game\n  title \"T\"\n\nberry A\n  picture \"a.png\"\n  relief \"a-n.png\"\n  corners 4\n").unwrap();
+        let mut d = Draft { place: path.clone(), texts: Files::texts(&path).unwrap(), level: None };
+        let good = |d: &Draft| assert!(Files::new(&path, &d.texts).load(&mut Album::default()).is_ok(), "{}", d.texts[&path]);
+        d.picture("A", "square").unwrap();
+        assert!(d.texts[&path].contains("  relief\n"), "{}", d.texts[&path]);
+        good(&d);
+        d.water("A").unwrap();
+        d.setting(Some("A"), "waves", Some("9")).unwrap();
+        assert!(d.texts[&path].contains("  size 480 160\n") && !d.texts[&path].contains("relief"), "{}", d.texts[&path]);
+        good(&d);
+        d.picture("A", "ball").unwrap();
+        assert!(!d.texts[&path].contains("wa"), "{}", d.texts[&path]);
+        good(&d);
+        d.water("A").unwrap();
+        d.text("A", "Hi").unwrap();
+        good(&d);
     }
 
     #[test]

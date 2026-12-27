@@ -327,6 +327,7 @@ impl Editor {
         }
         self.looks_part(f, part, kind);
         self.body_part(f, part, kind);
+        self.water_part(f, part, kind);
         self.berry_eye_part(f, part, kind);
         self.screen_place_part(f, part, kind);
         let values = part.values.len() + self.given_values(part).len();
@@ -404,20 +405,27 @@ impl Editor {
         let plain = !is_text && !bones && !matches!(kind.picture, boltberry_script::Picture::Video(_));
         let grounded = !kind.fixed && !kind.clear && kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
         let free = kind.stands.is_none();
-        let looks: [More; 7] = [
+        let is_water = kind.water.is_some();
+        let lit = !kind.fixed && !kind.clear;
+        let world = kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
+        let looks: [More; 11] = [
             (!is_text && !part.piece && part.setting("label").is_none(), Sign::File, "Label", "Words on it, like on a button", "label", Some(("label", "\"Label\""))),
             (matches!(kind.picture, boltberry_script::Picture::File(_)) && kind.frames.is_none(), Sign::Video, "Animation", "Its picture has frames side by side", "frames", None),
-            (grounded && kind.stands.is_none(), Sign::Front, "Stands", "Whoever is lower on the screen is in front. For games seen from above, like a player behind a tree", "stands", Some(("stands", ""))),
-            (plain && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
+            (grounded && !is_water && kind.stands.is_none(), Sign::Front, "Stands", "Whoever is lower on the screen is in front. For games seen from above, like a player behind a tree", "stands", Some(("stands", ""))),
+            (plain && !is_water && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
             (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Game settings\" to see it", "light", Some(("light", "200"))),
-            (kind.stream.is_none(), Sign::Sparks, "Trail", "It leaves smoke, fire or something else behind", "stream", None),
-            (kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
+            (lit && world && !is_text && !is_water && !kind.shadow, Sign::Onion, "Shadow", "Lamps can not shine through it. For walls, trees and people", "shadow", Some(("shadow", ""))),
+            (lit && plain && !is_water && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
+            (world && kind.trail.is_none(), Sign::Bolt, "Trail", "A smooth line behind it that fades, like behind a sword or a falling star", "trail", Some(("trail", "0.4"))),
+            (kind.stream.is_none(), Sign::Sparks, "Particles", "It leaves smoke, fire or something else behind", "stream", None),
+            (!is_water && !part.piece, Sign::Drop, "Water", "A lake with waves. It mirrors what is above it, and who falls into it makes rings", "water", Some(("water", ""))),
+            (!is_water && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
         ];
         let more: [More; 8] = [
-            (!kind.fixed && free, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
-            (still && free && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
-            (still && free && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
-            (!kind.clear && free, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
+            (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
+            (still && free && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
+            (still && free && !is_water && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
+            (!kind.clear && free && !is_water, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
             (!kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked", "place", Some(("choice", ""))),
             (!kind.always, Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1", "place", Some(("always", ""))),
             (part.values.is_empty(), Sign::Values, "Value", "A number of its own, like speed or lives", "values", None),
@@ -436,7 +444,8 @@ impl Editor {
                 self.wanted.push(line);
                 let section = match line {
                     "label" | "frames" | "stands" | "corners" => "Looks",
-                    "light" | "stream" | "shader" => "Light and effects",
+                    "light" | "stream" | "shader" | "shadow" | "relief" | "trail" => "Light and effects",
+                    "water" => "Water",
                     "values" => "Values",
                     "pieces" => "Pieces",
                     _ => "On the screen",
@@ -446,7 +455,10 @@ impl Editor {
                 if matches!(line, "stream" | "shader") {
                     self.open.list = Some(line);
                 }
-                if let Some((setting, to)) = setting {
+                if line == "water" {
+                    let berry = name.clone();
+                    self.change("", format!("{name}: {help}"), move |d| d.water(&berry));
+                } else if let Some((setting, to)) = setting {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.put(Some(&berry), setting, Some(to)));
                 }
@@ -564,6 +576,7 @@ impl Editor {
             (_, true) => "text".into(),
             _ => now.trim_matches('"').into(),
         };
+        let word = if kind.water.is_some() { "water".to_string() } else { word };
         if !self.section(f, Sign::Drop, "Looks", true, &word) {
             return;
         }
@@ -597,7 +610,7 @@ impl Editor {
             if self.ui.sign_button(under.row(ROW), Some(Sign::Bones), "Bones and moves", Style::Plain) {
                 self.later(move |e, _| e.open_rig(&file));
             }
-        } else if !is_text && !matches!(kind.picture, boltberry_script::Picture::Video(_)) {
+        } else if !is_text && kind.water.is_none() && !matches!(kind.picture, boltberry_script::Picture::Video(_)) {
             self.draw_button(&mut under, kind);
         }
         if open {
@@ -849,7 +862,7 @@ impl Editor {
     }
 
     /// A setting that is one number. It is dim while the script does not say it.
-    fn one_number(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &'static str, value: f32, step: f32, [low, high]: [f32; 2]) {
+    pub(super) fn one_number(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &'static str, value: f32, step: f32, [low, high]: [f32; 2]) {
         let berry = part.and_then(|p| p.name.clone());
         let given = part.is_some_and(|p| p.setting(setting).is_some());
         let (r, back) = f.with_cross(&mut self.ui, label, given);
@@ -904,7 +917,7 @@ impl Editor {
     }
 
     /// A line that says what it is for when the mouse is over it.
-    fn explained(&mut self, f: &mut Flow, hint: &str, line: impl FnOnce(&mut Self, &mut Flow)) {
+    pub(super) fn explained(&mut self, f: &mut Flow, hint: &str, line: impl FnOnce(&mut Self, &mut Flow)) {
         let from = f.y;
         line(self, f);
         if self.ui.over(Rect::new(f.x, from, f.wide, f.y - from)) {

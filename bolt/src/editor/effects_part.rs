@@ -18,7 +18,7 @@ fn pixel(in: Pixel) -> vec4<f32> {
 /// What is open on the right side.
 #[derive(Default)]
 pub struct Open {
-    /// The list to choose from: "picture", "stream", "font" or "shader".
+    /// The list to choose from: "picture", "stream", "relief", "font" or "shader".
     pub list: Option<&'static str>,
     /// The own effect that is being changed.
     effect: Option<String>,
@@ -120,12 +120,24 @@ impl Editor {
         let shines = kind.light.is_some() || self.wants("light");
         let leaves = kind.stream.is_some() || self.wants("stream");
         let shader = kind.shader.is_some() || self.wants("shader");
-        let words: Vec<&str> = [(shines, "light"), (leaves, "trail"), (shader, "shader")].iter().filter(|w| w.0).map(|w| w.1).collect();
+        let words: Vec<&str> = [(shines, "light"), (kind.shadow, "shadow"), (kind.relief.is_some(), "relief"), (kind.trail.is_some(), "trail"), (leaves, "particles"), (shader, "shader")].iter().filter(|w| w.0).map(|w| w.1).collect();
         if words.is_empty() || !self.section(f, Sign::Light, "Light and effects", true, &words.join(", ")) {
             return;
         }
         if shines {
             self.light_lines(f, part, kind);
+        }
+        let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+        if kind.shadow {
+            self.explained(f, "Lamps can not shine through it. 1 stops all light, 0.5 a half, like colored glass", |e, f| {
+                e.one_number(f, Some(part), "Shadow", "shadow", first("shadow"), 0.05, [0.0, 1.0]);
+            });
+        }
+        if let Some(relief) = &kind.relief {
+            self.relief_lines(f, part, &name, relief);
+        }
+        if kind.trail.is_some() {
+            self.trail_lines(f, part, kind);
         }
         if leaves {
             self.stream_line(f, kind);
@@ -133,6 +145,73 @@ impl Editor {
         if shader {
             self.shader_choice(f, Some(&name), kind.shader.as_ref());
         }
+    }
+
+    fn relief_lines(&mut self, f: &mut Flow, part: &Part, name: &str, relief: &boltberry_script::Relief) {
+        let file = relief.file.map(|i| self.program().pictures[i].name.clone());
+        if file.is_none() {
+            self.explained(f, "Lamps shine on it from one side, so it does not look flat. Less than 0 turns it inside out", |e, f| {
+                e.one_number(f, Some(part), "Relief", "relief", relief.strong, 0.1, [-10.0, 10.0]);
+            });
+        }
+        let all: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Picture).cloned().collect();
+        let help = "A normal map is a picture that says where every pixel looks to. Without one, the relief is made out of the picture itself";
+        if let Some(to) = self.pick_or(f, "Its map", "relief", file.as_deref(), "Made by itself", &all, help) {
+            self.set(Some(name), "relief", Some(to.map_or(String::new(), |n| format!("\"{n}\""))));
+        }
+    }
+
+    fn trail_lines(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
+        let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+        let (r, gone) = f.with_cross(&mut self.ui, "Trail", part.setting("trail").is_some());
+        if self.ui.over(r) {
+            self.hint = "How many seconds it can be seen".into();
+        }
+        if gone {
+            let berry = name.clone();
+            return self.change("", format!("{name} has no trail any more"), move |d| {
+                d.put(Some(&berry), "trail", None)?;
+                d.put(Some(&berry), "thick", None)
+            });
+        }
+        let color = kind.trail.flatten();
+        let line = |seconds: f32, color: Option<[u8; 4]>| match color {
+            None => number_text(seconds),
+            Some([r, g, b, 255]) => format!("{} {r} {g} {b}", number_text(seconds)),
+            Some([r, g, b, a]) => format!("{} {r} {g} {b} {a}", number_text(seconds)),
+        };
+        if let Some(new) = self.ui.number(&format!("{name} trail"), r, first("trail"), 0.05, false) {
+            self.set(Some(&name), "trail", Some(line(new.clamp(0.0, 30.0), color)));
+        }
+        if let Some((new, _)) = self.color_box(f, "Its color", &format!("{name} trail color"), color.unwrap_or(kind.color), true, false) {
+            self.set(Some(&name), "trail", Some(line(first("trail"), Some(new))));
+        }
+        self.explained(f, "How wide it is at the berry. 0 is as wide as the berry", |e, f| {
+            e.one_number(f, Some(part), "Thick", "thick", first("thick"), 1.0, [0.0, 1e4]);
+        });
+    }
+
+    /// For water: how it is seen, and how it moves.
+    pub(super) fn water_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let Some(above) = kind.water else { return };
+        let name = kind.name.clone();
+        if !self.section(f, Sign::Drop, "Water", true, if above { "from above" } else { "from the side" }) {
+            return;
+        }
+        let r = f.named(&mut self.ui, "Seen from");
+        if let Some(i) = self.ui.choices(r, &["the side", "above"], Some(above as usize), |_| {}) {
+            self.set(Some(&name), "water", Some(if i == 1 { "from above".into() } else { String::new() }));
+        }
+        let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+        for (label, setting, step, range, hint) in [
+            ("Waves", "waves", 0.5, [0.0, 200.0], "How high the waves are. 0 is like glass"),
+            ("Mirror", "reflect", 0.05, [0.0, 1.0], if above { "How brightly the sky shines on it" } else { "How much it mirrors what is above it, on the layers behind it" }),
+            ("Flow", "flow", 5.0, [-5000.0, 5000.0], "How fast it flows to the right. Less than 0 is to the left"),
+        ] {
+            self.explained(f, hint, |e, f| e.one_number(f, Some(part), label, setting, first(setting), step, range));
+        }
+        f.note(&mut self.ui, "The fourth number of its color says how clear the water is.");
     }
 
     fn light_lines(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
@@ -177,7 +256,7 @@ impl Editor {
         let mut all: Vec<String> = self.own_effects();
         all.extend(EFFECTS.iter().filter(|e| !all.iter().any(|a| a == *e)).map(|e| e.to_string()).collect::<Vec<_>>());
         let help = "What it leaves behind while it moves, like smoke. More of it: stream = 2";
-        if let Some(to) = self.pick(f, "Trail", "stream", now.as_deref(), &all, help) {
+        if let Some(to) = self.pick(f, "Particles", "stream", now.as_deref(), &all, help) {
             let message = to.as_ref().map_or(format!("{name} leaves nothing behind"), |n| format!("{name} leaves {n} behind"));
             let berry = name.clone();
             self.change("", message, move |d| d.put(Some(&berry), "stream", to.as_deref()));

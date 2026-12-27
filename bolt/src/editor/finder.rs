@@ -74,7 +74,7 @@ const GAME: [(&str, &str, &str); 16] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 19] = [
+const BERRY: [(&str, &str, &str, &str); 23] = [
     ("Size", "Looks", "big small scale width height", ""),
     ("Color", "Looks", "colour tint paint see-through", ""),
     ("Layer", "Looks", "front back behind order depth", ""),
@@ -84,7 +84,11 @@ const BERRY: [(&str, &str, &str, &str); 19] = [
     ("Label", "Looks", "words text button", "label"),
     ("Animation", "Looks", "frames clip sprite sheet", "frames"),
     ("Light", "Light and effects", "shine glow lamp", "light"),
-    ("Trail", "Light and effects", "particles smoke fire stream", "stream"),
+    ("Shadow", "Light and effects", "dark occluder blocks light wall", "shadow"),
+    ("Relief", "Light and effects", "normal map bump 3d depth lamp", "relief"),
+    ("Trail", "Light and effects", "ribbon line behind sword motion", "trail"),
+    ("Particles", "Light and effects", "smoke fire stream trail behind", "stream"),
+    ("Water", "Water", "lake sea river reflection mirror waves pond", "water"),
     ("Shader", "Light and effects", "wgsl", "shader"),
     ("Fixed on screen", "On the screen", "ui score hud", "fixed"),
     ("Parallax", "On the screen", "background far slower", "parallax"),
