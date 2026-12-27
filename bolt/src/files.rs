@@ -321,6 +321,16 @@ impl Files {
             }
         }
 
+        for kind in &program.kinds {
+            if let (Some(relief), boltberry_script::Picture::File(i)) = (kind.relief.and_then(|r| r.file), kind.picture)
+                && pictures[relief].size != pictures[i].size
+            {
+                let [[a, b], [c, d]] = [&pictures[relief], &pictures[i]].map(|p| p.size);
+                let (relief, picture) = (&program.pictures[relief], &program.pictures[i].name);
+                return Err(Error { at: relief.at, message: format!("The relief {} must be as big as {picture}, but it is {a} x {b} and not {c} x {d}", relief.name) });
+            }
+        }
+
         let explain = |at| move |e| Error { at, message: format!("I can not play this: {e}") };
         let mut clips = Vec::new();
         for (at, sound) in &program.sounds {

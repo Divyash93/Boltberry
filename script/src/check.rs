@@ -1334,6 +1334,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners",
+                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -1373,6 +1374,22 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         if kind.corners_stay.is_some() && (kind.text.is_some() || matches!(kind.picture, Picture::Bones(_) | Picture::Video(_))) {
             return fail(part.at, "\"corners\" is only for a berry with a picture");
+        }
+        let given: Vec<&str> = part.settings.iter().map(|s| s.1.as_str()).collect();
+        effects::fits(&kind, &given, part.at)?;
+        if kind.water.is_some() {
+            kind.picture = Picture::Square;
+            if !given.contains(&"color") {
+                kind.color = effects::WATER_COLOR;
+            }
+        }
+        if let (Some(relief), Some((at, _, Setting::Text(file)))) = (&mut kind.relief, part.settings.iter().rfind(|s| s.1 == "relief")) {
+            let count = kind.frames.unwrap_or([1, 1]);
+            let known = all.pictures.iter().position(|p| p.name == *file && p.frames == count);
+            relief.file = Some(known.unwrap_or_else(|| {
+                all.pictures.push(PictureFile { at: *at, name: file.clone(), frames: count });
+                all.pictures.len() - 1
+            }));
         }
         if !kind.clips.is_empty() && kind.frames.is_none() {
             return fail(part.at, "A clip needs a picture with frames, like: picture \"hero.png\", and: frames 8 4");
@@ -1463,6 +1480,12 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         if kind.light.is_some() && !eye.iter().any(|e| e.0 == "bright") {
             eye.push(("bright", 1.0));
+        }
+        let more_eye: [(bool, &[(&'static str, f32)]); 2] = [(kind.water.is_some(), &effects::WATER), (kind.trail.is_some(), &[("thick", 0.0)])];
+        for value in more_eye.into_iter().filter(|m| m.0).flat_map(|m| m.1) {
+            if !eye.iter().any(|e| e.0 == value.0) {
+                eye.push(*value);
+            }
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
         for (at, name, value) in &part.values {

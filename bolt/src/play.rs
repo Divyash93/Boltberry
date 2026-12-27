@@ -9,7 +9,7 @@ use crate::show::Show;
 use crate::why::Watch;
 use crate::world::{Pictures, Sheet, World};
 use boltberry::*;
-use boltberry_script::{Happens, KEYS, Program};
+use boltberry_script::{Happens, KEYS, KindInfo, Program};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -61,6 +61,8 @@ pub struct Play {
     /// The same for characters with bones and for videos.
     rigs_on_card: Vec<(Arc<Rig>, Vec<TextureId>, Filter)>,
     films_on_card: Vec<(Arc<Film>, TextureId)>,
+    /// Reliefs that were made out of a picture. None is the ball.
+    reliefs_on_card: Vec<(Option<Arc<Frames>>, TextureId, Filter)>,
     cinema: Cinema,
     used: Vec<PathBuf>,
     /// The engine's number for each sound of the program.
@@ -111,6 +113,7 @@ impl Play {
             on_card: Vec::new(),
             rigs_on_card: Vec::new(),
             films_on_card: Vec::new(),
+            reliefs_on_card: Vec::new(),
             cinema: Cinema::default(),
             title: loaded.program.game.title.clone(),
             title_end: "",
@@ -290,10 +293,55 @@ impl Play {
             if i < self.films_on_card.len() { self.films_on_card[i] = (film.clone(), id) } else { self.films_on_card.push((film.clone(), id)) }
         }
         self.pictures.videos = self.films_on_card.iter().map(|f| f.1).collect();
+        self.use_reliefs(engine, loaded, filter);
         engine.letters.set_own(&loaded.fonts);
         self.songs = loaded.songs.clone();
         engine.speaker.forget_all();
         self.sounds = loaded.clips.iter().map(|clip| engine.speaker.add(clip.clone())).collect();
+    }
+
+    fn use_reliefs(&mut self, engine: &mut Engine, loaded: &Version, filter: Filter) {
+        let kinds = &loaded.program.kinds;
+        let of = |kind: &KindInfo| match kind.picture {
+            boltberry_script::Picture::File(i) => Some(Some(loaded.pictures[i].clone())),
+            boltberry_script::Picture::Ball => Some(None),
+            // There is nothing on it.
+            _ => None,
+        };
+        let same = |a: &Option<Arc<Frames>>, b: &Option<Arc<Frames>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let own = |kind: &KindInfo| kind.relief.filter(|r| r.file.is_none()).and_then(|_| of(kind));
+        let needed: Vec<_> = kinds.iter().filter_map(own).collect();
+        // Those that nobody needs any more are used for new ones.
+        let (mut kept, mut free): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.reliefs_on_card).into_iter().partition(|c| c.2 == filter && needed.iter().any(|n| same(n, &c.0)));
+        for new in needed {
+            if kept.iter().any(|c| same(&c.0, &new)) {
+                continue;
+            }
+            let id = free.pop().map_or_else(|| engine.add_texture(1, 1, &[128, 128, 255, 255], filter), |f| f.1);
+            match &new {
+                Some(frames) if frames.parts.len() > 1 => engine.replace_frames(id, &frames.relief(), filter),
+                Some(frames) => {
+                    let relief = frames.relief();
+                    engine.replace_texture(id, relief.width, relief.height, &relief.rgba, filter);
+                }
+                None => {
+                    let (size, rgba) = ball();
+                    let relief = Picture { width: size, height: size, rgba }.relief(1, 1);
+                    engine.replace_texture(id, size, size, &relief.rgba, Filter::Smooth);
+                }
+            }
+            kept.push((new, id, filter));
+        }
+        kept.extend(free);
+        self.reliefs_on_card = kept;
+        self.pictures.reliefs = kinds.iter().map(|kind| match kind.relief?.file {
+            Some(i) => Some(self.on_card[i].0),
+            None => of(kind).and_then(|of| self.reliefs_on_card.iter().find(|c| c.2 == filter && same(&c.0, &of))).map(|c| c.1),
+        }).collect();
     }
 
     /// After the world has another program.

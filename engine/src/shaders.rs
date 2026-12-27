@@ -130,6 +130,33 @@ pub(crate) const PLAIN: &str = "fn pixel(in: Pixel) -> vec4<f32> { return pictur
 pub(crate) struct Shader {
     pub berry: wgpu::RenderPipeline,
     pub screen: wgpu::RenderPipeline,
+    /// For berries with a relief. Only made when there is one.
+    pub lit: Option<wgpu::RenderPipeline>,
+    module: wgpu::ShaderModule,
+}
+
+/// How the own values of berries are given to a shader.
+pub(crate) fn own_values() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<[f32; 4]>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![7 => Float32x4],
+    }
+}
+
+/// How the pictures for a relief are given to a shader.
+pub(crate) fn relief_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+    let picture = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("relief"),
+        entries: &[entry(0, picture), entry(1, picture), entry(2, picture), entry(3, sampler)],
+    })
 }
 
 /// The values of one shader for the whole frame.
@@ -140,7 +167,9 @@ pub(crate) struct Info {
     pub size: [f32; 2],
     pub window: [f32; 2],
     pub time: f32,
-    pub empty: [f32; 3],
+    /// How strong the relief is.
+    pub relief: f32,
+    pub empty: [f32; 2],
     /// Corners that keep their size: in the picture, and in the game.
     pub corners: [f32; 4],
 }
@@ -156,16 +185,14 @@ impl Shader {
             source: wgpu::ShaderSource::Wgsl(whole(source).into()),
         });
         let mut buffers = sprites.to_vec();
-        buffers.push(Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<[f32; 4]>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![7 => Float32x4],
-        }));
+        buffers.push(Some(own_values()));
         let layouts = [Some(kit.camera), Some(kit.picture), Some(info)];
         let soft = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let new = Self {
             berry: kit.pipeline("own shader", &module, ["bolt_berry", "bolt_pixel"], &layouts, &buffers, kit.format, soft, true),
             screen: kit.pipeline("own shader", &module, ["bolt_screen", "bolt_pixel"], &layouts, &[], kit.format, None, false),
+            lit: None,
+            module,
         };
         let mut wrong = None;
         // The last one that was opened is closed first.
@@ -175,6 +202,17 @@ impl Shader {
         match wrong {
             None => Ok(new),
             Some(e) => Err(format!("The graphics card can not use this shader: {e}")),
+        }
+    }
+
+    /// Makes it ready for berries with a relief.
+    pub fn light_up(&mut self, kit: &Kit, info: &wgpu::BindGroupLayout, relief: &wgpu::BindGroupLayout, sprites: &[Option<wgpu::VertexBufferLayout>]) {
+        if self.lit.is_none() {
+            let mut buffers = sprites.to_vec();
+            buffers.push(Some(own_values()));
+            let layouts = [Some(kit.camera), Some(kit.picture), Some(info), Some(relief)];
+            let soft = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+            self.lit = Some(kit.pipeline("relief", &self.module, ["bolt_berry", "bolt_lit"], &layouts, &buffers, kit.format, soft, true));
         }
     }
 }

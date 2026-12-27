@@ -553,34 +553,34 @@ impl Gpu {
         self.crowd.send(&self.device, &mut encoder, self.info.direct_upload);
         let view = frame.texture.create_view(&Default::default());
         let mut drawer = std::mem::take(&mut self.drawer);
-        drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1]);
+        drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1], &self.textures);
+        let water = drawer.has_water();
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sprites"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: drawer.target().unwrap_or(&view),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: clear[0],
-                            g: clear[1],
-                            b: clear[2],
-                            a: 1.0,
+            let target = drawer.target().unwrap_or(&view);
+            let background = wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 };
+            // Water stops drawing for a moment, and then it goes on with what is there.
+            let begin = |encoder: &mut wgpu::CommandEncoder, first: bool| {
+                let load = if first { wgpu::LoadOp::Clear(background) } else { wgpu::LoadOp::Load };
+                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sprites"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: if first { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                            store: if water { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
                         }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        stencil_ops: None,
                     }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
+                    ..Default::default()
+                }).forget_lifetime()
+            };
+            let mut pass = begin(&mut encoder, true);
             // Solid things first, so soft edges blend with what is behind them.
             let mut done = 0;
             for wanted in [Blend::Cutout, Blend::Soft] {
@@ -601,6 +601,12 @@ impl Gpu {
                         pass.set_pipeline(sprites);
                         continue;
                     }
+                    let water = drawer.water_of(i);
+                    if let Some(water) = water {
+                        drop(pass);
+                        water.copy(&mut encoder, target);
+                        pass = begin(&mut encoder, false);
+                    }
                     let own = drawer.shade(&mut pass, i, OWN as u32 + 1);
                     let cameras = self.cameras_of(i, table);
                     if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &buffers.mesh, &self.meshes) {
@@ -611,7 +617,7 @@ impl Gpu {
                         pass.set_pipeline(sprites);
                         continue;
                     }
-                    pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
+                    pass.set_bind_group(1, water.map_or(&self.textures[table.kind.texture.0 as usize].1, |w| w.scene()), &[]);
                     for (column, stream) in buffers.places.iter().enumerate() {
                         pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
                     }

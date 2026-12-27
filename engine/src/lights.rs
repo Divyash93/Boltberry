@@ -5,6 +5,7 @@
 //! see that the picture is small, and 16 times fewer pixels have to be worked out.
 
 use crate::eye::Kit;
+use crate::shadows::{AROUND, Blocks, Way};
 use glam::Vec2;
 
 /// How many times smaller than the window the picture with the lights is.
@@ -26,11 +27,25 @@ pub struct Lights {
     pub shining: [Vec<Light>; 2],
     /// The light where no lamp is. All 1 is normal daylight.
     pub everywhere: [f32; 3],
+    /// What makes shadows for the lamps in the world.
+    pub blocks: Blocks,
+}
+
+/// More lamps than this have no shadows. The graphics card can not take more lines.
+const MOST_LINES: usize = 1024;
+
+/// A lamp for the graphics card.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Lamp {
+    light: Light,
+    /// Its line of [`Way`]s. Less than 0 is none.
+    line: f32,
 }
 
 impl Default for Lights {
     fn default() -> Self {
-        Self { shining: Default::default(), everywhere: [1.0; 3] }
+        Self { shining: Default::default(), everywhere: [1.0; 3], blocks: Blocks::default() }
     }
 }
 
@@ -45,6 +60,34 @@ pub(crate) struct Lamps {
     multiply: wgpu::RenderPipeline,
     lights: Option<wgpu::Buffer>,
     picture: Option<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>,
+    /// Paints where the light comes from, and the picture of that. Only for a relief.
+    aim: wgpu::RenderPipeline,
+    aims: Option<([u32; 2], wgpu::TextureView)>,
+    /// How far the lamps shine in every direction, line by line.
+    ways: (wgpu::Texture, wgpu::BindGroup),
+    ways_layout: wgpu::BindGroupLayout,
+    list: Vec<Lamp>,
+    lines: Vec<Way>,
+}
+
+fn ways(kit: &Kit, layout: &wgpu::BindGroupLayout, lines: u32) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = kit.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shadows"),
+        size: wgpu::Extent3d { width: AROUND as u32, height: lines, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let group = kit.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shadows"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())) }],
+    });
+    (texture, group)
 }
 
 impl Lamps {
@@ -52,9 +95,9 @@ impl Lamps {
         const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
         let shader = kit.device.create_shader_module(wgpu::include_wgsl!("lights.wgsl"));
         let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<Light>() as u64,
+            array_stride: size_of::<Lamp>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
         })];
         let blend = |src_factor, dst_factor| {
             let part = wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
@@ -63,51 +106,116 @@ impl Lamps {
         let add = blend(wgpu::BlendFactor::One, wgpu::BlendFactor::One);
         // Twice the light times the picture, so a lamp can also make things brighter.
         let twice = blend(wgpu::BlendFactor::Dst, wgpu::BlendFactor::Src);
+        let ways_layout = kit.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadows"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let lamp = |fragment| kit.pipeline("lights", &shader, ["lamp", fragment], &[Some(kit.camera), None, Some(&ways_layout)], &buffers, FORMAT, add, false);
         Self {
-            shine: kit.pipeline("lights", &shader, ["lamp", "shine"], &[Some(kit.camera)], &buffers, FORMAT, add, false),
+            shine: lamp("shine"),
+            aim: lamp("aim"),
             multiply: kit.pipeline("dark", &shader, ["whole", "multiply"], &[None, Some(kit.picture)], &[], kit.format, twice, true),
             lights: None,
             picture: None,
+            aims: None,
+            ways: ways(kit, &ways_layout, 1),
+            ways_layout,
+            list: Vec::new(),
+            lines: Vec::new(),
         }
     }
 
-    /// Paints the small picture.
-    pub fn paint(&mut self, kit: &Kit, encoder: &mut wgpu::CommandEncoder, lights: &Lights, cameras: [&wgpu::BindGroup; 2]) {
-        let count: usize = lights.shining.iter().map(Vec::len).sum();
+    /// Finds out how far the lamps shine, and sends that and the lamps to the graphics card.
+    fn send(&mut self, kit: &Kit, lights: &Lights) {
+        self.list.clear();
+        let mut lines = 0;
+        for (fixed, lights_) in lights.shining.iter().enumerate() {
+            for light in lights_ {
+                let mut line = -1.0;
+                if fixed == 0 && lines < MOST_LINES && !lights.blocks.is_empty() {
+                    if self.lines.len() < (lines + 1) * AROUND {
+                        self.lines.resize((lines + 1) * AROUND, [0.0; 4]);
+                    }
+                    if lights.blocks.look_around(light.at, light.reach, &mut self.lines[lines * AROUND..][..AROUND]) {
+                        line = lines as f32;
+                        lines += 1;
+                    }
+                }
+                self.list.push(Lamp { light: *light, line });
+            }
+        }
+        if lines > 0 {
+            if (self.ways.0.height() as usize) < lines {
+                self.ways = ways(kit, &self.ways_layout, lines.next_power_of_two() as u32);
+            }
+            let bytes = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((AROUND * size_of::<Way>()) as u32), rows_per_image: None };
+            let size = wgpu::Extent3d { width: AROUND as u32, height: lines as u32, depth_or_array_layers: 1 };
+            kit.queue.write_texture(self.ways.0.as_image_copy(), bytemuck::cast_slice(&self.lines[..lines * AROUND]), bytes, size);
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&self.list);
+        if self.lights.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
+            self.lights = Some(kit.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("lights"),
+                size: (bytes.len() as u64).next_power_of_two().max(1024),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if !bytes.is_empty() {
+            kit.queue.write_buffer(self.lights.as_ref().unwrap(), 0, bytes);
+        }
+    }
+
+    /// Paints the small picture. With `relief` also one of where the light comes from.
+    pub fn paint(&mut self, kit: &Kit, encoder: &mut wgpu::CommandEncoder, lights: &Lights, cameras: [&wgpu::BindGroup; 2], relief: bool) {
+        self.send(kit, lights);
         // Without lamps it is the same everywhere, so one pixel is enough.
-        let size = if count == 0 { [1; 2] } else { kit.size.map(|s| s.div_ceil(SMALLER)) };
+        let size = if self.list.is_empty() { [1; 2] } else { kit.size.map(|s| s.div_ceil(SMALLER)) };
         if self.picture.as_ref().is_none_or(|p| p.0 != size) {
             let view = kit.canvas(size, wgpu::TextureFormat::Rgba16Float);
             let group = kit.picture_group(&view);
             self.picture = Some((size, view, group));
         }
-        let bytes = (count * size_of::<Light>()) as u64;
-        if self.lights.as_ref().is_none_or(|b| b.size() < bytes) {
-            self.lights = Some(kit.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("lights"),
-                size: bytes.next_power_of_two().max(1024),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-        let buffer = self.lights.as_ref().unwrap();
         let [r, g, b] = lights.everywhere.map(|c| c.max(0.0) as f64);
-        let mut pass = kit.pass(encoder, &self.picture.as_ref().unwrap().1, Some(wgpu::Color { r, g, b, a: 1.0 }));
-        if count == 0 {
+        let pass = kit.pass(encoder, &self.picture.as_ref().unwrap().1, Some(wgpu::Color { r, g, b, a: 1.0 }));
+        self.lamps(pass, &self.shine, lights, cameras);
+        if relief {
+            if self.aims.as_ref().is_none_or(|p| p.0 != size) {
+                self.aims = Some((size, kit.canvas(size, wgpu::TextureFormat::Rgba16Float)));
+            }
+            let pass = kit.pass(encoder, &self.aims.as_ref().unwrap().1, Some(wgpu::Color::TRANSPARENT));
+            self.lamps(pass, &self.aim, lights, cameras);
+        }
+    }
+
+    fn lamps(&self, mut pass: wgpu::RenderPass, how: &wgpu::RenderPipeline, lights: &Lights, cameras: [&wgpu::BindGroup; 2]) {
+        if self.list.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.shine);
-        pass.set_vertex_buffer(0, buffer.slice(..));
-        let mut from = 0;
-        for (lights, camera) in lights.shining.iter().zip(cameras) {
-            if !lights.is_empty() {
-                let end = from + lights.len();
-                kit.queue.write_buffer(buffer, (from * size_of::<Light>()) as u64, bytemuck::cast_slice(lights));
+        pass.set_pipeline(how);
+        pass.set_bind_group(2, &self.ways.1, &[]);
+        pass.set_vertex_buffer(0, self.lights.as_ref().unwrap().slice(..));
+        let world = lights.shining[0].len() as u32;
+        for (part, camera) in [0..world, world..self.list.len() as u32].into_iter().zip(cameras) {
+            if !part.is_empty() {
                 pass.set_bind_group(0, camera, &[]);
-                pass.draw(0..4, from as u32..end as u32);
-                from = end;
+                pass.draw(0..4, part);
             }
         }
+    }
+
+    /// The pictures of how much light there is, and where it comes from.
+    pub fn views(&self) -> Option<[&wgpu::TextureView; 2]> {
+        Some([&self.picture.as_ref()?.1, &self.aims.as_ref()?.1])
     }
 
     /// Makes everything that was drawn so far as dark as it is.

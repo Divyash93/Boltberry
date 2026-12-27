@@ -277,11 +277,27 @@ pub struct KindInfo {
     pub skin: Option<String>,
     /// The colour of its light. It also has the values light, how far it shines, and bright.
     pub light: Option<[u8; 3]>,
+    /// It stops the light of lamps. The value shadow says how much, from 0 to 1.
+    pub shadow: bool,
+    pub relief: Option<Relief>,
+    /// It is water, and true if one looks at it from above. It also has the values waves, reflect and flow.
+    pub water: Option<bool>,
+    /// The ribbon behind it, and its colour if that is not the one of the berry. It also has the values
+    /// trail, how many seconds it lasts, and thick. If thick is 0 it is as wide as the berry.
+    pub trail: Option<Option<[u8; 4]>>,
     /// Place in [`Program::effects`] of what it leaves behind. It also has the value stream.
     pub stream: Option<usize>,
     pub shader: Option<Shading>,
     /// Name and first value of every column, starting with x, y, z and angle.
     pub columns: Vec<(String, f32)>,
+}
+
+/// Lamps shine on a picture from one side, as if it was not flat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Relief {
+    /// Place in [`Program::pictures`] of a normal map. None makes it out of the picture itself.
+    pub file: Option<usize>,
+    pub strong: f32,
 }
 
 impl KindInfo {
@@ -362,6 +378,10 @@ impl Default for KindInfo {
             endless: [0.0; 2],
             clear: false,
             light: None,
+            shadow: false,
+            relief: None,
+            water: None,
+            trail: None,
             stream: None,
             shader: None,
             chase: None,

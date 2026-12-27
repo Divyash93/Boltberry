@@ -157,7 +157,7 @@ pub enum Setting {
 }
 
 /// Settings that are only one word.
-pub(crate) const FLAGS: [&str; 10] = ["stands", "solid", "platform", "physics", "turns", "fixed", "always", "choice", "endless", "clear"];
+pub(crate) const FLAGS: [&str; 13] = ["shadow", "relief", "water", "stands", "solid", "platform", "physics", "turns", "fixed", "always", "choice", "endless", "clear"];
 
 /// The `game` part, one `berry`, one `piece` or one `level`.
 #[derive(Clone, Debug)]

@@ -24,6 +24,7 @@ mod knots;
 mod pack;
 mod play;
 mod rewind;
+mod shine;
 mod show;
 mod why;
 mod world;

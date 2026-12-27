@@ -1,5 +1,6 @@
 //! Brings what scripts say about particles, lights, screen effects and shaders to the engine.
 
+use crate::shine::{self, Shine};
 use crate::world::{LETTER_VALUES, Pictures, World, shaded_text};
 use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, Shade, ShaderId, Vec2, View, X, Y};
 use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading, control_place};
@@ -31,6 +32,7 @@ pub struct Show {
     chance: u32,
     /// How strongly the gamepad should shake now, and how long.
     pub rumble: Option<(f32, f32)>,
+    shine: Shine,
 }
 
 /// A screen colour as amounts of light, by the official sRGB formula.
@@ -159,6 +161,7 @@ impl Show {
         engine.eye.effects.set(self.effects.iter().map(|e| effect(e, program.game.gravity, pictures)).collect());
         let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some();
         engine.eye.expect = [lights, self.places[1..].iter().any(Option::is_some)];
+        self.shine = Shine::new(program, &pictures.reliefs);
         let mut wrong = None;
         for (i, source) in sources.into_iter().enumerate() {
             if self.shaders.get(i).is_some_and(|s| s.0 == source && s.1.is_some()) {
@@ -183,17 +186,24 @@ impl Show {
     pub fn shade(&self, engine: &mut Engine, world: &World, time: f32) {
         engine.eye.time = time;
         engine.eye.shaded.clear();
-        for ((kind, id), letters) in world.program().kinds.iter().zip(world.kinds()).zip(world.letters()) {
+        for (i, ((kind, id), letters)) in world.program().kinds.iter().zip(world.kinds()).zip(world.letters()).enumerate() {
+            if let Some(water) = kind.water {
+                let own = ["waves", "reflect", "flow"].map(|name| kind.columns.iter().position(|c| c.0 == name));
+                let own = [own[0], own[1], own[2], None];
+                engine.eye.shaded.push(Shade { kind: *id, shader: None, own, corners: [0.0; 4], relief: None, water: Some(water) });
+                continue;
+            }
             let shader = kind.shader.as_ref().and_then(|s| self.shader(s));
-            if shader.is_none() && kind.corners_stay.is_none() {
+            let relief = self.shine.relief(i);
+            if shader.is_none() && kind.corners_stay.is_none() && relief.is_none() {
                 continue;
             }
             let own = |i: usize| kind.shader.as_ref()?.own.get(i).copied();
             engine.eye.shaded.push(match letters {
                 Some(letters) if shaded_text(kind) => {
-                    Shade { kind: *letters, shader, own: std::array::from_fn(|i| own(i).map(|_| LETTER_VALUES + i)), corners: [0.0; 4] }
+                    Shade { kind: *letters, shader, own: std::array::from_fn(|i| own(i).map(|_| LETTER_VALUES + i)), corners: [0.0; 4], relief: None, water: None }
                 }
-                _ => Shade { kind: *id, shader, own: std::array::from_fn(own), corners: kind.corners_stay.unwrap_or_default() },
+                _ => Shade { kind: *id, shader, own: std::array::from_fn(own), corners: kind.corners_stay.unwrap_or_default(), relief, water: None },
             });
         }
     }
@@ -205,6 +215,8 @@ impl Show {
         if time < self.time {
             // The whole game began again.
             engine.eye.effects.clear();
+            engine.eye.trails.clear();
+            engine.eye.ripples.clear();
             (self.shake, self.shaking, self.flash, self.fade) = Default::default();
         }
         self.time = time;
@@ -235,7 +247,9 @@ impl Show {
         }
         engine.eye.over = world.clear().collect();
         self.stream(engine, world, views[0].center, dt);
-        self.lights(engine, world, views[0].center);
+        self.lights(engine, world, &views[0]);
+        shine::trails(engine, world, dt);
+        shine::ripples(&engine.berries, world, &mut engine.eye.ripples, dt);
         self.shade(engine, world, time);
 
         let shared = &world.ctx.host.shared;
@@ -288,7 +302,8 @@ impl Show {
         }
     }
 
-    fn lights(&self, engine: &mut Engine, world: &World, eye: Vec2) {
+    fn lights(&self, engine: &mut Engine, world: &World, view: &View) {
+        let eye = view.center;
         let lights = &mut engine.eye.lights;
         lights.shining.iter_mut().for_each(Vec::clear);
         let dark = self.places.first().copied().flatten().map_or(0.0, |p| world.ctx.host.shared[p]);
@@ -304,11 +319,16 @@ impl Show {
             let (reach, bright) = (column("light"), column("bright"));
             for row in 0..table.len() {
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]) + Vec2::from(kind.drift(eye.into()));
-                if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) {
+                if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) && (kind.fixed || shine::sees(view, at, reach[row])) {
                     let color = color.map(|c| c * bright[row].min(100.0));
                     lights.shining[kind.fixed as usize].push(Light { at, reach: reach[row].min(1e6), color });
                 }
             }
+        }
+        if lights.shining[0].is_empty() {
+            lights.blocks.clear();
+        } else {
+            self.shine.blocks(&engine.berries, world, &mut lights.blocks);
         }
     }
 }

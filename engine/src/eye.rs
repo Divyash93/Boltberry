@@ -8,7 +8,18 @@ use crate::effects::{Effects, Painter};
 use crate::gpu::{DEPTH, TextureId};
 use crate::lights::{Lamps, Lights};
 use crate::screen::{Finisher, Screen};
-use crate::shaders::{Info, Shader, ShaderId};
+use crate::shaders::{Info, Shader, ShaderId, relief_layout};
+use crate::trails::{TrailPainter, Trails};
+use crate::water::{Ripple, WaterPainter};
+
+/// A picture is not flat: lamps make one side of everything in it brighter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Relief {
+    /// Where every pixel of the picture looks to, as a picture of the same size. See [`crate::Picture::relief`].
+    pub texture: TextureId,
+    /// 1 is as it is in that picture.
+    pub strong: f32,
+}
 
 /// A kind of berries that is not drawn in the normal way.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +32,10 @@ pub struct Shade {
     /// The corners of the picture that keep their size when it is stretched: how wide and high
     /// they are in the picture, and in the game. 0 is none.
     pub corners: [f32; 4],
+    pub relief: Option<Relief>,
+    /// It is water, and true if one looks at it from above. Its own values are how high the waves are,
+    /// how much it mirrors, and how fast it flows.
+    pub water: Option<bool>,
 }
 
 /// What a game shows besides its berries.
@@ -30,6 +45,9 @@ pub struct Sight {
     pub lights: Lights,
     pub screen: Screen,
     pub shaded: Vec<Shade>,
+    pub trails: Trails,
+    /// Rings on the water. Only the newest ones are drawn.
+    pub ripples: Vec<Ripple>,
     /// Seconds, for shaders.
     pub time: f32,
     /// How big the screen is in units of the game, for shaders.
@@ -148,19 +166,26 @@ impl Kit<'_> {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
         texture.create_view(&Default::default())
     }
 
-    pub fn picture_group(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
-        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+    pub fn soft_sampler(&self) -> wgpu::Sampler {
+        self.device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
-        });
+        })
+    }
+
+    pub fn picture_group(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        let sampler = self.soft_sampler();
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("canvas"),
             layout: self.picture,
@@ -199,6 +224,8 @@ impl Kit<'_> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Extra {
     Effect(usize),
+    /// Place in [`Trails::parts`].
+    Trail(usize),
     /// Everything before this gets dark.
     Dark,
 }
@@ -210,6 +237,8 @@ struct Shaded {
     shader: Option<usize>,
     own: usize,
     info: usize,
+    relief: Option<wgpu::BindGroup>,
+    water: bool,
 }
 
 struct Shading {
@@ -223,10 +252,14 @@ struct Shading {
     shaders: Vec<Option<Shader>>,
     own: Vec<wgpu::Buffer>,
     values: Vec<[f32; 4]>,
+    /// For reliefs: how their pictures are given to a shader.
+    relief: Option<(wgpu::BindGroupLayout, wgpu::Sampler)>,
 }
 
 #[derive(Default)]
 pub(crate) struct Drawer {
+    trails: Option<TrailPainter>,
+    water: Option<WaterPainter>,
     painter: Option<Painter>,
     lamps: Option<Lamps>,
     finisher: Option<Finisher>,
@@ -236,11 +269,14 @@ pub(crate) struct Drawer {
     shaded: Vec<Shaded>,
     /// The game is drawn into a picture first.
     apart: bool,
+    /// Which tables stay on the screen, for trails.
+    fixed: Vec<bool>,
 }
 
 /// Where particles and the dark go. `tables` has the layer and `fixed` of every table that can
-/// be seen, in the order in which they are drawn, and None for the others.
-fn plan(tables: &[Option<(f32, bool)>], effects: &Effects, dark: bool, extras: &mut Vec<(usize, Extra)>) {
+/// be seen, in the order in which they are drawn, and None for the others. `trails` are the places
+/// in that order that each trail comes before, and if it is fixed.
+fn plan(tables: &[Option<(f32, bool)>], effects: &Effects, trails: &[(usize, bool)], dark: bool, extras: &mut Vec<(usize, Extra)>) {
     extras.clear();
     // On the same layer, particles are in front of berries.
     let place = |layer: f32| tables.iter().rposition(|t| t.is_some_and(|t| t.0 <= layer)).map_or(0, |i| i + 1);
@@ -250,7 +286,12 @@ fn plan(tables: &[Option<(f32, bool)>], effects: &Effects, dark: bool, extras: &
     for (_, e) in effects.seen().filter(|e| !e.1.fixed && !e.1.glow) {
         end = end.max(place(e.layer));
     }
+    for (at, _) in trails.iter().filter(|t| !t.1) {
+        end = end.max(*at);
+    }
     let mut sorted: Vec<(usize, u8, f32, Extra)> = Vec::new();
+    // They are behind the berries that make them, but in front of the particles of the layer below.
+    sorted.extend(trails.iter().enumerate().map(|(i, t)| (t.0, if t.1 { 4 } else { 0 }, f32::MAX, Extra::Trail(i))));
     for (i, e) in effects.seen() {
         let (at, turn) = match (e.fixed, e.glow && dark) {
             (false, false) => (place(e.layer), 0),
@@ -272,7 +313,7 @@ impl Shading {
         let layout = kit.uniform_layout("own shader", wgpu::ShaderStages::VERTEX_FRAGMENT);
         let info = || kit.uniform("own shader", size_of::<Info>(), &layout);
         let (screen, infos) = (info(), vec![info()]);
-        Self { layout, screen, infos, plain: None, shaders: Vec::new(), own: Vec::new(), values: Vec::new() }
+        Self { layout, screen, infos, plain: None, shaders: Vec::new(), own: Vec::new(), values: Vec::new(), relief: None }
     }
 }
 
@@ -299,52 +340,86 @@ impl Drawer {
     }
 
     /// Sends everything to the graphics card that is needed for this frame.
-    pub fn prepare(&mut self, kit: &Kit, encoder: &mut wgpu::CommandEncoder, eye: &mut Sight, tables: &[Table], order: &[usize], cameras: [&wgpu::BindGroup; 2]) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(
+        &mut self,
+        kit: &Kit,
+        encoder: &mut wgpu::CommandEncoder,
+        eye: &mut Sight,
+        tables: &[Table],
+        order: &[usize],
+        cameras: [&wgpu::BindGroup; 2],
+        textures: &[(wgpu::Texture, wgpu::BindGroup)],
+    ) {
+        let seen = |kind: KindId| tables.get(kind.0 as usize).is_some_and(|t| t.kind.visible && !t.is_empty());
         self.shaded.clear();
         self.extras.clear();
         if !eye.effects.is_empty() {
             self.painter.get_or_insert_with(|| Painter::new(kit)).send(kit, &mut eye.effects);
         }
         let dark = eye.lights.needed();
+        // Without a lamp, a relief can not be seen.
+        let lit = eye.lights.shining.iter().any(|l| !l.is_empty());
+        let relief = lit && eye.shaded.iter().any(|s| s.relief.is_some() && seen(s.kind));
+        let water = eye.shaded.iter().any(|s| s.water.is_some() && seen(s.kind));
+        if !eye.trails.parts.is_empty() {
+            self.trails.get_or_insert_with(|| TrailPainter::new(kit)).send(kit, &eye.trails);
+        }
+        if water {
+            self.water.get_or_insert_with(|| WaterPainter::new(kit, &crate::gpu::sprite_lists())).prepare(kit, eye.time, &eye.ripples);
+        }
         if dark || eye.expect[0] {
             let lamps = self.lamps.get_or_insert_with(|| Lamps::new(kit));
             if dark {
-                lamps.paint(kit, encoder, &eye.lights, cameras);
+                lamps.paint(kit, encoder, &eye.lights, cameras, relief);
             }
         }
-        if dark || eye.effects.seen().next().is_some() {
+        if dark || eye.effects.seen().next().is_some() || !eye.trails.parts.is_empty() {
             let one = |i: &usize| Some(&tables[*i]).filter(|t| t.kind.visible && !t.is_empty()).map(|t| (t.kind.layer, t.kind.fixed));
             let seen: Vec<_> = order.iter().map(one).collect();
-            plan(&seen, &eye.effects, dark, &mut self.extras);
+            self.fixed = tables.iter().map(|t| t.kind.fixed).collect();
+            let trails: Vec<_> = eye.trails.parts.iter().map(|(kind, _)| {
+                let table = &tables[kind.0 as usize];
+                // All that stand on one layer are drawn together.
+                let first = order.iter().position(|i| match table.stands {
+                    Some(_) => tables[*i].stands.is_some() && tables[*i].kind.layer == table.kind.layer,
+                    None => *i == kind.0 as usize,
+                });
+                (first.unwrap_or(0), table.kind.fixed)
+            }).collect();
+            plan(&seen, &eye.effects, &trails, dark, &mut self.extras);
         }
 
         let own = self.own_screen(eye).is_some();
-        self.apart = eye.screen.needs_picture(own);
+        self.apart = eye.screen.needs_picture(own) || water;
         if self.apart || eye.screen.needed() || eye.expect[1] {
-            self.finisher.get_or_insert_with(|| Finisher::new(kit)).prepare(kit, &eye.screen, own);
+            self.finisher.get_or_insert_with(|| Finisher::new(kit)).prepare(kit, &eye.screen, own, self.apart);
         }
-        if self.shading.is_none() && eye.shaded.iter().any(|s| s.corners != [0.0; 4]) {
+        if self.shading.is_none() && (relief || water || eye.shaded.iter().any(|s| s.corners != [0.0; 4])) {
             self.shading = Some(Shading::new(kit));
         }
         let Some(shading) = &mut self.shading else { return };
-        let info = Info { own: [0.0; 4], size: eye.size, window: kit.size.map(|s| s as f32), time: eye.time, empty: [0.0; 3], corners: [0.0; 4] };
+        let info = Info { own: [0.0; 4], size: eye.size, window: kit.size.map(|s| s as f32), time: eye.time, relief: 0.0, empty: [0.0; 2], corners: [0.0; 4] };
         kit.queue.write_buffer(&shading.infos[0].0, 0, bytemuck::bytes_of(&info));
         let own = eye.screen.shader.map_or([0.0; 4], |s| s.1);
         kit.queue.write_buffer(&shading.screen.0, 0, bytemuck::bytes_of(&Info { own, ..info }));
         let mut infos = 1;
-        for Shade { kind, shader, own, corners } in &eye.shaded {
+        for Shade { kind, shader, own, corners, relief, water } in &eye.shaded {
             let table = kind.0 as usize;
             let Some(t) = tables.get(table).filter(|t| t.kind.visible && !t.is_empty()) else { continue };
             let shader = shader.map(|s| s.0 as usize).filter(|s| shading.shaders.get(*s).is_some_and(Option::is_some));
+            // What is not in the world gets no light, so its relief can not be seen.
+            let views = self.lamps.as_ref().filter(|_| lit && !t.kind.fixed && !eye.over.contains(kind)).and_then(Lamps::views);
+            let relief = relief.as_ref().zip(views);
             let mut place_of_info = 0;
-            if *corners != [0.0; 4] {
+            if *corners != [0.0; 4] || relief.is_some() {
                 if infos == shading.infos.len() {
                     shading.infos.push(kit.uniform("own shader", size_of::<Info>(), &shading.layout));
                 }
-                kit.queue.write_buffer(&shading.infos[infos].0, 0, bytemuck::bytes_of(&Info { corners: *corners, ..info }));
+                kit.queue.write_buffer(&shading.infos[infos].0, 0, bytemuck::bytes_of(&Info { corners: *corners, relief: relief.map_or(0.0, |r| r.0.strong), ..info }));
                 (place_of_info, infos) = (infos, infos + 1);
             }
-            if shader.is_none() {
+            if shader.is_none() && water.is_none() {
                 if place_of_info == 0 {
                     continue;
                 }
@@ -353,8 +428,28 @@ impl Drawer {
                     shading.plain = Some(new.expect("the plain shader is fine"));
                 }
             }
+            let relief = relief.map(|(relief, [light, aim])| {
+                let (layout, sampler) = shading.relief.get_or_insert_with(|| (relief_layout(kit.device), kit.soft_sampler()));
+                let used = match shader {
+                    Some(i) => &mut shading.shaders[i],
+                    None => &mut shading.plain,
+                };
+                used.as_mut().expect("was checked").light_up(kit, &shading.layout, layout, &crate::gpu::sprite_lists());
+                let bumps = textures[relief.texture.0 as usize].0.create_view(&Default::default());
+                let picture = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+                kit.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("relief"),
+                    layout,
+                    entries: &[
+                        picture(0, &bumps),
+                        picture(1, light),
+                        picture(2, aim),
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
+                    ],
+                })
+            });
             shading.values.clear();
-            shading.values.resize(t.len(), [0.0; 4]);
+            shading.values.resize(t.len(), [0.0, 0.0, 0.0, (*water == Some(true)) as u8 as f32]);
             for (i, column) in own.iter().enumerate().filter_map(|(i, c)| c.map(|c| (i, c))) {
                 for (to, from) in shading.values.iter_mut().zip(t.column(column)) {
                     to[i] = *from;
@@ -372,7 +467,7 @@ impl Drawer {
                 if place < shading.own.len() { shading.own[place] = buffer } else { shading.own.push(buffer) }
             }
             kit.queue.write_buffer(&shading.own[place], 0, bytes);
-            self.shaded.push(Shaded { table, shader, own: place, info: place_of_info });
+            self.shaded.push(Shaded { table, shader, own: place, info: place_of_info, relief, water: water.is_some() });
         }
     }
 
@@ -397,6 +492,12 @@ impl Drawer {
             *next += 1;
             match extra {
                 Extra::Dark => self.lamps.as_ref().expect("was prepared").draw(pass),
+                Extra::Trail(i) => {
+                    let (kind, part) = &eye.trails.parts[*i];
+                    let fixed = self.fixed.get(kind.0 as usize).copied().unwrap_or(false);
+                    pass.set_bind_group(0, &cameras[fixed as usize].1, &[]);
+                    self.trails.as_ref().expect("was prepared").draw(pass, part.clone());
+                }
                 Extra::Effect(i) => {
                     let fixed = eye.effects.seen().find(|e| e.0 == *i).is_some_and(|e| e.1.fixed);
                     pass.set_bind_group(0, &cameras[fixed as usize].1, &[]);
@@ -423,16 +524,37 @@ impl Drawer {
         }
     }
 
+    /// True if something needs a copy of what was drawn before it.
+    pub fn has_water(&self) -> bool {
+        self.shaded.iter().any(|s| s.water)
+    }
+
+    /// The water that needs this table, if it is some.
+    pub fn water_of(&self, table: usize) -> Option<&WaterPainter> {
+        self.water.as_ref().filter(|_| self.shaded.iter().any(|s| s.water && s.table == table))
+    }
+
     /// Sets the own shader of a table, if it has one.
     pub fn shade(&self, pass: &mut wgpu::RenderPass, table: usize, slot: u32) -> bool {
         let Some(shaded) = self.shaded.iter().find(|s| s.table == table) else { return false };
         let shading = self.shading.as_ref().expect("was prepared");
-        let shader = match shaded.shader {
-            Some(i) => &shading.shaders[i],
-            None => &shading.plain,
-        };
-        pass.set_pipeline(&shader.as_ref().expect("was checked").berry);
-        pass.set_bind_group(2, &shading.infos[shaded.info].1, &[]);
+        if shaded.water {
+            self.water.as_ref().expect("was prepared").set(pass);
+        } else {
+            let shader = match shaded.shader {
+                Some(i) => &shading.shaders[i],
+                None => &shading.plain,
+            };
+            let shader = shader.as_ref().expect("was checked");
+            match &shaded.relief {
+                Some(relief) => {
+                    pass.set_pipeline(shader.lit.as_ref().expect("was made"));
+                    pass.set_bind_group(3, relief, &[]);
+                }
+                None => pass.set_pipeline(&shader.berry),
+            }
+            pass.set_bind_group(2, &shading.infos[shaded.info].1, &[]);
+        }
         pass.set_vertex_buffer(slot, shading.own[shaded.own].slice(..));
         true
     }
@@ -487,9 +609,12 @@ mod tests {
         // Background, player, something hidden, wall, score.
         let tables = [Some((-1.0, false)), Some((0.0, false)), None, Some((2.0, false)), Some((9.0, true))];
         let mut extras = Vec::new();
-        plan(&tables, &all, false, &mut extras);
+        plan(&tables, &all, &[], false, &mut extras);
         assert_eq!(extras, [(0, Extra::Effect(1)), (2, Extra::Effect(0)), (5, Extra::Effect(2))]);
-        plan(&tables, &all, true, &mut extras);
+        plan(&tables, &all, &[], true, &mut extras);
         assert_eq!(extras, [(2, Extra::Effect(0)), (4, Extra::Dark), (4, Extra::Effect(1)), (5, Extra::Effect(2))]);
+        // A trail is behind its berry, and gets dark even if all berries of the kind are gone.
+        plan(&tables, &Effects::default(), &[(1, false), (5, false), (4, true)], true, &mut extras);
+        assert_eq!(extras, [(1, Extra::Trail(0)), (4, Extra::Trail(2)), (5, Extra::Trail(1)), (5, Extra::Dark)]);
     }
 }

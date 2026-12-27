@@ -35,6 +35,11 @@ impl Berry {
     pub fn kind(self) -> KindId {
         self.kind
     }
+
+    /// For lists that are sorted by kind.
+    pub(crate) fn numbers(self) -> (u32, u32, u32) {
+        (self.kind.0, self.slot, self.life)
+    }
 }
 
 /// Describes a kind of berry.

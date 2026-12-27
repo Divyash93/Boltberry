@@ -178,6 +178,8 @@ pub struct Pictures {
     pub puppets: Vec<Puppet>,
     /// One for each of [`Program::videos`].
     pub videos: Vec<TextureId>,
+    /// The relief of every kind, if it has one.
+    pub reliefs: Vec<Option<TextureId>>,
 }
 
 /// A picture file on the graphics card, with the parts for its frames.

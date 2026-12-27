@@ -8,7 +8,7 @@ struct Pixel {
     screen: vec2<f32>,
 }
 struct bolt_Camera { matrix: mat4x4<f32> }
-struct bolt_Info { own: vec4<f32>, size: vec2<f32>, window: vec2<f32>, time: f32, corners: vec4<f32> }
+struct bolt_Info { own: vec4<f32>, size: vec2<f32>, window: vec2<f32>, time: f32, relief: f32, corners: vec4<f32> }
 @group(0) @binding(0) var<uniform> bolt_camera: bolt_Camera;
 @group(1) @binding(0) var bolt_picture: texture_2d<f32>;
 @group(1) @binding(1) var bolt_sampler: sampler;
@@ -27,11 +27,15 @@ fn bolt_side(t: f32, shown: f32, cut: f32) -> f32 {
     return cut + (t - shown) / max(1.0 - 2.0 * shown, 0.00001) * (1.0 - 2.0 * cut);
 }
 
-fn picture(uv: vec2<f32>) -> vec4<f32> {
+// Where a part of the berry is in its picture.
+fn bolt_there(uv: vec2<f32>) -> vec2<f32> {
     let inside = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
     let there = vec2<f32>(bolt_side(inside.x, bolt_shown.x, bolt_cut.x), bolt_side(inside.y, bolt_shown.y, bolt_cut.y));
-    let at = mix(bolt_part.xy, bolt_part.zw, there);
-    let c = textureSampleLevel(bolt_picture, bolt_sampler, at, bolt_level);
+    return mix(bolt_part.xy, bolt_part.zw, there);
+}
+
+fn picture(uv: vec2<f32>) -> vec4<f32> {
+    let c = textureSampleLevel(bolt_picture, bolt_sampler, bolt_there(uv), bolt_level);
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.a <= 0.0 { return vec4<f32>(0.0); }
     return vec4<f32>(c.rgb / c.a, c.a);
 }

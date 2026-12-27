@@ -919,7 +919,7 @@ impl Editor {
         // Nobody else counts the time for shaders while the scene is not seen.
         engine.eye.time = self.clock;
         if let Some(shader) = c.shader {
-            engine.eye.shaded.push(Shade { kind: table, shader: Some(shader), own: std::array::from_fn(|i| Some(OWN + i)), corners: [0.0; 4] });
+            engine.eye.shaded.push(Shade { kind: table, shader: Some(shader), own: std::array::from_fn(|i| Some(OWN + i)), corners: [0.0; 4], relief: None, water: None });
         }
         eye
     }

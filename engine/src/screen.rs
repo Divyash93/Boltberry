@@ -341,7 +341,7 @@ impl Finisher {
         }
     }
 
-    pub fn prepare(&mut self, kit: &Kit, screen: &Screen, shader: bool) {
+    pub fn prepare(&mut self, kit: &Kit, screen: &Screen, shader: bool, apart: bool) {
         if self.size != kit.size {
             (self.size, self.pictures, self.quarter, self.blurred) = (kit.size, [None, None], None, None);
             self.glow.clear();
@@ -351,7 +351,7 @@ impl Finisher {
             Canvas { group: kit.picture_group(&view), view }
         };
         let small = |by: u32| canvas(kit.size.map(|s| s.div_ceil(by)));
-        if screen.needs_picture(shader) {
+        if apart {
             self.pictures[0].get_or_insert_with(|| canvas(kit.size));
         }
         if shader && screen.needed() {

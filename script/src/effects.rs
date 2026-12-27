@@ -2,7 +2,7 @@
 
 use crate::check::{Checked, Do, Num};
 use crate::read::{At, Expr, Part, Reader, Setting, Token};
-use crate::{Error, KindInfo, Picture, PictureFile, X, Y};
+use crate::{Error, KindInfo, Picture, PictureFile, Relief, X, Y};
 
 /// Ready made effects. The first ones are what most games need.
 pub const EFFECTS: [&str; 6] = ["sparks", "explosion", "smoke", "fire", "dust", "magic"];
@@ -564,6 +564,40 @@ pub(crate) fn check_shader(all: &mut Checked, at: At, setting: &Setting, find: i
     Ok(Shading { file: shader_file(all, at, file), own })
 }
 
+/// The values of water, and what they are if nothing is said.
+pub(crate) const WATER: [(&str, f32); 3] = [("waves", 5.0), ("reflect", 0.5), ("flow", 15.0)];
+/// Blue, and half see-through.
+pub(crate) const WATER_COLOR: [u8; 4] = [40, 120, 190, 130];
+
+/// What does not go together in one berry. `given` are the names of its settings.
+pub(crate) fn fits(kind: &KindInfo, given: &[&str], at: At) -> Result<()> {
+    let has = |name: &str| given.contains(&name);
+    let picture = kind.text.is_none() && matches!(kind.picture, Picture::Ball | Picture::Square | Picture::File(_));
+    if kind.relief.is_some() && !picture {
+        return fail(at, "\"relief\" is only for a berry with a picture");
+    }
+    if kind.shadow && kind.text.is_some() && !kind.reach_given && !kind.box_given {
+        return fail(at, "A text needs a box to have a shadow, like: box 100 30");
+    }
+    if (kind.shadow || kind.relief.is_some()) && (kind.fixed || kind.clear) {
+        return fail(at, "Lamps do not shine on something with \"fixed\" or \"clear\", so it can not have a shadow or a relief");
+    }
+    if (kind.shadow || kind.trail.is_some()) && (kind.parallax != [1.0; 2] || kind.endless != [0.0; 2]) {
+        return fail(at, "A layer with \"parallax\" or \"endless\" can not have a shadow or a trail");
+    }
+    if kind.water.is_some() {
+        if ["picture", "text", "bones", "video", "frames", "corners", "shader", "relief", "stands", "fixed", "clear", "parallax", "endless"].iter().any(|n| has(n)) {
+            return fail(at, "Water is a box of its own. It does not go together with a picture, text, bones, video, corners, shader, relief, stands, fixed, clear, parallax or endless");
+        }
+    } else if let Some(name) = WATER.iter().find(|w| has(w.0)) {
+        return fail(at, format!("\"{}\" needs one more line: water", name.0));
+    }
+    if kind.trail.is_none() && has("thick") {
+        return fail(at, "\"thick\" needs one more line: trail 0.4");
+    }
+    Ok(())
+}
+
 /// Settings of a berry that belong to the eye. False if it is another setting.
 ///
 /// `first` collects the values that such a berry has, and what they are at first.
@@ -583,6 +617,34 @@ pub(crate) fn check_berry(kind: &mut KindInfo, first: &mut Vec<(&'static str, f3
         ("bright", _) => {
             give("bright", one(at, name, setting, "bright 1.5")?);
         }
+        ("shadow", Setting::Words(w)) if w.is_empty() => {
+            kind.shadow = true;
+            give("shadow", 1.0);
+        }
+        ("shadow", _) => {
+            kind.shadow = true;
+            give("shadow", one(at, name, setting, "shadow. Or how dark it is, from 0 to 1: shadow 0.5")?.clamp(0.0, 1.0));
+        }
+        // A file of its own is looked up later, when the frames are known.
+        ("relief", Setting::Words(w)) if w.is_empty() => kind.relief = Some(Relief { file: None, strong: 1.0 }),
+        ("relief", Setting::Text(_)) => kind.relief = Some(Relief { file: None, strong: 1.0 }),
+        ("relief", _) => {
+            let strong = one(at, name, setting, "relief. Or how strong it is: relief 0.5. With your own normal map: relief \"wall-normal.png\"")?;
+            kind.relief = Some(Relief { file: None, strong: strong.clamp(-10.0, 10.0) });
+        }
+        ("water", Setting::Words(w)) if w.is_empty() || matches!(&w[..], [a, b] if a == "from" && b == "above") => kind.water = Some(!w.is_empty()),
+        ("water", _) => return fail(at, "Write only: water. Or for a lake that is seen from above: water from above"),
+        ("waves" | "reflect" | "flow", _) => {
+            let known = ["waves", "reflect", "flow"].into_iter().find(|n| *n == name).unwrap();
+            give(known, one(at, name, setting, &format!("{name} {}", WATER.iter().find(|w| w.0 == known).unwrap().1))?);
+        }
+        ("trail", Setting::Numbers(n)) if n.len() == 1 || n.len() == 4 || n.len() == 5 => {
+            let color = (n.len() > 1).then(|| crate::check::color(at, name, &Setting::Numbers(n[1..].into()))).transpose()?;
+            kind.trail = Some(color);
+            give("trail", n[0].max(0.0));
+        }
+        ("trail", _) => return fail(at, "Write how many seconds it lasts: trail 0.4. With a colour: trail 0.4 255 180 80"),
+        ("thick", _) => give("thick", one(at, name, setting, "thick 12")?.max(0.0)),
         // The names are looked up later, when all effects are known.
         ("stream", Setting::Words(w)) if w.len() == 1 => give("stream", 1.0),
         ("stream", _) => return fail(at, "Write which effect it leaves behind, like: stream smoke"),

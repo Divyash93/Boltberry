@@ -79,6 +79,14 @@ pub struct Frames {
 const EDGE: u32 = 8;
 pub(crate) const FRAME_LEVELS: usize = 4;
 
+impl Frames {
+    /// How many fields for frames are side by side in the picture, and how many lines there are.
+    pub(crate) fn fields(&self) -> [u32; 2] {
+        let field = self.size.map(|s| (s + EDGE * 2).next_multiple_of(EDGE));
+        [self.picture.width / field[0], self.picture.height / field[1]]
+    }
+}
+
 impl Picture {
     /// Cuts a picture into frames of the same size, line by line.
     pub fn frames(&self, columns: u32, rows: u32) -> Result<Frames, String> {
