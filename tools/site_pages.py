@@ -257,11 +257,11 @@ belong together start further to the right.</p>
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
     from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
-                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces"]
+                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)
         text = part(title)
-        if title == "Tile maps, and pieces":
+        if title == "Aseprite and Tiled":
             text = text.split("Look for mistakes without playing")[0]
         text = text.replace("Everything a shader knows and can use is at the top of `engine/src/shaders.rs`",
                             f"Everything a shader knows and can use is at the top of [engine/src/shaders.rs]({REPO}/blob/main/engine/src/shaders.rs)")
@@ -294,7 +294,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Lists", "Menus and dialogs", *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Lists", "Menus and dialogs", "Aseprite and Tiled", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -386,6 +386,18 @@ are, and what happens then. The box, the letters that come one by one and the an
 </ul>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("Sliders, switches, bars and text fields", "Sliders and text fields")}{more("Characters that talk", "Dialogs")}
+
+{h2("Aseprite and Tiled")}
+{picture("tiled", "The editor with a map from Tiled and a hero from Aseprite")}
+<p>Do you draw in Aseprite or build maps in Tiled? Drop the files into the window. There is nothing to export: save there, and the
+running game changes.</p>
+<ul>
+<li>Every tag in Aseprite is an animation: <code>animate "run"</code>.</li>
+<li>A layer in Tiled is the berry with the same name, so <code>berry Ground</code> with <code>solid</code> makes all its tiles walls.</li>
+<li>An object with the name of a berry is made at its place, with its own values.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version. It was tested with files made for it, so tell us if a file of yours does not work.</p>
+{more("Aseprite and Tiled")}
 
 {h2(side[0])}
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>

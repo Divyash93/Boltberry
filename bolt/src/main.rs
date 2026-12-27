@@ -25,6 +25,7 @@ mod pack;
 mod play;
 mod rewind;
 mod shine;
+mod tiled;
 mod show;
 mod why;
 mod world;

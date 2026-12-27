@@ -91,7 +91,7 @@ const BERRY: [(&str, &str, &str, &str); 31] = [
     ("Stands", "Looks", "y-sort order in front behind above top-down draw", "stands"),
     ("Corners", "Looks", "9-slice nine patch stretch box button", "corners"),
     ("Label", "Looks", "words text button", "label"),
-    ("Animation", "Looks", "frames clip sprite sheet", "frames"),
+    ("Animation", "Looks", "frames clip sprite sheet aseprite ase", "frames"),
     ("Light", "Light and effects", "shine glow lamp", "light"),
     ("Shadow", "Light and effects", "dark occluder blocks light wall", "shadow"),
     ("Relief", "Light and effects", "normal map bump 3d depth lamp", "relief"),
@@ -325,7 +325,7 @@ impl Editor {
             (Sign::Move, "Move", "W", "tool", Box::new(|e, _| e.take_tool(Tool::Move))),
             (Sign::Turn, "Turn", "E", "rotate angle tool", Box::new(|e, _| e.take_tool(Tool::Turn))),
             (Sign::Size, "Change the size", "R", "scale tool", Box::new(|e, _| e.take_tool(Tool::Size))),
-            (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap", Box::new(|e, _| {
+            (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap tiled tmx", Box::new(|e, _| {
                 e.page = Page::Scene;
                 e.show_painter(true);
             })),

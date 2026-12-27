@@ -164,6 +164,8 @@ pub struct Checked {
     pub blocks: Vec<Block>,
     pub code: Vec<Code>,
     pub maps: Vec<Map>,
+    /// The maps from other programs among them.
+    pub shown: Vec<crate::Shown>,
     pub ties: Vec<Tie>,
     /// The kinds that each `ray( )` looks for.
     pub rays: Vec<Vec<usize>>,
@@ -560,6 +562,22 @@ impl Scope<'_> {
         groups.retain(|g| !g.places.is_empty());
         self.all.maps.push(Map { groups });
         Ok(self.all.maps.len() - 1)
+    }
+
+    /// The tiles of a map from another program.
+    fn spread(&mut self, at: At, spread: &crate::outside::Spread) -> Result<usize> {
+        let mut groups = Vec::new();
+        for (name, shows, places) in &spread.groups {
+            let kind = self.kind_named(at, name)?;
+            let column = |name: &str| column_of(&self.all.kinds[kind], name);
+            let look = if *shows { column("frame").zip(column("row")).zip(column("animate")) } else { None };
+            groups.push(Group { kind, look: look.map(|((a, b), c)| [a, b, c]), places: places.clone() });
+        }
+        self.all.maps.push(Map { groups });
+        let map = self.all.maps.len() - 1;
+        let things = spread.things.iter().map(|(name, place, frame)| Ok((self.kind_named(at, name)?, *place, *frame))).collect::<Result<_>>()?;
+        self.all.shown.push(crate::Shown { file: spread.file.clone(), size: spread.size, map, things });
+        Ok(map)
     }
 
     fn column(&self, at: At, kind: usize, name: &str) -> Result<usize> {
@@ -1136,6 +1154,11 @@ impl Scope<'_> {
             What::Map(size, [x, y], rows) => {
                 let (x, y) = (self.num(at, x)?, self.num(at, y)?);
                 Do::Map(self.map(*size, rows)?, x, y)
+            }
+            What::Land(file, ..) => return fail(at, format!("The map {file} can not be in a state or a dialog. Put it into a level, or under \"start\"")),
+            What::Spread(spread) => {
+                let (x, y) = (self.num(at, &spread.place[0])?, self.num(at, &spread.place[1])?);
+                Do::Map(self.spread(at, spread)?, x, y)
             }
             What::Tie(knot) => self.tie(at, knot)?,
             What::Untie(other) => {

@@ -180,7 +180,9 @@ mod tests {
     #[test]
     fn a_door_can_let_the_light_through() {
         let (mut berries, world) = world("berry Door\n  shadow\n");
-        [0.0, 50.0].map(|x| berries.add(world.kinds()[0], x, 0.0));
+        for x in [0.0, 50.0] {
+            berries.add(world.kinds()[0], x, 0.0);
+        }
         let shine = Shine::new(world.program(), &[None]);
         let mut blocks = Blocks::default();
         shine.blocks(&berries, &world, &mut blocks);
@@ -195,7 +197,9 @@ mod tests {
     fn who_falls_into_the_water_makes_one_ring() {
         let (mut berries, world) = world("berry Lake\n  size 400 100\n  water\nberry Stone\n  physics\n");
         berries.add(world.kinds()[0], 0.0, -100.0);
-        [20.0, 900.0].map(|x| berries.add(world.kinds()[1], x, 200.0));
+        for x in [20.0, 900.0] {
+            berries.add(world.kinds()[1], x, 200.0);
+        }
         let stone = world.kinds()[1];
         let (vy, dt) = (world.program().kinds[1].columns.iter().position(|c| c.0 == "vy").unwrap(), 1.0 / 60.0);
         let mut rings = Vec::new();

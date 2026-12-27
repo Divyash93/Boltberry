@@ -464,7 +464,7 @@ impl Editor {
         self.shown = scene::shown(&self.scene.placed, self.program(), &self.always);
         let count = self.shown.len();
         self.selected.retain(|i| *i < count);
-        self.refresh_tiles(&always.maps);
+        self.refresh_tiles(&always.maps, &always.lands);
         self.refresh_pieces();
         let there = |name: &Option<String>| name.as_ref().is_none_or(|n| self.program().kinds.iter().any(|k| k.name == *n));
         let piece = self.about.as_ref().is_some_and(|n| self.piece(n).is_some());
@@ -573,11 +573,12 @@ impl Editor {
         }
         let now = Draft { place: before.place.clone(), texts: self.book.texts.clone(), level: None };
         let placed = |d: &Draft, level: Option<&str>| {
-            let Scene { placed, maps, .. } = d.scene_of(level)?.1;
-            Some((placed.into_iter().map(|p| (p.kind, p.values)).collect::<Vec<_>>(), maps))
+            let Scene { placed, maps, lands, .. } = d.scene_of(level)?.1;
+            let lands: Vec<_> = lands.into_iter().map(|l| (l.file, l.size, l.at)).collect();
+            Some((placed.into_iter().map(|p| (p.kind, p.values)).collect::<Vec<_>>(), maps, lands))
         };
         let changed = |level: Option<&str>| match (placed(&before, level), placed(&now, level)) {
-            (Some(a), Some(b)) => a.0 != b.0 || !tiles::same_maps(&a.1, &b.1),
+            (Some(a), Some(b)) => a.0 != b.0 || a.2 != b.2 || !tiles::same_maps(&a.1, &b.1),
             (a, b) => a.is_some() != b.is_some(),
         };
         if changed(self.level.as_deref()) {
@@ -653,14 +654,14 @@ impl Editor {
     /// Makes the small picture of one file that is new. Only one in each frame, so it never stops.
     fn load_thumb(&mut self, engine: &mut Engine) {
         let folder = self.folder();
-        for name in self.media.iter().filter(|n| n.to_lowercase().ends_with(".png")) {
+        for name in self.media.iter().filter(|n| home::kind_of(n) == Media::Picture) {
             let time = std::fs::metadata(folder.join(name)).and_then(|m| m.modified()).ok();
             let old = self.thumbs.get(name);
             if old.is_some_and(|t| t.time == time) {
                 continue;
             }
             let texture = old.map(|t| t.texture);
-            let picture = std::fs::read(folder.join(name)).ok().and_then(|b| Picture::from_png(&b).ok());
+            let picture = std::fs::read(folder.join(name)).ok().and_then(|b| Picture::from_file(&b).ok());
             let texture = texture.unwrap_or_else(|| engine.add_texture(1, 1, &[0; 4], Filter::Smooth));
             let icon = picture.map(|p| {
                 let small = home::smaller(&p);
@@ -691,6 +692,13 @@ impl Editor {
                     Media::Bones => "bones",
                     Media::Video => "video",
                     Media::Sound | Media::Font => return,
+                    Media::Map => {
+                        // It fills the screen from its left upper corner on.
+                        let [w, h] = self.program().game.size;
+                        self.painter.on = false;
+                        self.drop_land(engine, &name, Vec2::new(w * -0.5, h * 0.5));
+                        return;
+                    }
                 };
                 let short = name.rsplit_once('.').unwrap().0;
                 let short = short.rsplit('/').next().unwrap_or(short);

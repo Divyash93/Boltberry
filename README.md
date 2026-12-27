@@ -956,6 +956,61 @@ ready in about 0.02 seconds, or 0.04 when they are solid. While playing, tiles t
 almost no time in the game itself: 0.0001 ms for each frame, and 0.25 ms when they are solid and a
 player with physics touches them. Drawing them comes on top.
 
+### Aseprite and Tiled
+
+Boltberry reads the files of these two programs directly. There is nothing to export: save the file in
+Aseprite or Tiled, and the running game changes.
+
+    game
+      size 960 640
+
+    level Cave
+      map "cave.tmx" 32 at -480, 200
+
+    berry Ground
+      solid
+
+    berry Coin
+      touch Hero
+        remove me
+
+    berry Hero
+      picture "hero.aseprite"
+      physics
+      speed = 100
+      every frame
+        if key right
+          animate "run"
+        else
+          animate "idle"
+
+| Write | What it does |
+|---|---|
+| `picture "hero.aseprite"` | Also `.ase`. All frames are there, and every tag in Aseprite is a `clip` with its own speed. The first one plays by itself |
+| `animate "run"` | Plays the tag "run" |
+| `map "cave.tmx" at -480, 200` | In a level or a `start`: a map from Tiled. The place is its top left corner |
+| `map "cave.tmx" 32 at -480, 200` | The same, with squares of 32. Everything in the map grows with them |
+
+How a map from Tiled becomes a game:
+
+- **A tile layer** is the berry with the same name: the layer "Ground" is `berry Ground`, with the
+  picture from Tiled. Say `solid` there, and all its tiles are walls. A layer without a berry is only
+  something to look at.
+- **A tile with a class** is the berry with this name. Give the coin tile the class "Coin", and every
+  coin in the map is a `berry Coin`.
+- **An object** with the name or class of a berry is made there, and its custom properties are the
+  berry's values: "speed" with 180 is `speed = 180`.
+- **Layers above the first object layer** in Tiled are in front of the berries, the others behind them.
+  The property `layer` on a layer says it exactly. The properties `solid` and `platform` work too.
+- Opacity, tint, parallax, image layers, groups, turned tiles, several tilesets and endless maps work.
+
+What does not work yet: maps that are not made of straight squares (isometric, hexagon), tiles that move,
+collision shapes of single tiles, templates, and tile objects with another size than their picture. A map
+must be saved as `.tmx`, with CSV or zlib as its tile layer format. In Aseprite, slices are left out.
+
+In the editor, drop the file into the window. A map brings its tilesets and pictures along. A map with
+383,000 tiles, 183,000 of them solid, needs 0.6 ms for each frame of the game, with a hero who walks on it (Intel i7-8565U).
+
 Look for mistakes without playing, and see how each part runs:
 
     cargo run --release -p bolt -- games/catch check
@@ -1007,7 +1062,7 @@ What professional 2D engines have and Boltberry does not have yet:
 
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
-- **Looks**: shadows from the sun, lamps that shine in one direction, and things that swim in water.
+- **Looks**: shadows from the sun, lamps that shine in one direction. Things do not swim by themselves: a few lines of script do it.
 - **Playing**: touch screens, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.

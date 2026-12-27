@@ -2,6 +2,7 @@
 
 use super::starters::STARTERS;
 use super::*;
+use crate::tiled::Tiled;
 use std::io::Read;
 use std::path::Component;
 use std::sync::mpsc::{Receiver, channel};
@@ -189,11 +190,14 @@ pub enum Media {
     Bones,
     Video,
     Font,
+    /// A map from Tiled.
+    Map,
 }
 
 pub fn kind_of(name: &str) -> Media {
     match ending(name).as_str() {
-        "png" => Media::Picture,
+        "png" | "ase" | "aseprite" => Media::Picture,
+        "tmx" => Media::Map,
         "wav" | "mp3" | "ogg" => Media::Sound,
         "ost" | "osteon" | "json" => Media::Bones,
         "ttf" | "otf" => Media::Font,
@@ -208,7 +212,7 @@ fn ending(name: &str) -> String {
 /// A file that a game can use.
 fn is_media(path: &Path) -> bool {
     match ending(&path.to_string_lossy()).as_str() {
-        "png" | "wav" | "mp3" | "ogg" | "wgsl" | "ttf" | "otf" | "ost" | "osteon" | "mp4" | "m4v" | "mov" | "wmv" | "avi" => true,
+        "png" | "ase" | "aseprite" | "tmx" | "wav" | "mp3" | "ogg" | "wgsl" | "ttf" | "otf" | "ost" | "osteon" | "mp4" | "m4v" | "mov" | "wmv" | "avi" => true,
         // Many programs write such files. Those with bones begin like this.
         "json" => {
             let mut start = Vec::new();
@@ -242,10 +246,13 @@ pub fn copy_file(from: &Path, folder: &Path) -> Result<String, String> {
     let name = from.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
     let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
     if !from.is_file() || !is_media(from) {
-        return Err(format!("I can only use .png pictures, .wav, .mp3 or .ogg sounds, .mp4 videos, .ost characters, .ttf fonts and .wgsl shaders, not {name}"));
+        return Err(format!("I can only use .png and .aseprite pictures, .tmx maps, .wav, .mp3 or .ogg sounds, .mp4 videos, .ost characters, .ttf fonts and .wgsl shaders, not {name}"));
     }
     if kind_of(&name) == Media::Bones {
         return copy_character(from, folder, stem, &name);
+    }
+    if kind_of(&name) == Media::Map {
+        return copy_map(from, folder, stem);
     }
     let bytes = std::fs::read(from).map_err(|e| format!("I can not read {name}: {e}"))?;
     let mut to = name.clone();
@@ -272,8 +279,27 @@ fn copy_character(from: &Path, folder: &Path, stem: &str, name: &str) -> Result<
         let inside = Path::new(&page.file).strip_prefix(home).ok().filter(|p| !p.components().any(|c| c == Component::ParentDir));
         files.push(inside.ok_or_else(|| format!("The picture {} must be next to {name}, or in a folder there", page.file))?.to_path_buf());
     }
+    copy_together(home, folder, stem, &files)
+}
+
+/// A map comes with its tilesets and pictures. They can be in folders next to the one of the map.
+fn copy_map(from: &Path, folder: &Path, stem: &str) -> Result<String, String> {
+    let read = |file: &Path| std::fs::read(file).map_err(|_| format!("there is no file {}", file.display()));
+    for home in from.ancestors().skip(1).take(4) {
+        let Ok(name) = from.strip_prefix(home) else { break };
+        let map = Tiled::read(name, &|file| read(&home.join(file))).map_err(|e| format!("I can not use this map: {e}"))?;
+        if map.files.iter().all(|f| f.components().all(|c| matches!(c, Component::Normal(_)))) {
+            return copy_together(home, folder, stem, &map.files);
+        }
+    }
+    Err("The pictures of this map are too far away from it. Put them next to it, or into a folder there".into())
+}
+
+/// Copies files that need each other. The first one is what the game uses. Gives back its name.
+fn copy_together(home: &Path, folder: &Path, stem: &str, files: &[PathBuf]) -> Result<String, String> {
+    let name = files[0].to_string_lossy().replace('\\', "/");
     let mut bytes = Vec::new();
-    for file in &files {
+    for file in files {
         bytes.push(std::fs::read(home.join(file)).map_err(|e| format!("I can not read {}: {e}", file.display()))?);
     }
     for n in 0.. {
@@ -295,7 +321,7 @@ fn copy_character(from: &Path, folder: &Path, stem: &str, name: &str) -> Result<
             let made = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&to, bytes));
             made.map_err(|e| format!("I can not copy {}: {e}", file.display()))?;
         }
-        return Ok(own + name);
+        return Ok(own + &name);
     }
     unreachable!("some folder is always free")
 }
@@ -537,6 +563,21 @@ mod tests {
         std::fs::write(from.join("a.txt"), "1").unwrap();
         assert_eq!(copy_file(&from.join("a.png"), &game).unwrap(), "a.png");
         assert_eq!(copy_file(&from.join("a.png"), &game).unwrap(), "a.png");
+        // A map brings its tileset and picture, also from another folder.
+        for folder in ["maps", "sets"] {
+            std::fs::create_dir_all(from.join(folder)).unwrap();
+        }
+        let picture = Picture { width: 2, height: 2, rgba: vec![255; 16] }.to_png().unwrap();
+        std::fs::write(from.join("sets/t.png"), picture).unwrap();
+        std::fs::write(from.join("sets/t.tsx"), "<tileset tilewidth=\"2\" tileheight=\"2\" columns=\"1\"><image source=\"t.png\"/></tileset>").unwrap();
+        let map = "<map tilewidth=\"2\" tileheight=\"2\"><tileset firstgid=\"1\" source=\"../sets/t.tsx\"/><layer name=\"a\" width=\"1\" height=\"1\"><data encoding=\"csv\">1</data></layer></map>";
+        std::fs::write(from.join("maps/m.tmx"), map).unwrap();
+        let maps = game.join("two");
+        std::fs::create_dir_all(&maps).unwrap();
+        assert_eq!(copy_file(&from.join("maps/m.tmx"), &maps).unwrap(), "maps/m.tmx");
+        assert_eq!(find_media(&maps, true), ["maps/m.tmx", "sets/t.png"]);
+        assert!(maps.join("sets/t.tsx").is_file());
+        std::fs::remove_dir_all(&maps).unwrap();
         std::fs::write(from.join("a.png"), "2").unwrap();
         assert_eq!(copy_file(&from.join("a.png"), &game).unwrap(), "a2.png");
         assert!(copy_file(&from.join("a.txt"), &game).is_err() && copy_file(&from, &game).is_err());

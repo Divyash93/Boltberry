@@ -13,4 +13,5 @@ boltberry-paths = { path = "../paths" }
 boltberry-script = { path = "../script" }
 boltberry-video = { path = "../video" }
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+flate2 = "1.1"
 rfd = { version = "0.18.0", default-features = false }

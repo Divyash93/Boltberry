@@ -48,6 +48,11 @@ impl Picture {
         Ok(Self { width, height, rgba })
     }
 
+    /// Reads a .png file, or the first frame of a file from Aseprite.
+    pub fn from_file(bytes: &[u8]) -> Result<Self, String> {
+        if crate::is_aseprite(bytes) { Ok(crate::Aseprite::read(bytes)?.sheet([1, 1])) } else { Self::from_png(bytes) }
+    }
+
     /// The picture as a .png file. Nothing is lost, not even the colour of see-through pixels.
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
         let mut file = Vec::new();

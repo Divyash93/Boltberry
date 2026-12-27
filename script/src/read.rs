@@ -78,6 +78,10 @@ pub enum What {
     Make(String, Vec<(At, String, Expr)>),
     /// How big one square is, the top left corner, and the rows of letters.
     Map(f32, [Expr; 2], Vec<(At, String)>),
+    /// `map "cave.tmx" 48 at 0, 0`: the file, how big one square is, and the top left corner.
+    Land(String, Option<f32>, [Expr; 2]),
+    /// The same, when it is known what is in the file.
+    Spread(Box<crate::outside::Spread>),
     Remove(String),
     RemoveAll(String),
     Show(Vec<Piece>),
@@ -629,6 +633,9 @@ impl<'a> Rows<'a> {
             } else if matches!(r.tokens, [Token::Name(a), Token::Number(_), ..] if a == "map") {
                 r.tokens = &r.tokens[1..];
                 read_map(&mut r, inside.take().unwrap())?
+            } else if let [Token::Name(a), Token::Text(file), rest @ ..] = r.tokens && a == "map" {
+                r.tokens = rest;
+                read_land(&mut r, file)?
             } else if starts_tie(&r) {
                 read_tie(&mut r, None)?
             } else if matches!(r.tokens, [Token::Name(a)] | [Token::Name(a), Token::Name(_)] if a == "untie") {
@@ -789,6 +796,36 @@ fn read_tie(r: &mut Reader, new: Option<String>) -> Result<What> {
     Ok(What::Tie(knot))
 }
 
+/// Reads the rest of `map "cave.tmx" 48 at 0, 0`.
+fn read_land(r: &mut Reader, file: &str) -> Result<What> {
+    let at = r.at;
+    if !crate::outside::is_land(file) {
+        return fail(at, "A map from a file must be a .tmx file from Tiled, like: map \"cave.tmx\" at -480, 320");
+    }
+    let mut size = None;
+    if let Some(Token::Number(n)) = r.tokens.first() {
+        r.tokens = &r.tokens[1..];
+        if !(1.0..=4096.0).contains(n) {
+            return fail(at, "The squares of a map are from 1 to 4096 big, like: map \"cave.tmx\" 48 at 0, 0");
+        }
+        size = Some(*n);
+    }
+    Ok(What::Land(file.into(), size, land_place(r)?))
+}
+
+/// The top left corner of a map, or 0, 0.
+pub(crate) fn land_place(r: &mut Reader) -> Result<[Expr; 2]> {
+    let mut place = [Expr::Number(0.0), Expr::Number(0.0)];
+    if r.word("at") {
+        place[0] = r.expr()?;
+        if !r.sign(",") {
+            return fail(r.at, "Write where its top left corner is, like: map 32 at -480, 320");
+        }
+        place[1] = r.expr()?;
+    }
+    Ok(place)
+}
+
 /// Reads the rest of `map 32 at 0, 0` and the rows of letters under it.
 fn read_map(r: &mut Reader, inside: Rows) -> Result<What> {
     let at = r.at;
@@ -797,14 +834,7 @@ fn read_map(r: &mut Reader, inside: Rows) -> Result<What> {
     if !(1.0..=4096.0).contains(size) {
         return fail(at, "The squares of a map are from 1 to 4096 big, like: map 32 at 0, 0");
     }
-    let mut place = [Expr::Number(0.0), Expr::Number(0.0)];
-    if r.word("at") {
-        place[0] = r.expr()?;
-        if !r.sign(",") {
-            return fail(at, "Write where its top left corner is, like: map 32 at -480, 320");
-        }
-        place[1] = r.expr()?;
-    }
+    let place = land_place(r)?;
     let mut rows = Vec::new();
     for row in inside.rows {
         let [Token::Text(letters)] = &row.tokens[..] else {

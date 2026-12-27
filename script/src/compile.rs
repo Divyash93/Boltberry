@@ -10,6 +10,7 @@ use crate::check::{Checked, Code, Do, Find, Num, One, Yes, check};
 use crate::lists::{ListInfo, Seen};
 use crate::words::{number_of, words_of};
 use crate::read::{Op, Piece, Sound, read};
+use crate::outside::Outside;
 use crate::tiles::Map;
 use crate::{Action, Animation, PictureFile, At, Block, Error, GameInfo, Happens, KEYS, KindInfo, Tie, Words};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -512,6 +513,9 @@ pub struct Program {
     telling: OnceCell<Option<Machine>>,
     /// What all of this was made of.
     files: Vec<String>,
+    outside: Arc<Outside>,
+    /// The maps from other programs, for the editor.
+    pub shown: Vec<crate::Shown>,
 }
 
 /// The machine code of all blocks.
@@ -531,7 +535,12 @@ impl Drop for Machine {
 impl Program {
     /// Compiles all files of a game together.
     pub fn new(files: &[impl AsRef<str>]) -> Result<Self, Error> {
-        let checked = check_all(files)?;
+        Self::with(files, Arc::default())
+    }
+
+    /// The same, with what is in the drawings and maps that [`crate::asks`] wants to know about.
+    pub fn with(files: &[impl AsRef<str>], outside: Arc<Outside>) -> Result<Self, Error> {
+        let checked = check_all(files, &outside)?;
         let functions = compile(&checked, false)
             .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
         let files = files.iter().map(|f| f.as_ref().to_string()).collect();
@@ -540,13 +549,13 @@ impl Program {
             _ => None,
         };
         let translated = Arc::new(checked.languages.iter().map(|l| l.1.iter().filter_map(whole).collect()).collect());
-        let Checked { game, lists, saved_lists, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, .. } = checked;
-        Ok(Self { game, lists, saved_lists, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files })
+        let Checked { game, lists, saved_lists, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, shown, ties, rays, .. } = checked;
+        Ok(Self { game, lists, saved_lists, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files, outside, shown })
     }
 
     /// Makes the code for [`Host::tells`] ready. False if that is not possible.
     pub fn can_tell(&self) -> bool {
-        let make = || compile(&check_all(&self.files).ok()?, true).ok();
+        let make = || compile(&check_all(&self.files, &self.outside).ok()?, true).ok();
         self.telling.get_or_init(make).is_some()
     }
 
@@ -615,11 +624,12 @@ impl Program {
     }
 }
 
-fn check_all(files: &[impl AsRef<str>]) -> Result<Checked, Error> {
+fn check_all(files: &[impl AsRef<str>], outside: &Outside) -> Result<Checked, Error> {
     let mut parts = Vec::new();
     for (i, text) in files.iter().enumerate() {
         parts.extend(read(i, text.as_ref())?);
     }
+    crate::outside::expand(&mut parts, outside)?;
     check(&parts)
 }
 

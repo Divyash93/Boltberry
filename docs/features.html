@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#lists">Lists</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#lists">Lists</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -105,6 +105,18 @@ are, and what happens then. The box, the letters that come one by one and the an
 </ul>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 <p><a href="script.html#sliders-switches-bars-and-text-fields">Sliders and text fields</a></p><p><a href="script.html#characters-that-talk">Dialogs</a></p>
+
+<h2 id="aseprite-and-tiled">Aseprite and Tiled</h2>
+<figure><a href="pics/tiled.webp"><img src="pics/tiled.webp" width="1600" height="841" alt="The editor with a map from Tiled and a hero from Aseprite" loading=lazy></a></figure>
+<p>Do you draw in Aseprite or build maps in Tiled? Drop the files into the window. There is nothing to export: save there, and the
+running game changes.</p>
+<ul>
+<li>Every tag in Aseprite is an animation: <code>animate "run"</code>.</li>
+<li>A layer in Tiled is the berry with the same name, so <code>berry Ground</code> with <code>solid</code> makes all its tiles walls.</li>
+<li>An object with the name of a berry is made at its place, with its own values.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version. It was tested with files made for it, so tell us if a file of yours does not work.</p>
+<p><a href="script.html#aseprite-and-tiled">The commands</a></p>
 
 <h2 id="scene-and-pieces">Scene and pieces</h2>
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>

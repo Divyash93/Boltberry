@@ -3,7 +3,7 @@
 
 use super::panel::{FAR, Flow, ROW, share};
 use super::*;
-use boltberry_script::{Body, Grid, Tile, cells};
+use boltberry_script::{Body, Grid, Landed, Tile, cells};
 
 type Done = Result<(), String>;
 
@@ -164,7 +164,7 @@ impl Painter {
 
 impl Editor {
     /// Takes over what the scripts say about tiles. `always` are the maps of the game's `start`.
-    pub fn refresh_tiles(&mut self, always: &[Grid]) {
+    pub fn refresh_tiles(&mut self, always: &[Grid], always_lands: &[Landed]) {
         let game = self.outline.iter().find(|p| p.1.name.is_none());
         let tiles = game.map_or(Vec::new(), |p| p.1.tiles());
         let kinds = &self.program().kinds;
@@ -192,6 +192,35 @@ impl Editor {
         p.show_grid();
         p.others = p.marks(maps.iter().enumerate().filter(|m| m.0 != p.map).map(|m| m.1));
         p.always = p.marks(always.iter());
+        for land in self.scene.lands.clone() {
+            self.show_land(&land, false);
+        }
+        for land in always_lands {
+            self.show_land(land, true);
+        }
+    }
+
+    /// Shows a map from Tiled behind what can be painted.
+    fn show_land(&mut self, land: &Landed, always: bool) {
+        let world = self.play.world.as_ref().unwrap();
+        let program = world.program();
+        let Some(shown) = program.shown.iter().find(|s| (&s.file, s.size) == (&land.file, land.size)) else { return };
+        let corner = Vec2::from(land.at);
+        let values = |kind: usize| program.kinds[kind].columns.iter().map(|c| c.1).collect::<Vec<f32>>();
+        let p = &mut self.painter;
+        let marks = if always { &mut p.always } else { &mut p.others };
+        for group in &program.maps[shown.map].groups {
+            marks.extend(group.places.iter().map(|[x, y, frame, row]| (p.stamps.len(), corner + Vec2::new(*x, *y), [*frame, *row])));
+            p.stamps.push(Stamp { kind: group.kind, values: values(group.kind), look: group.look });
+        }
+        for (kind, [x, y, angle], frame) in &shown.things {
+            let mut values = values(*kind);
+            values[boltberry::ANGLE] = *angle;
+            marks.push((p.stamps.len(), corner + Vec2::new(*x, *y), frame.unwrap_or_default()));
+            let find = |name: &str| program.kinds[*kind].columns.iter().position(|c| c.0 == name);
+            let look = frame.and_then(|_| Some([find("frame")?, find("row")?, find("animate")?]));
+            p.stamps.push(Stamp { kind: *kind, values, look });
+        }
     }
 
     pub fn choose_map(&mut self, i: usize) {
@@ -436,7 +465,7 @@ impl Editor {
         if self.painter.adding || tiles.is_empty() {
             f.note(&mut self.ui, "Every tile is a berry. Which one?");
             let kinds: Vec<(String, bool, f32)> = {
-                let all = self.program().kinds.iter().filter(|k| k.text.is_none());
+                let all = self.program().kinds.iter().filter(|k| k.text.is_none() && !k.built_in);
                 all.map(|k| (k.name.clone(), k.body == Body::Solid, k.size[0].abs().max(k.size[1].abs()))).collect()
             };
             if kinds.is_empty() {
@@ -545,6 +574,7 @@ impl Editor {
                 self.later(move |e, _| e.choose_map(i));
             }
         }
+        self.lands_part(f);
         let new = self.painter.map == sides.len();
         let r = f.row(ROW);
         if self.ui.over(r) {
@@ -580,6 +610,37 @@ impl Editor {
         }
         if self.ui.sign_button(f.row(ROW), Some(Sign::Trash), "Delete map", Style::Plain) {
             self.change_map("", "The map is gone. Ctrl+Z brings it back", Grid::new(grid.size));
+        }
+    }
+
+    /// The maps from Tiled in this level.
+    fn lands_part(&mut self, f: &mut Flow) {
+        for (i, land) in self.scene.lands.clone().into_iter().enumerate() {
+            let name = land.file.rsplit('/').next().unwrap_or(&land.file);
+            let (r, gone) = f.with_cross(&mut self.ui, name, true);
+            if gone {
+                self.change("", "The map is gone. Ctrl+Z brings it back".into(), move |d| d.change_scene(|s, text| s.change_land(text, i, None)));
+            }
+            if self.ui.sign_button(r, Some(Sign::Tiles), "Open in Tiled", Style::Plain) {
+                self.open_outside(&land.file);
+            }
+            let r = f.named(&mut self.ui, "Squares");
+            if self.ui.over(r) {
+                self.hint = "How big one square is here. Without a number it is as in Tiled".into();
+            }
+            let own = self.play.album.square_of(&self.folder().join(&land.file)).unwrap_or(32.0);
+            if let Some(size) = self.ui.number(&format!("land squares {i}"), r, land.size.unwrap_or(own), 1.0, land.size.is_none()) {
+                let size = Some(size.clamp(1.0, 4096.0)).filter(|s| *s != own);
+                self.change("land squares", "The squares have another size".into(), move |d| d.change_scene(|s, text| s.change_land(text, i, Some((size, land.at)))));
+            }
+            let r = f.named(&mut self.ui, "Corner");
+            for side in 0..2 {
+                if let Some(to) = self.ui.number(&format!("land place {i} {side}"), r.column(side, 2), land.at[side], land.size.unwrap_or(own), false) {
+                    let mut at = land.at;
+                    at[side] = to;
+                    self.change("land place", "The whole map moved".into(), move |d| d.change_scene(|s, text| s.change_land(text, i, Some((land.size, at)))));
+                }
+            }
         }
     }
 

@@ -411,7 +411,7 @@ impl Editor {
         if let Some(i) = self.asking {
             let ready = ready_at(i);
             f.note(&mut self.ui, &format!("{} Which berry?", ready.name));
-            let mut others: Vec<String> = self.program().kinds.iter().filter(|k| k.text.is_none()).map(|k| k.name.clone()).collect();
+            let mut others: Vec<String> = self.program().kinds.iter().filter(|k| k.text.is_none() && !k.built_in).map(|k| k.name.clone()).collect();
             if ready.lines.starts_with("touch") {
                 // Touching a piece means every berry that uses it.
                 others.extend(self.pieces.iter().map(|p| p.name.clone()));
@@ -654,6 +654,15 @@ impl Editor {
             if self.ui.sign_button(under.row(ROW), Some(Sign::Bones), "Bones and moves", Style::Plain) {
                 self.later(move |e, _| e.open_rig(&file));
             }
+        } else if !is_text && boltberry_script::is_drawing(now.trim_matches('"')) {
+            let file = now.trim_matches('"').to_string();
+            let r = under.row(ROW);
+            if self.ui.over(r) {
+                self.hint = "Its frames and animations come from Aseprite: every tag there is a clip here".into();
+            }
+            if self.ui.sign_button(r, Some(Sign::Brush), "Open in Aseprite", Style::Plain) {
+                self.open_outside(&file);
+            }
         } else if !is_text && kind.water.is_none() && !matches!(kind.picture, boltberry_script::Picture::Video(_)) {
             self.draw_button(&mut under, kind);
         }
@@ -664,7 +673,7 @@ impl Editor {
             self.moving_part(f, kind);
         }
 
-        if !is_text && now.starts_with('"') && moves.is_none() && (kind.frames.is_some() || self.wants("frames")) {
+        if !is_text && now.starts_with('"') && !boltberry_script::is_drawing(now.trim_matches('"')) && moves.is_none() && (kind.frames.is_some() || self.wants("frames")) {
             let [across, down] = kind.frames.unwrap_or([1, 1]);
             let r = f.named(&mut self.ui, "Frames");
             if self.ui.over(r) {
@@ -1258,6 +1267,14 @@ impl Editor {
         }
     }
 
+    /// Opens a file of the game in the program that belongs to it.
+    pub(super) fn open_outside(&mut self, file: &str) {
+        let path = self.folder().join(file);
+        let path = path.canonicalize().unwrap_or(path);
+        home::show_page(path.to_string_lossy().trim_start_matches(r"\\?\"));
+        self.message = format!("Save {file} there, and it changes here too");
+    }
+
     /// The song that plays when the game or this level starts.
     fn music_part(&mut self, f: &mut Flow) {
         let title = if self.level.is_some() { "Music of this level" } else { "Music at the start" };
@@ -1297,7 +1314,7 @@ impl Editor {
 
         let kinds = &self.program().kinds;
         let now: Vec<String> = game.camera.iter().map(|i| kinds[*i].name.clone()).collect();
-        let others: Vec<String> = kinds.iter().filter(|k| !k.fixed).map(|k| k.name.clone()).collect();
+        let others: Vec<String> = kinds.iter().filter(|k| !k.fixed && !k.built_in).map(|k| k.name.clone()).collect();
         let r = f.named(&mut self.ui, "Camera");
         let word = if now.is_empty() { "Stands still".to_string() } else { format!("Follows {}", now.join(", ")) };
         if self.ui.over(r) {

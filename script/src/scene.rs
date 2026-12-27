@@ -25,12 +25,33 @@ pub struct Placed {
     start: usize,
 }
 
+/// One `map "cave.tmx" 32 at 0, 0`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Landed {
+    pub file: String,
+    /// How big one square is, if it is not as in the file.
+    pub size: Option<f32>,
+    /// The top left corner.
+    pub at: [f32; 2],
+    line: usize,
+    start: usize,
+}
+
+impl Landed {
+    fn text(&self) -> String {
+        let size = self.size.map_or(String::new(), |s| format!(" {}", tidy(s)));
+        format!("map \"{}\"{size} at {}, {}", self.file, tidy(self.at[0]), tidy(self.at[1]))
+    }
+}
+
 /// What a game has at the start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub placed: Vec<Placed>,
     /// Maps that are drawn with letters, at a place in plain numbers.
     pub maps: Vec<Grid>,
+    /// Maps from Tiled at a place in plain numbers.
+    pub lands: Vec<Landed>,
     /// How many more `make` and `map` there are whose place is worked out by code.
     pub by_code: usize,
     /// The file of the music that plays at the start.
@@ -141,6 +162,26 @@ impl Scene {
                 None => scene.by_code += 1,
             }
         }
+        scene.look_at_lands(all, indent, start_line);
+    }
+
+    fn look_at_lands(&mut self, all: &[Row], indent: usize, start: usize) {
+        for row in all {
+            let [Token::Name(word), Token::Text(file), rest @ ..] = &row.tokens[..] else { continue };
+            if word != "map" {
+                continue;
+            }
+            let (size, rest) = match rest {
+                [Token::Number(n), rest @ ..] => (Some(*n), rest),
+                _ => (None, rest),
+            };
+            let place = crate::read::land_place(&mut Reader { at: row.at, tokens: rest });
+            let place = place.and_then(|p| Ok([constant(row.at, &p[0])?, constant(row.at, &p[1])?]));
+            match place {
+                Ok(at) if row.indent == indent => self.lands.push(Landed { file: file.clone(), size, at, line: row.at.line - 1, start }),
+                _ => self.by_code += 1,
+            }
+        }
     }
 
     fn insert(&self, text: &str, lines: Vec<String>) -> String {
@@ -170,6 +211,30 @@ impl Scene {
     /// Takes the line of a `start` out too when nothing would be left inside it.
     fn drop_empty(&self, p: &mut Patch, gone: impl Fn(usize) -> usize) {
         p.gone.extend(self.starts.iter().filter(|(line, count)| gone(*line) == *count).map(|(line, _)| *line));
+    }
+
+    /// The text with one more map from Tiled.
+    pub fn add_land(&self, text: &str, file: &str, at: [f32; 2]) -> String {
+        let new = Landed { file: file.into(), size: None, at, line: 0, start: 0 };
+        self.insert(text, vec![format!("{}{}", self.space, new.text())])
+    }
+
+    /// The text with a map from Tiled at another place or with other squares. None takes it away.
+    pub fn change_land(&self, text: &str, i: usize, to: Option<(Option<f32>, [f32; 2])>) -> String {
+        let old = &self.lands[i];
+        let mut p = Patch::default();
+        match to {
+            Some((size, at)) => {
+                let line = text.lines().nth(old.line).unwrap_or("");
+                let new = Landed { size, at, ..old.clone() };
+                p.new.insert(old.line, space_of(line) + &new.text() + &comment_of(line));
+            }
+            None => {
+                p.gone.extend([old.line]);
+                self.drop_empty(&mut p, |start| (start == old.start) as usize);
+            }
+        }
+        p.apply(text)
     }
 
     /// The text with one more berry.
@@ -333,6 +398,19 @@ fn grid(row: &Row, deeper: &[Row]) -> Option<Grid> {
 mod tests {
     use super::*;
     use crate::Program;
+
+    #[test]
+    fn maps_from_tiled_are_moved_and_taken_away() {
+        let text = "game\n  start\n    map \"a.tmx\" at 1, 2 # first\nlevel A\n  make B\nberry B\n";
+        let scene = |text: &str, level| Scene::read_level(text, level).unwrap().unwrap();
+        let game = scene(text, None);
+        assert_eq!((game.lands[0].file.as_str(), game.lands[0].size, game.lands[0].at), ("a.tmx", None, [1.0, 2.0]));
+        let moved = game.change_land(text, 0, Some((Some(48.0), [-5.0, 0.5])));
+        assert!(moved.contains("    map \"a.tmx\" 48 at -5, 0.5  # first\n"), "{moved}");
+        assert!(!game.change_land(text, 0, None).contains("start"));
+        let new = scene(text, Some("A")).add_land(text, "b.tmx", [0.0, 0.0]);
+        assert!(new.contains("  make B\n  map \"b.tmx\" at 0, 0\nberry B"), "{new}");
+    }
 
     const GAME: &str = "# My game
 game

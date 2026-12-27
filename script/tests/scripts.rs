@@ -1,5 +1,6 @@
 //! Checks that compiled scripts give the right numbers, and that mistakes are explained.
-use boltberry_script::{Ctx, KEYS, Program, Sound};
+use boltberry_script::{Clip, Ctx, Drawing, KEYS, Land, Outside, Program, Sound};
+use std::sync::Arc;
 
 /// Runs the first block of the first berry on the given columns.
 fn run_on(script: &str, columns: &mut [Vec<f32>], down: &[&str]) -> (Program, Box<Ctx>) {
@@ -375,10 +376,16 @@ fn every_example_in_the_readme_works() {
     }
     let scripts: Vec<_> = examples.iter().map(|e| e.trim_start_matches('\n')).filter(|e| e.starts_with("game\n") || e.starts_with("berry ")).collect();
     assert!(scripts.len() >= 4, "found only {}", scripts.len());
+    // The files that the examples about Aseprite and Tiled use.
+    let clip = |name: &str| Clip { name: name.into(), frames: vec![0], speed: 10.0 };
+    let mut outside = Outside::default();
+    outside.drawings.insert("hero.aseprite".into(), Arc::new(Drawing { frames: [2, 1], clips: vec![clip("idle"), clip("run")], named: true }));
+    outside.lands.insert("cave.tmx".into(), Arc::new(Land { tile: 16.0, layers: Vec::new(), mark: 0 }));
+    let outside = Arc::new(outside);
     for script in scripts {
         // Small examples use a score that the game around them has.
         let script = if script.contains("game\n") { script.to_string() } else { format!("game\n  score = 0\n{script}") };
-        if let Err(e) = Program::new(&[&script]) {
+        if let Err(e) = Program::with(&[&script], outside.clone()) {
             panic!("{} (line {})\n{script}", e.message, e.at.line);
         }
     }

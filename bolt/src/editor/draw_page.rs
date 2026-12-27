@@ -282,7 +282,10 @@ impl Editor {
         d.canvas = Canvas::new(Sheet::empty([16, 16], [1, 1]).expect("it is small"));
         d.used.clear();
         if d.file.is_some() {
-            let read = std::fs::read(&d.path).map_err(|e| e.to_string()).and_then(|b| Picture::from_png(&b));
+            let read = match boltberry_script::is_drawing(&d.path.to_string_lossy()) {
+                true => Err("change it in Aseprite. A new drawing here takes its place".into()),
+                false => std::fs::read(&d.path).map_err(|e| e.to_string()).and_then(|b| Picture::from_png(&b)),
+            };
             match read {
                 Ok(picture) => {
                     d.saved = saved_at(&d.path);

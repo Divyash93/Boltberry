@@ -10,6 +10,7 @@
 //! How it stays ready for 3D: positions are x, y, z, the camera is a normal 4x4 matrix,
 //! and there is a depth buffer. 2D is a flat camera looking at that 3D space.
 
+mod aseprite;
 mod berries;
 mod camera;
 pub mod cores;
@@ -39,6 +40,7 @@ mod sprites;
 mod touch;
 mod video;
 
+pub use aseprite::{Aseprite, Tag, is_aseprite};
 pub use berries::{ANGLE, Berries, Berry, Far, Kind, KindId, OWN, Stand, Table, X, Y, Z};
 pub use camera::Camera;
 pub use effects::{Burst, Effect, Effects};

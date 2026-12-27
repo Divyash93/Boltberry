@@ -123,8 +123,8 @@ impl Editor {
             self.picks = Some(take);
             std::thread::spawn(move || {
                 let files = rfd::FileDialog::new().set_title("Files for your game").add_filter(
-                    "Pictures, sounds, videos, characters",
-                    &["png", "wav", "mp3", "ogg", "mp4", "m4v", "mov", "wmv", "avi", "ost", "osteon", "json", "wgsl", "ttf", "otf"],
+                    "Pictures, maps, sounds, videos, characters",
+                    &["png", "aseprite", "ase", "tmx", "wav", "mp3", "ogg", "mp4", "m4v", "mov", "wmv", "avi", "ost", "osteon", "json", "wgsl", "ttf", "otf"],
                 );
                 let _ = give.send(files.pick_files().unwrap_or_default());
             });
@@ -175,6 +175,7 @@ impl Editor {
                     Media::Bones => Sign::Bones,
                     Media::Video => Sign::Video,
                     Media::Font => Sign::File,
+                    Media::Map => Sign::Tiles,
                     Media::Picture => Sign::Scene,
                 };
                 self.ui.sign(sign, inner.middle().x, inner.middle().y, false, if heard { LEMON } else { DIM });
@@ -187,6 +188,7 @@ impl Editor {
             self.hint = match kind {
                 Media::Sound => format!("{file}: click to listen. Drag it into the scene to play it from the start"),
                 Media::Font => format!("{file}: letters. Choose it for a text, or for all texts in \"Game settings\""),
+                Media::Map => format!("{file}: a map from Tiled. Drag it into the scene: its top left corner comes there"),
                 _ => format!("{file}: drag it into the scene to make a berry"),
             };
         }
@@ -208,6 +210,7 @@ impl Editor {
                 self.ui.pointer = if inside { Pointer::Copy } else { Pointer::Grabbing };
                 self.hint = match (inside, sound) {
                     (true, true) => "Let go: this plays when the game starts".into(),
+                    (true, false) if kind_of(&carry.file) == Media::Map => "Let go: the top left corner of the map comes here".into(),
                     (true, false) => "Let go: a berry with this comes here".into(),
                     _ => "Drag it into the scene".into(),
                 };
@@ -242,8 +245,18 @@ impl Editor {
         }
     }
 
+    /// Puts a map from Tiled into the level. Its top left corner comes to this place.
+    pub(super) fn drop_land(&mut self, engine: &mut Engine, file: &str, at: Vec2) {
+        let message = format!("{file} is in your game. Change it in Tiled and save: it changes here too");
+        let file = file.to_string();
+        self.apply(engine, "", &message, true, move |d| d.change_scene(|scene, text| scene.add_land(text, &file, at.into())));
+    }
+
     /// Places a berry that shows this file. The first time it makes one.
     fn drop_file(&mut self, engine: &mut Engine, file: &str, at: Vec2) {
+        if kind_of(file) == Media::Map {
+            return self.drop_land(engine, file, at);
+        }
         let setting = match kind_of(file) {
             Media::Picture => "picture",
             Media::Bones => "bones",

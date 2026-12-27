@@ -3,7 +3,9 @@
 use boltberry::{Clip, FontFile, Frames, Picture, Song, Vec2, shaders::check};
 use boltberry_bones::{Character, Skeleton};
 use boltberry_video::{Frame, Kind, Settings, Video};
-use boltberry_script::{Error, Program, Sound};
+use crate::tiled::{Tiled, sheet_of};
+use boltberry::Aseprite;
+use boltberry_script::{Drawing, Error, Outside, Program, Sound, asks, is_drawing};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +24,9 @@ pub struct Files {
 #[derive(Default)]
 pub struct Album {
     pictures: Shelf<(PathBuf, [u32; 2]), Arc<Frames>>,
+    drawings: Shelf<PathBuf, (Arc<Aseprite>, Arc<Drawing>)>,
+    /// Maps from Tiled, with the time of every file that belongs to them.
+    lands: HashMap<PathBuf, (Stamp, Arc<Tiled>)>,
     clips: Shelf<PathBuf, Clip>,
     songs: Shelf<PathBuf, Song>,
     shaders: Shelf<PathBuf, String>,
@@ -35,6 +40,11 @@ pub struct Album {
 }
 
 impl Album {
+    /// How big one square of a map from Tiled is in its file.
+    pub fn square_of(&self, path: &Path) -> Option<f32> {
+        self.lands.get(path).map(|l| l.1.land.tile)
+    }
+
     /// For a game that has its files with it.
     pub fn packed(files: HashMap<PathBuf, Vec<u8>>) -> Self {
         Self { packed: Some(files), ..Self::default() }
@@ -125,6 +135,40 @@ impl Film {
     }
 }
 
+/// What the script needs to know about a file from Aseprite: its frames, and its tags as clips.
+fn drawing_of(file: &Aseprite) -> Drawing {
+    let count = file.frames.len() as u32;
+    let columns = count.min(1000);
+    let whole = boltberry::Tag { name: "all".into(), frames: (0..count).collect() };
+    let named = !file.tags.is_empty();
+    let tags = if named { &file.tags[..] } else { std::slice::from_ref(&whole) };
+    let clips = tags.iter().map(|tag| {
+        // Frames that are shown longer come more often.
+        let times: Vec<u32> = tag.frames.iter().map(|f| file.times[*f as usize]).collect();
+        let divide = |a: u32, b: u32| {
+            let (mut a, mut b) = (a, b);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        };
+        let mut step = times.iter().copied().fold(0, divide).max(1);
+        if times.iter().map(|t| t / step).sum::<u32>() > 4000 {
+            step = times.iter().sum::<u32>().div_ceil(4000);
+        }
+        let often = |t: &u32| ((*t as f32 / step as f32).round() as usize).max(1);
+        let frames = tag.frames.iter().zip(&times).flat_map(|(f, t)| std::iter::repeat_n(*f, often(t))).collect();
+        boltberry_script::Clip { name: tag.name.clone(), frames, speed: 1000.0 / step as f32 }
+    });
+    let mut all: Vec<boltberry_script::Clip> = Vec::new();
+    for clip in clips {
+        if all.iter().all(|c| c.name != clip.name) {
+            all.push(clip);
+        }
+    }
+    Drawing { frames: [columns, count.div_ceil(columns)], clips: all, named }
+}
+
 /// " There are: walk, run" for a mistake in a name.
 fn there_are<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let names: Vec<_> = names.collect();
@@ -154,6 +198,9 @@ fn take<K: Eq + std::hash::Hash, V: Clone>(
     shelf.insert(key, (time, new.clone()));
     Ok(new)
 }
+
+/// Drawings and maps from other programs: what the scripts need to know, and all of them by their names.
+type Read = (Outside, HashMap<String, Arc<Aseprite>>, HashMap<String, Arc<Tiled>>);
 
 /// All files of a game, and when each was saved.
 pub type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
@@ -235,22 +282,78 @@ impl Files {
         if is_script(place) { place.parent().unwrap_or(place) } else { place }
     }
 
+    /// Reads the drawings and maps from other programs that the scripts use.
+    fn outside(&mut self, folder: &Path, album: &mut Album) -> Result<Read, Error> {
+        let (mut outside, mut drawings, mut all) = Read::default();
+        for (at, name) in asks(&self.texts) {
+            let path = folder.join(&name);
+            // It is watched even if it is wrong now, so the game goes on when it is right.
+            self.used.push(path.clone());
+            if is_drawing(&name) {
+                let made = take(&mut album.drawings, &album.packed, path.clone(), &path, |bytes| {
+                    let file = Aseprite::read(&bytes)?;
+                    let drawing = drawing_of(&file);
+                    Ok((Arc::new(file), Arc::new(drawing)))
+                });
+                let made = made.map_err(|e| Error { at, message: format!("I can not use this picture: {e}") })?;
+                drawings.insert(name.clone(), made.0);
+                outside.drawings.insert(name, made.1);
+                continue;
+            }
+            let times = |files: &[PathBuf]| -> Stamp { files.iter().map(|p| (folder.join(p), saved(&folder.join(p)))).collect() };
+            let known = album.lands.get(&path).filter(|(stamp, land)| album.packed.is_none() && *stamp == times(&land.files));
+            let land = match known {
+                Some((_, land)) => land.clone(),
+                None => {
+                    let get = |file: &Path| {
+                        let missing = || format!("there is no file {}", file.display());
+                        let path = folder.join(file);
+                        match &album.packed {
+                            Some(files) => files.get(&plain(&path)).cloned().ok_or_else(missing),
+                            None if !path.is_file() => Err(missing()),
+                            None => std::fs::read(&path).map_err(|e| format!("I can not read {}: {e}", file.display())),
+                        }
+                    };
+                    let land = Tiled::read(Path::new(&name), &get).map_err(|e| Error { at, message: format!("I can not use this map: {e}") })?;
+                    let land = Arc::new(land);
+                    album.lands.insert(path, (times(&land.files), land.clone()));
+                    land
+                }
+            };
+            self.used.extend(land.files.iter().map(|f| folder.join(f)));
+            outside.lands.insert(name.clone(), land.land.clone());
+            all.insert(name, land);
+        }
+        Ok((outside, drawings, all))
+    }
+
     /// Compiles the scripts and gets all pictures, sounds and songs they use.
     pub fn load(&mut self, album: &mut Album) -> Result<Loaded, Error> {
-        let mut program = Program::new(&self.texts)?;
         let folder = Self::folder(&self.place).to_path_buf();
+        self.used.clear();
+        let (outside, drawings, lands) = self.outside(&folder, album)?;
+        let mut program = Program::with(&self.texts, Arc::new(outside))?;
         let sounds = program.sounds.iter().filter_map(|(_, s)| match s {
             Sound::File(name) => Some(name),
             _ => None,
         });
-        let names = sounds.chain(program.pictures.iter().map(|p| &p.name)).chain(program.songs.iter().chain(&program.shaders).chain(&program.fonts).map(|s| &s.1));
-        self.used = names.map(|n| folder.join(n)).collect();
+        let names = sounds.chain(program.pictures.iter().map(|p| &p.name).filter(|n| sheet_of(n).is_none())).chain(program.songs.iter().chain(&program.shaders).chain(&program.fonts).map(|s| &s.1));
+        self.used.extend(names.map(|n| folder.join(n)));
 
         let mut pictures = Vec::new();
         for p in &program.pictures {
+            if let Some((file, i)) = sheet_of(&p.name) {
+                pictures.push(lands[file].sheets[i].clone());
+                continue;
+            }
             let path = folder.join(&p.name);
+            let drawing = drawings.get(&p.name);
             let made = take(&mut album.pictures, &album.packed, (path.clone(), p.frames), &path, |bytes| {
-                let picture = Picture::from_png(&bytes)?;
+                let picture = match drawing {
+                    // A single picture of it is its first frame.
+                    Some(drawing) => drawing.sheet(p.frames),
+                    None => Picture::from_file(&bytes)?,
+                };
                 if p.frames == [1, 1] {
                     let size = [picture.width, picture.height];
                     return Ok(Arc::new(Frames { picture, parts: vec![[0, 0, u16::MAX, u16::MAX]], size }));
@@ -373,7 +476,7 @@ impl Files {
         if e.at.line == 0 {
             return e.message.clone();
         }
-        let path = &self.paths[e.at.file];
+        let Some(path) = self.paths.get(e.at.file) else { return e.message.clone() };
         let name = path.strip_prefix(&self.place).ok().filter(|p| !p.as_os_str().is_empty()).unwrap_or(path);
         let line = self.texts[e.at.file].lines().nth(e.at.line - 1).unwrap_or("").trim();
         format!("{}, line {}:\n\n    {line}\n\n{}", name.display(), e.at.line, e.message)
@@ -388,5 +491,98 @@ mod tests {
     fn scripts_with_the_old_ending_still_work() {
         assert!(is_script(Path::new("a/b.berry")) && is_script(Path::new("a/b.bolt")));
         assert!(!is_script(Path::new("a/berry")) && !is_script(Path::new("a/b.txt")));
+    }
+
+    /// A map with one tile, or with two of them.
+    fn map(tiles: &str) -> String {
+        format!(
+            "<map tilewidth=\"2\" tileheight=\"2\"><tileset firstgid=\"1\" tilewidth=\"2\" tileheight=\"2\" columns=\"1\"><image source=\"../t.png\"/></tileset>
+             <layer name=\"Ground\" width=\"2\" height=\"1\"><data encoding=\"csv\">{tiles}</data></layer></map>"
+        )
+    }
+
+    /// A file from Aseprite with frames of one red point each, or of a green one.
+    fn drawing(green: &[bool]) -> Vec<u8> {
+        let mut file = vec![0; 128];
+        for (i, green) in green.iter().enumerate() {
+            let layer: &[u8] = &[24, 0, 0, 0, 4, 0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0];
+            let point = if *green { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
+            let mut cel = vec![30, 0, 0, 0, 5, 0x20, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0];
+            cel.extend(point);
+            let layer = if i == 0 { layer } else { &[] };
+            file.extend(((16 + layer.len() + cel.len()) as u32).to_le_bytes());
+            file.extend([0xFA, 0xF1, 1 + (i == 0) as u8, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
+            file.extend(layer.iter().chain(&cel));
+        }
+        let size = (file.len() as u32).to_le_bytes();
+        file[..4].copy_from_slice(&size);
+        file[4..14].copy_from_slice(&[0xE0, 0xA5, green.len() as u8, 0, 1, 0, 1, 0, 32, 0]);
+        file[14] = 1;
+        file
+    }
+
+    #[test]
+    fn a_drawing_from_aseprite_looks_the_same_in_a_packed_game() {
+        let script = "game\n  start\n    make Hero\nberry Hero\n  picture \"a.aseprite\"\n";
+        let folder = std::env::temp_dir().join(format!("boltberry-ase-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.aseprite"), drawing(&[false, true, false])).unwrap();
+        std::fs::write(folder.join("game.berry"), script).unwrap();
+        let texts = BTreeMap::from([(folder.join("game.berry"), script.to_string())]);
+        let mut files = Files::new(&folder, &texts);
+        let here = files.load(&mut Album::default()).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
+        let (pack, _) = crate::pack::Pack::collect(&folder).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let mut files = Files::new(Path::new(""), &pack.scripts);
+        let packed = files.load(&mut Album::packed(pack.media)).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
+        let [here, packed] = [here, packed].map(|l| l.pictures[0].clone());
+        assert!(here.picture.rgba == packed.picture.rgba && here.parts == packed.parts);
+        // The middle of each frame: red, green, red.
+        let point = |i: usize| {
+            let middle = |s: usize, all: u32| ((here.parts[i][s] as f32 + here.parts[i][s + 2] as f32) * 0.5 / 65535.0 * all as f32) as u32;
+            let i = (middle(1, here.picture.height) * here.picture.width + middle(0, here.picture.width)) as usize * 4;
+            here.picture.rgba[i..i + 4].to_vec()
+        };
+        assert_eq!([0, 1, 2].map(point), [[255, 0, 0, 255], [0, 255, 0, 255], [255, 0, 0, 255]]);
+    }
+
+    #[test]
+    fn a_map_from_tiled_changes_live_and_is_packed() {
+        let folder = std::env::temp_dir().join(format!("boltberry-map-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("maps")).unwrap();
+        let white = Picture { width: 2, height: 2, rgba: vec![255; 16] }.to_png().unwrap();
+        std::fs::write(folder.join("t.png"), white).unwrap();
+        std::fs::write(folder.join("maps/a.tmx"), map("1,0")).unwrap();
+        let script = "game\n  start\n    map \"maps/a.tmx\" 10 at 0, 0\nberry Ground\n  solid\n";
+        std::fs::write(folder.join("game.berry"), script).unwrap();
+        let texts = BTreeMap::from([(folder.join("game.berry"), script.to_string())]);
+        // The clock of files is not exact.
+        let write = |text: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            std::fs::write(folder.join("maps/a.tmx"), text).unwrap();
+        };
+        let (mut files, mut album) = (Files::new(&folder, &texts), Album::default());
+        let count = |l: &Loaded| l.program.maps[0].groups[0].places.len();
+        let first = files.load(&mut album).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
+        assert_eq!((count(&first), first.pictures.len()), (1, 1));
+        let mut names: Vec<_> = files.used.iter().map(|f| f.strip_prefix(&folder).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names, ["maps/a.tmx", "t.png"]);
+        // It is read again when it was saved, and the level begins again.
+        write(&map("1,1"));
+        let second = files.load(&mut album).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
+        assert!(count(&second) == 2 && first.program.start != second.program.start);
+        // A map that is broken is told, and it is still watched.
+        write("<map");
+        let e = files.load(&mut album).err().unwrap();
+        assert!(files.explain(&e).contains("a.tmx") && files.used.contains(&folder.join("maps/a.tmx")));
+        write(&map("1,1"));
+        // Without the folder it is the same.
+        let (pack, _) = crate::pack::Pack::collect(&folder).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let mut files = Files::new(Path::new(""), &pack.scripts);
+        let loaded = files.load(&mut Album::packed(pack.media)).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
+        assert_eq!((count(&loaded), loaded.pictures.len()), (2, 1));
     }
 }
