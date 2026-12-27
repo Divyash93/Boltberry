@@ -15,6 +15,8 @@ pub struct Placed {
     pub kind: String,
     /// All values it gets that are plain numbers. Without x or y, the berry's own are used.
     pub values: Vec<(String, f32)>,
+    /// All values it gets that are plain words.
+    pub words: Vec<(String, String)>,
     /// First and last line. Lines count from 0 here.
     lines: [usize; 2],
     /// The lines that set a value.
@@ -222,6 +224,15 @@ impl Scene {
 
     /// The text with another value for one berry. None takes the line out, so it is like all others.
     pub fn set(&self, text: &str, i: usize, name: &str, value: Option<f32>) -> String {
+        self.set_to(text, i, name, value.map(|v| tidy(v).to_string()))
+    }
+
+    /// The same for words.
+    pub fn set_words(&self, text: &str, i: usize, name: &str, words: &str) -> String {
+        self.set_to(text, i, name, Some(format!("\"{words}\"")))
+    }
+
+    fn set_to(&self, text: &str, i: usize, name: &str, value: Option<String>) -> String {
         let placed = &self.placed[i];
         let lines: Vec<&str> = text.lines().collect();
         let mut p = Patch::default();
@@ -229,7 +240,7 @@ impl Scene {
         match (known, value) {
             (Some(line), Some(value)) => {
                 let old = lines[line];
-                p.new.insert(line, format!("{}{name} = {}{}", space_of(old), tidy(value), comment_of(old)));
+                p.new.insert(line, format!("{}{name} = {value}{}", space_of(old), comment_of(old)));
             }
             (Some(line), None) => {
                 p.gone.insert(line);
@@ -239,7 +250,7 @@ impl Scene {
                     Some((_, line)) => space_of(lines[*line]),
                     None => space_of(lines[placed.lines[0]]) + "  ",
                 };
-                p.before.insert(placed.lines[1] + 1, vec![format!("{space}{name} = {}", tidy(value))]);
+                p.before.insert(placed.lines[1] + 1, vec![format!("{space}{name} = {value}")]);
             }
             (None, None) => {}
         }
@@ -272,6 +283,7 @@ fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
     let mut r = Reader { at: row.at, tokens: &row.tokens[1..] };
     let kind = r.any_name("").ok()?;
     let mut values = Vec::new();
+    let mut words = Vec::new();
     let mut set = Vec::new();
     if r.word("at") {
         for name in ["x", "y"] {
@@ -283,6 +295,9 @@ fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
         let mut r = Reader { at: row.at, tokens: &row.tokens };
         let name = r.any_name("").ok()?;
         r.sign("=");
+        if let [Token::Text(text)] = r.tokens {
+            words.push((name.clone(), text.clone()));
+        }
         let value = constant(row.at, &r.expr().ok()?);
         set.push((name.clone(), row.at.line - 1));
         if name == "x" || name == "y" {
@@ -292,7 +307,7 @@ fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
         }
     }
     let last = deeper.last().unwrap_or(row).at.line - 1;
-    Some(Placed { kind, values, lines: [row.at.line - 1, last], set, start: 0 })
+    Some(Placed { kind, values, words, lines: [row.at.line - 1, last], set, start: 0 })
 }
 
 /// Reads one `map` with its rows. None if its place is not in plain numbers.

@@ -57,6 +57,7 @@ struct Given {
     settings: Vec<(String, (At, String, Setting))>,
     values: Vec<(String, (At, String, crate::read::Expr))>,
     blocks: Vec<(At, When, Vec<crate::read::Line>)>,
+    states: Vec<crate::states::State>,
     names: Vec<String>,
     /// True if a piece says a picture, even if the berry has another one.
     picture: bool,
@@ -135,14 +136,20 @@ fn whole(part: &Part, parts: &[Part], path: &mut Vec<String>) -> Result<(Part, V
                 given.blocks.push(new);
             }
         }
+        for new in piece.states {
+            if !given.states.iter().any(|s| s.at == new.at) {
+                given.states.push(new);
+            }
+        }
     }
     leave_out(part, &mut given);
-    let mut new = Part { settings: Vec::new(), values: Vec::new(), blocks: given.blocks, ..part.clone() };
+    let mut new = Part { settings: Vec::new(), values: Vec::new(), blocks: given.blocks, states: given.states, ..part.clone() };
     new.settings.extend(given.settings.into_iter().map(|s| s.1));
     new.settings.extend(part.settings.iter().filter(|s| s.1 != "use").cloned());
     new.values.extend(given.values.into_iter().map(|v| v.1));
     new.values.extend(part.values.iter().cloned());
     new.blocks.extend(part.blocks.iter().cloned());
+    new.states.extend(part.states.iter().cloned());
     Ok((new, given.names))
 }
 
@@ -197,7 +204,7 @@ pub fn together(parts: &[Part]) -> Result<(Cow<'_, [Part]>, Vec<PieceInfo>)> {
         }
         // A piece that nobody uses can still go in a circle.
         whole(part, parts, &mut vec![name.clone()])?;
-        pieces.push(PieceInfo { name, berries: Vec::new(), blocks: part.blocks.iter().map(|b| b.0).collect() });
+        pieces.push(PieceInfo { name, berries: Vec::new(), blocks: part.blocks.iter().map(|b| b.0).chain(part.states.iter().map(|s| s.at)).collect() });
     }
     let mut all = Vec::with_capacity(parts.len());
     for part in parts.iter().filter(|p| !p.piece) {
@@ -242,7 +249,7 @@ pub fn alone(files: &[impl AsRef<str>], name: &str) -> Option<(KindInfo, Vec<Pic
     }
     let piece = parts.iter().find(|p| p.piece && p.name.as_deref() == Some(name))?;
     let (mut part, _) = whole(piece, &parts, &mut vec![name.into()]).ok()?;
-    (part.piece, part.blocks) = (false, Vec::new());
+    (part.piece, part.blocks, part.states) = (false, Vec::new(), Vec::new());
     for (_, name, setting) in &mut part.settings {
         if let ("text", Setting::Text(words)) = (name.as_str(), setting) {
             words.clear();

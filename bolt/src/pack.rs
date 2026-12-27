@@ -375,7 +375,7 @@ mod tests {
         pack.media.insert("bilder/日本 🍓.png".into(), (0..=255).collect());
         pack.media.insert("empty.wav".into(), Vec::new());
         // Bigger than any buffer on the way.
-        pack.media.insert("song.mp3".into(), (0..5_000_003u32).map(|i| (i * i >> 7) as u8).collect());
+        pack.media.insert("song.mp3".into(), (0..5_000_003u32).map(|i| (i.wrapping_mul(i) >> 7) as u8).collect());
         pack
     }
 

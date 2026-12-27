@@ -21,6 +21,8 @@ pub struct Part {
     pub settings: Vec<(String, String)>,
     /// Values like `speed = 5`, if they are plain numbers.
     pub values: Vec<(String, f32)>,
+    /// Values like `name = "Anna"`, if they are plain words.
+    pub words: Vec<(String, String)>,
     /// First and last line, counted from 0.
     pub lines: [usize; 2],
     /// The line of each setting and value.
@@ -43,8 +45,8 @@ pub fn parts(text: &str) -> Result<Vec<Part>, Error> {
     for row in &rows {
         let line = row.at.line - 1;
         if row.indent <= top {
-            // The words of a language are not a part of the scene.
-            language = matches!(&row.tokens[..], [Token::Name(word), Token::Name(_)] if word == "language");
+            // The words of a language or a dialog are not a part of the scene.
+            language = matches!(&row.tokens[..], [Token::Name(word), Token::Name(_)] if word == "language" || word == "dialog");
         }
         if language {
             continue;
@@ -67,6 +69,7 @@ pub fn parts(text: &str) -> Result<Vec<Part>, Error> {
                 effect,
                 settings: Vec::new(),
                 values: Vec::new(),
+                words: Vec::new(),
                 lines: [line, line],
                 set: Vec::new(),
                 said: Vec::new(),
@@ -91,12 +94,14 @@ pub fn parts(text: &str) -> Result<Vec<Part>, Error> {
         if part.level {
             continue;
         }
-        if deep != Some(row.indent) || ["start", "every", "touch"].contains(&name.as_str()) {
+        if deep != Some(row.indent) || ["start", "every", "touch", "state", "any"].contains(&name.as_str()) {
             continue;
         }
         part.set.push((name.clone(), line));
         part.after_values = line + 1;
-        if let [Token::Sign("="), value @ ..] = rest {
+        if let [Token::Sign("="), Token::Text(words)] = rest {
+            part.words.push((name.clone(), words.clone()));
+        } else if let [Token::Sign("="), value @ ..] = rest {
             let value = Reader { at: row.at, tokens: value }.expr().and_then(|e| constant(row.at, &e));
             if let Ok(value) = value {
                 part.values.push((name.clone(), value));
@@ -177,6 +182,11 @@ impl Part {
     /// The text with this value, like `speed` and 5.
     pub fn set_value(&self, text: &str, name: &str, to: f32) -> String {
         self.put(text, name, format!("{name} = {}", tidy(to)), self.after_values)
+    }
+
+    /// The same for words.
+    pub fn set_words(&self, text: &str, name: &str, to: &str) -> String {
+        self.put(text, name, format!("{name} = \"{to}\""), self.after_values)
     }
 
     /// The text without the lines for these settings or values.

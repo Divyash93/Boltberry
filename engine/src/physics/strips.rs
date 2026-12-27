@@ -67,7 +67,7 @@ impl Strips {
         let middle = things.iter().map(|t| t.at).sum::<Vec2>() / things.len() as f32;
         let wide = things.iter().map(|t| (t.at - middle).abs()).sum::<Vec2>();
         let axis = (wide.y > wide.x * 1.5) as usize;
-        let place = |at: Vec2| (((at[axis] - middle[axis]) * per_unit) as i32 + ACROSS as i32 / 2).clamp(0, ACROSS as i32 - 1) as usize;
+        let place = |at: Vec2| (((at[axis] - middle[axis]) * per_unit) as i32).saturating_add(ACROSS as i32 / 2).clamp(0, ACROSS as i32 - 1) as usize;
         let mut counts = [0u32; ACROSS];
         things.iter().for_each(|t| counts[place(t.at)] += 1);
         let mut before = 0;

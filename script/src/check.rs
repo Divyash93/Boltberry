@@ -2,8 +2,11 @@
 //! What comes out has only numbers in it, no names, and can be compiled directly.
 
 use crate::effects::{self, Ask, EffectInfo};
+use crate::dialogs::{self, Said};
 use crate::pieces::{PieceInfo, explain, together};
 use crate::tiles::{Group, Map, Tile, cells};
+use crate::widgets::{self, Source, Tool, Widget};
+use crate::words::number_of;
 use crate::corners::cut;
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
@@ -31,6 +34,19 @@ pub enum Num {
     Ray(usize, Box<[Num; 4]>),
     /// 1 when true, 0 when false.
     Flag(Box<Yes>),
+    /// Words that never change, by their number.
+    Word(f32),
+    /// Words that are put together: place in [`Checked::texts`], and the values in them.
+    Say(usize, Vec<Num>),
+    /// Something that the machine code can not find out itself.
+    Host(Find, Vec<Num>),
+}
+
+/// What [`Num::Host`] finds out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Find {
+    /// How many letters these words have.
+    Length,
 }
 
 /// Things done to one number.
@@ -92,6 +108,8 @@ pub enum Do {
 pub struct Checked {
     pub game: GameInfo,
     pub shared: Vec<(String, f32)>,
+    /// Shared values that are words.
+    pub shared_texts: Vec<usize>,
     pub kinds: Vec<KindInfo>,
     pub peeks: Vec<(usize, usize)>,
     /// The text around the values of every `show`.
@@ -123,6 +141,8 @@ pub struct Checked {
     pub ties: Vec<Tie>,
     /// The kinds that each `ray( )` looks for.
     pub rays: Vec<Vec<usize>>,
+    /// Name of every dialog. Its place, counted from 1, is also its first step.
+    pub dialogs: Vec<String>,
     tiles: Vec<Tile>,
     pieces: Vec<PieceInfo>,
 }
@@ -224,6 +244,17 @@ pub(crate) fn constant(at: At, e: &Expr) -> Result<f32> {
     })
 }
 
+/// The same, and true if it is words.
+fn first_value(at: At, e: &Expr) -> Result<(f32, bool)> {
+    match e {
+        Expr::Text(words) if words.contains('{') => {
+            fail(at, "The first words can not have values in { }. Set them under \"start\"")
+        }
+        Expr::Text(words) => Ok((number_of(words), true)),
+        _ => Ok((constant(at, e)?, false)),
+    }
+}
+
 pub fn apply(op: Op, a: f32, b: f32) -> f32 {
     match op {
         Op::Add => a + b,
@@ -241,6 +272,8 @@ struct Scope<'a> {
     other: Option<usize>,
     /// Names made with `let`, newest last.
     locals: Vec<(String, usize)>,
+    /// Those of them that are words.
+    word_locals: Vec<usize>,
     local_count: usize,
     /// Kinds that a `ray( )` looks for.
     rays: Vec<usize>,
@@ -258,7 +291,146 @@ pub(crate) fn hidden(all: &mut Checked, name: String, first: f32) -> usize {
     })
 }
 
+/// The same for words.
+fn hidden_words(all: &mut Checked, name: String) -> usize {
+    let place = hidden(all, name, 0.0);
+    if !all.shared_texts.contains(&place) {
+        all.shared_texts.push(place);
+    }
+    place
+}
+
+/// Everything that a talk needs to know. All of it is written by the steps of the dialog.
+fn talk_values(all: &mut Checked) {
+    for name in ["talk at", "talk waits", "talk next", "talk picked", "talk count", "talking now"] {
+        hidden(all, name.into(), 0.0);
+    }
+    for i in 1..=dialogs::MOST {
+        hidden(all, format!("talk to {i}"), 0.0);
+        hidden_words(all, format!("talk option {i}"));
+    }
+    for name in ["talk words", "talk name"] {
+        hidden_words(all, name.into());
+    }
+}
+
+/// The lines of one step, and how many names it needs for `let`.
+type Step = (At, Vec<Do>, usize, Vec<usize>);
+
+/// Cuts a dialog into steps. `step` is where these lines begin, and `after` what comes when they are over.
+fn cut_dialog(all: &mut Checked, said: &[Said], begin: At, step: usize, after: usize, steps: &mut Vec<Option<Step>>) -> Result<()> {
+    let mut scope = Scope { all, kind: None, other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
+    let mut code = Vec::new();
+    let mut more: Vec<(&[Said], At, usize, usize)> = Vec::new();
+    let new = |steps: &mut Vec<Option<Step>>| {
+        steps.push(None);
+        steps.len()
+    };
+    let place = |scope: &mut Scope, name: &str| hidden(scope.all, format!("talk {name}"), 0.0);
+    let to = |scope: &mut Scope, step: usize| Do::Shared(place(scope, "at"), Num::Const(step as f32));
+    let mut over = false;
+    for (i, line) in said.iter().enumerate() {
+        let rest = &said[i + 1..];
+        // Where it goes on after this line.
+        let next = |steps: &mut Vec<Option<Step>>, at: At, more: &mut Vec<_>| {
+            if rest.is_empty() {
+                return after;
+            }
+            let next = new(steps);
+            more.push((rest, at, next, after));
+            next
+        };
+        let words = |scope: &mut Scope, at: At, e: Option<&crate::read::Expr>| match e {
+            None => Ok(Num::Word(0.0)),
+            Some(e) => match scope.any(at, e)? {
+                n if scope.is_text(&n) => Ok(n),
+                _ => fail(at, "This must be words, like: say \"Hello!\" by \"Anna\""),
+            },
+        };
+        over = true;
+        match line {
+            Said::Line(Line { what: What::Talk(name), at }) => {
+                let first = scope.dialog(*at, name)?;
+                code.push(to(&mut scope, first));
+            }
+            Said::Line(Line { what: What::StopTalking, .. }) => code.push(to(&mut scope, 0)),
+            Said::Line(line) => {
+                code.extend([Do::Here(line.at), scope.line(line)?]);
+                over = false;
+                continue;
+            }
+            Said::Say(at, what, who) => {
+                let (what, who) = (words(&mut scope, *at, Some(what))?, words(&mut scope, *at, who.as_ref())?);
+                code.push(Do::Here(*at));
+                code.push(Do::Shared(place(&mut scope, "words"), what));
+                code.push(Do::Shared(place(&mut scope, "name"), who));
+                code.push(Do::Shared(place(&mut scope, "waits"), Num::Const(1.0)));
+                let next = next(steps, *at, &mut more);
+                code.push(to(&mut scope, next));
+            }
+            Said::Choose(at, what, who, answers) => {
+                let (question, who) = (words(&mut scope, *at, what.as_ref())?, words(&mut scope, *at, who.as_ref())?);
+                code.push(Do::Here(*at));
+                if what.is_some() {
+                    code.push(Do::Shared(place(&mut scope, "words"), question));
+                    code.push(Do::Shared(place(&mut scope, "name"), who));
+                }
+                let next = next(steps, *at, &mut more);
+                for (i, answer) in answers.iter().enumerate() {
+                    let step = if answer.then.is_empty() { next } else { steps.push(None); steps.len() };
+                    if !answer.then.is_empty() {
+                        more.push((&answer.then, answer.at, step, next));
+                    }
+                    let words = words(&mut scope, answer.at, Some(&answer.words))?;
+                    code.push(Do::Shared(place(&mut scope, &format!("option {}", i + 1)), words));
+                    let step = Num::Const(step as f32);
+                    let to = place(&mut scope, &format!("to {}", i + 1));
+                    code.push(match &answer.only_if {
+                        None => Do::Shared(to, step),
+                        Some(check) => Do::If(scope.yes(answer.at, check)?, vec![Do::Shared(to, step)], vec![Do::Shared(to, Num::Const(-1.0))]),
+                    });
+                }
+                code.push(Do::Shared(place(&mut scope, "count"), Num::Const(answers.len() as f32)));
+                code.push(Do::Shared(place(&mut scope, "waits"), Num::Const(2.0)));
+                // If there is no answer that is possible now, it goes on here.
+                code.push(to(&mut scope, next));
+            }
+            Said::If(at, check, yes, no) => {
+                let check = scope.yes(*at, check)?;
+                let next = next(steps, *at, &mut more);
+                let mut branch = |said: &'_ Vec<Said>| if said.is_empty() { next } else { steps.push(None); steps.len() };
+                let (a, b) = (branch(yes), branch(no));
+                for (lines, step) in [(yes, a), (no, b)].into_iter().filter(|b| !b.0.is_empty()) {
+                    more.push((lines, *at, step, next));
+                }
+                code.push(Do::Here(*at));
+                code.push(Do::If(check, vec![to(&mut scope, a)], vec![to(&mut scope, b)]));
+            }
+        }
+        break;
+    }
+    if !over {
+        code.push(to(&mut scope, after));
+    }
+    steps[step - 1] = Some((begin, code, scope.local_count, scope.rays));
+    for (lines, at, step, after) in more {
+        cut_dialog(all, lines, at, step, after, steps)?;
+    }
+    Ok(())
+}
+
 impl Scope<'_> {
+    /// The first step of this dialog.
+    fn dialog(&self, at: At, name: &str) -> Result<usize> {
+        match self.all.dialogs.iter().position(|d| d == name) {
+            Some(i) => Ok(i + 1),
+            None => {
+                let hint = guess(name, self.all.dialogs.iter().map(String::as_str));
+                fail(at, format!("There is no dialog called \"{name}\"{hint}"))
+            }
+        }
+    }
+
     fn hidden(&mut self, name: impl Into<String>, first: f32) -> Num {
         Num::Shared(hidden(self.all, name.into(), first))
     }
@@ -392,15 +564,52 @@ impl Scope<'_> {
     }
 
     fn yes(&mut self, at: At, e: &Expr) -> Result<Yes> {
-        Ok(match self.num(at, e)? {
+        // Words are true if there are any.
+        Ok(match self.any(at, e)? {
             Num::Flag(yes) => *yes,
             number => Yes::Compare(Op::NotEqual, number, Num::Const(0.0)),
         })
     }
 
+    /// Is this words and not a number?
+    fn is_text(&self, n: &Num) -> bool {
+        let of = |kind: Option<usize>, column: &usize| kind.is_some_and(|k| self.all.kinds[k].texts.contains(column));
+        match n {
+            Num::Word(_) | Num::Say(..) => true,
+            Num::Me(c) => of(self.kind, c),
+            Num::Other(c) => of(self.other, c),
+            Num::Peek(i) => of(Some(self.all.peeks[*i].0), &self.all.peeks[*i].1),
+            Num::Shared(i) => self.all.shared_texts.contains(i),
+            Num::Local(i) => self.word_locals.contains(i),
+            _ => false,
+        }
+    }
+
+    /// A value that must be a number.
     fn num(&mut self, at: At, e: &Expr) -> Result<Num> {
+        let n = self.any(at, e)?;
+        if self.is_text(&n) {
+            return fail(at, "These are words, but here must be a number");
+        }
+        Ok(n)
+    }
+
+    /// `"Score " + score`
+    fn joined(&mut self, a: Num, b: Num) -> Num {
+        let texts = [&a, &b].iter().enumerate().filter(|n| self.is_text(n.1)).map(|n| n.0).collect();
+        self.all.texts.push(vec![Words { parts: vec![String::new(); 3], values: vec![0, 1], names: Vec::new(), texts }]);
+        Num::Say(self.all.texts.len() - 1, vec![a, b])
+    }
+
+    /// A number or words.
+    fn any(&mut self, at: At, e: &Expr) -> Result<Num> {
         Ok(match e {
             Expr::Number(n) => Num::Const(*n),
+            Expr::Text(words) if !words.contains('{') => Num::Word(number_of(words)),
+            Expr::Text(words) => {
+                let (text, values) = self.text(at, &pieces(at, words)?)?;
+                Num::Say(text, values)
+            }
             Expr::Name(name) => {
                 if let Some((_, i)) = self.locals.iter().rev().find(|(n, _)| n == name) {
                     return Ok(Num::Local(*i));
@@ -411,6 +620,11 @@ impl Scope<'_> {
                 if let Some(i) = self.all.shared.iter().position(|(n, _)| n == name) {
                     return Ok(Num::Shared(i));
                 }
+                if let Some(state) = name.strip_prefix(crate::states::NAMED) {
+                    let states = self.kind.map(|k| self.all.kinds[k].states.iter());
+                    let place = states.and_then(|mut s| s.position(|s| s == state));
+                    return Ok(Num::Const(place.expect("the states are known") as f32));
+                }
                 match name.as_str() {
                     "dt" => Num::Dt,
                     "time" => Num::Time,
@@ -418,6 +632,7 @@ impl Scope<'_> {
                     "height" => Num::Const(self.all.game.size[1]),
                     "paused" => self.hidden("paused now", 0.0),
                     "language" => self.hidden("language now", 0.0),
+                    "talking" => self.hidden("talking now", 0.0),
                     _ if self.all.languages.iter().any(|l| l.0 == *name) => {
                         Num::Const(self.all.languages.iter().position(|l| l.0 == *name).unwrap() as f32 + 1.0)
                     }
@@ -460,6 +675,16 @@ impl Scope<'_> {
                         return fail(at, format!("\"{owner}\" has only: {}", known.join(", ")));
                     }
                     self.hidden(format!("{owner} {name}"), 0.0)
+                }
+                "talk" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    const KNOWN: [&str; 5] = ["words", "name", "count", "next", "picked"];
+                    if self.all.dialogs.is_empty() {
+                        return fail(at, "This game has no dialog yet. Add one, like: dialog Meeting");
+                    }
+                    if !KNOWN.contains(&name.as_str()) {
+                        return fail(at, format!("\"talk\" has only: {}", KNOWN.join(", ")));
+                    }
+                    self.hidden(format!("talk {name}"), 0.0)
                 }
                 "area" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
                     if !["x", "y"].contains(&name.as_str()) {
@@ -510,12 +735,27 @@ impl Scope<'_> {
                 Op::And => Num::Flag(Yes::And(self.yes(at, a)?.into(), self.yes(at, b)?.into()).into()),
                 Op::Or => Num::Flag(Yes::Or(self.yes(at, a)?.into(), self.yes(at, b)?.into()).into()),
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => {
-                    match (self.num(at, a)?, self.num(at, b)?) {
+                    match (self.any(at, a)?, self.any(at, b)?) {
                         (Num::Const(a), Num::Const(b)) => Num::Const(apply(*op, a, b)),
+                        (a, b) if self.is_text(&a) || self.is_text(&b) => {
+                            if *op != Op::Add {
+                                return fail(at, "Nobody can calculate with words. They can only be put together, like: \"Hello {name}\"");
+                            }
+                            self.joined(a, b)
+                        }
                         (a, b) => Num::Op(*op, a.into(), b.into()),
                     }
                 }
-                _ => Num::Flag(Yes::Compare(*op, self.num(at, a)?, self.num(at, b)?).into()),
+                _ => {
+                    let (a, b) = (self.any(at, a)?, self.any(at, b)?);
+                    match (self.is_text(&a), self.is_text(&b)) {
+                        (true, true) if !matches!(op, Op::Equal | Op::NotEqual) => {
+                            return fail(at, "Words can only be the same or not, like: if name == \"Anna\"");
+                        }
+                        (true, false) | (false, true) => return fail(at, "One of these is words and the other one is a number. They are never the same"),
+                        _ => Num::Flag(Yes::Compare(*op, a, b).into()),
+                    }
+                }
             },
         })
     }
@@ -602,6 +842,14 @@ impl Scope<'_> {
             }
             return Ok(Num::Count(self.kind_named(at, kind)?));
         }
+        if name == "length" {
+            let [words] = parts else { return fail(at, "Length needs words, like: length(name)") };
+            let words = self.any(at, words)?;
+            if !self.is_text(&words) {
+                return fail(at, "Only words have a length, like: length(name)");
+            }
+            return Ok(Num::Host(Find::Length, vec![words]));
+        }
         let mut n = Vec::new();
         for part in parts {
             n.push(self.num(at, part)?);
@@ -619,7 +867,7 @@ impl Scope<'_> {
         let many = [("random", 2), ("min", 2), ("max", 2), ("clamp", 3), ("distance", 4)];
         let wanted = one.iter().map(|(n, _)| (*n, 1)).chain(many);
         let Some((_, wanted)) = wanted.clone().find(|(n, _)| *n == name) else {
-            let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray"]));
+            let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray", "length"]));
             return fail(at, format!("I do not know \"{name}( )\"{hint}"));
         };
         if n.len() != wanted {
@@ -667,24 +915,35 @@ impl Scope<'_> {
         let at = line.at;
         Ok(match &line.what {
             What::Let(name, value) => {
-                let value = self.num(at, value)?;
-                Do::Local(self.new_local(name), value)
+                let value = self.any(at, value)?;
+                let (text, place) = (self.is_text(&value), self.new_local(name));
+                if text {
+                    self.word_locals.push(place);
+                }
+                Do::Local(place, value)
             }
             What::Set(owner, name, op, value) => {
                 let old = match owner {
                     Some(owner) => Expr::Of(owner.clone(), name.clone()),
                     None => Expr::Name(name.clone()),
                 };
-                let mut new = self.num(at, value)?;
+                let mut new = self.any(at, value)?;
                 if owner.as_deref() == Some("mouse") {
                     return fail(at, "The mouse can not be moved by the game");
                 }
                 if matches!(owner.as_deref(), Some("stick" | "stick2" | "trigger")) {
                     return fail(at, "The gamepad can not be moved by the game");
                 }
-                let old = self.num(at, &old)?;
-                if let Some(op) = op {
-                    new = Num::Op(*op, old.clone().into(), new.into());
+                let old = self.any(at, &old)?;
+                match (self.is_text(&old), op) {
+                    (true, Some(Op::Add)) => new = self.joined(old.clone(), new),
+                    (true, Some(_)) => return fail(at, format!("\"{name}\" is words. Nobody can calculate with them")),
+                    (is, _) if is != self.is_text(&new) => {
+                        let [is, new] = if is { ["words", "a number. Put it in quotes, like: \"{score}\""] } else { ["a number", "words"] };
+                        return fail(at, format!("\"{name}\" is {is}, but this is {new}"));
+                    }
+                    (_, Some(op)) => new = Num::Op(*op, old.clone().into(), new.into()),
+                    _ => {}
                 }
                 match old {
                     Num::Me(c) => Do::Me(c, new),
@@ -708,7 +967,12 @@ impl Scope<'_> {
                 let kind = self.kind_named(at, name)?;
                 let mut set = Vec::new();
                 for (at, name, value) in values {
-                    set.push((self.column(*at, kind, name)?, self.num(*at, value)?));
+                    let (column, value) = (self.column(*at, kind, name)?, self.any(*at, value)?);
+                    if self.all.kinds[kind].texts.contains(&column) != self.is_text(&value) {
+                        let is = if self.is_text(&value) { "a number and not words" } else { "words, like: \"Anna\"" };
+                        return fail(*at, format!("\"{name}\" must be {is}"));
+                    }
+                    set.push((column, value));
                 }
                 Do::Make(kind, set)
             }
@@ -789,6 +1053,26 @@ impl Scope<'_> {
                 };
                 effects::check_ask(ask, effect, self.kind.is_some(), |e| self.num(at, e))?
             }
+            What::Talk(name) => {
+                let first = self.dialog(at, name)?;
+                let place = |scope: &mut Self, name: &str| hidden(scope.all, name.into(), 0.0);
+                let (step, waits, now) = (place(self, "talk at"), place(self, "talk waits"), place(self, "talking now"));
+                // Whoever talks already is not interrupted.
+                let quiet = Yes::Compare(Op::Equal, Num::Shared(now), Num::Const(0.0));
+                Do::If(quiet, vec![
+                    Do::Shared(step, Num::Const(first as f32)),
+                    Do::Shared(waits, Num::Const(0.0)),
+                    Do::Shared(now, Num::Const(1.0)),
+                ], Vec::new())
+            }
+            What::StopTalking => {
+                if self.all.dialogs.is_empty() {
+                    return fail(at, "This game has no dialog yet. Add one, like: dialog Meeting");
+                }
+                let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
+                let zero = |name: &str| Do::Shared(hidden(self.all, name.into(), 0.0), Num::Const(0.0));
+                Do::If(always, ["talk at", "talk waits", "talking now"].map(zero).into(), Vec::new())
+            }
             What::Restart(true) => Do::Go(Go::Game),
             What::Restart(false) => {
                 self.level(at)?;
@@ -798,7 +1082,18 @@ impl Scope<'_> {
                 self.level(at)?;
                 Do::Go(Go::Next)
             }
+            What::GoTo(name) if self.kind.is_some_and(|k| self.all.kinds[k].states.contains(name)) => {
+                let to = Expr::Name(format!("{}{name}", crate::states::NAMED));
+                return self.line(&Line { at, what: What::Set(None, "state".into(), None, to) });
+            }
             What::GoTo(name) => {
+                if let Some(kind) = self.kind.map(|k| &self.all.kinds[k]).filter(|k| !k.states.is_empty()) {
+                    let known = kind.states.iter().chain(&self.all.levels);
+                    if !self.all.levels.contains(name) {
+                        let hint = guess(name, known.map(String::as_str));
+                        return fail(at, format!("{} has no state called \"{name}\", and there is no level with this name{hint}", kind.name));
+                    }
+                }
                 self.level(at)?;
                 let Some(i) = self.all.levels.iter().position(|l| l == name) else {
                     let hint = guess(name, self.all.levels.iter().map(String::as_str));
@@ -875,7 +1170,7 @@ impl Scope<'_> {
     /// Remembers the words of a text. Gives back their place and the values between them.
     fn text(&mut self, at: At, pieces: &[Piece]) -> Result<(usize, Vec<Num>)> {
         let mut text = vec![String::new()];
-        let (mut values, mut names) = (Vec::new(), Vec::new());
+        let (mut values, mut names, mut texts) = (Vec::new(), Vec::new(), Vec::new());
         for piece in pieces {
             match piece {
                 Piece::Text(t) => text.last_mut().unwrap().push_str(t),
@@ -884,16 +1179,20 @@ impl Scope<'_> {
                     if action.is_some() {
                         names.push(values.len());
                     }
-                    values.push(match action {
+                    let value = match action {
                         Some(i) => Num::Const(i as f32),
-                        None => self.num(at, e)?,
-                    });
+                        None => self.any(at, e)?,
+                    };
+                    if self.is_text(&value) {
+                        texts.push(values.len());
+                    }
+                    values.push(value);
                     text.push(String::new());
                 }
             }
         }
         let order: Vec<usize> = (0..values.len()).collect();
-        let mut all = vec![Words { parts: text, values: order, names: names.clone() }];
+        let mut all = vec![Words { parts: text, values: order, names: names.clone(), texts: texts.clone() }];
         // The same text in every language that has it. Values can come in another order there.
         let show = |pieces: &[Piece]| pieces.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>();
         let mine = show(pieces);
@@ -903,7 +1202,7 @@ impl Scope<'_> {
                 all.push(all[0].clone());
                 continue;
             };
-            let mut one = Words { parts: vec![String::new()], values: Vec::new(), names: names.clone() };
+            let mut one = Words { parts: vec![String::new()], values: Vec::new(), names: names.clone(), texts: texts.clone() };
             for piece in crate::read::pieces(*at, new)? {
                 match &piece {
                     Piece::Text(t) => one.parts.last_mut().unwrap().push_str(t),
@@ -927,7 +1226,7 @@ impl Scope<'_> {
 fn side_by_side(lines: &[Do]) -> bool {
     fn num(n: &Num) -> bool {
         match n {
-            Num::Random(..) | Num::Other(_) | Num::Ray(..) => false,
+            Num::Random(..) | Num::Other(_) | Num::Ray(..) | Num::Say(..) | Num::Host(..) => false,
             Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => num(a) && num(b),
             Num::One(_, a) => num(a),
             Num::Flag(y) => yes(y),
@@ -1075,6 +1374,22 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         let words = words.map(|(at, from, to)| Ok((at, pieces(at, &from)?, to))).collect::<Result<_>>()?;
         all.languages.push((name, words));
     }
+    let talks: Vec<Part> = parts.extract_if(.., |p| p.dialog.is_some()).collect();
+    if !talks.is_empty() {
+        for part in &talks {
+            let name = part.name.clone().unwrap_or_default();
+            if all.dialogs.contains(&name) {
+                return fail(part.at, format!("There are two dialogs called \"{name}\""));
+            }
+            all.dialogs.push(name);
+        }
+        talk_values(&mut all);
+        parts.extend(dialogs::ready_made(&parts)?);
+    }
+    let mut rules = Vec::new();
+    for part in parts.iter_mut().filter(|p| !p.states.is_empty()) {
+        rules.push((part.name.clone().unwrap_or_default(), crate::states::connect(part)?));
+    }
     let endless = parts.iter().any(|p| p.blocks.iter().any(|b| matches!(b.1, When::Area(_))));
     let mut seen_game = false;
 
@@ -1089,7 +1404,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         all.levels.push(name);
     }
     let (mut camera, mut saved, mut chases, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut ignores = Vec::new();
+    let (mut ignores, mut written) = (Vec::new(), Vec::new());
     for part in parts.iter().filter(|p| p.effect) {
         effects::check_effect(&mut all, part)?;
     }
@@ -1142,7 +1457,11 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 if all.shared.iter().any(|(n, _)| n == name) {
                     return fail(*at, format!("\"{name}\" is already there"));
                 }
-                all.shared.push((name.clone(), constant(*at, value)?));
+                let (value, text) = first_value(*at, value)?;
+                if text {
+                    all.shared_texts.push(all.shared.len());
+                }
+                all.shared.push((name.clone(), value));
             }
             all.start += &part.start;
             continue;
@@ -1150,7 +1469,10 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         if all.kinds.iter().any(|k| k.name == *name) {
             return fail(part.at, format!("There are two berries called \"{name}\""));
         }
-        let mut kind = KindInfo { name: name.clone(), ..Default::default() };
+        let mut kind = KindInfo { name: name.clone(), built_in: part.at.file == usize::MAX, ..Default::default() };
+        if let Some(i) = rules.iter().position(|r| r.0 == *name) {
+            (kind.machine, kind.rules) = (true, rules.swap_remove(i).1);
+        }
         let (mut reach, mut picture, mut file, mut frames, mut moving) = (None, None, None, None, None);
         // A setting that needs a body, and whether it must be one that moves.
         let mut bodily: Option<(At, &String, bool)> = None;
@@ -1223,6 +1545,24 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 ("choice", _) => return fail(*at, "Write only: choice"),
                 ("label", Setting::Text(_)) => kind.label = true,
                 ("label", _) => return fail(*at, "Write the words on it like this: label \"Start\""),
+                (_, Setting::Widget(new)) => {
+                    if kind.tool.replace(new.what).is_some() {
+                        return fail(*at, "A berry can only be one of these: slider, switch, bar or field");
+                    }
+                    written.push((all.kinds.len(), *at, new.clone()));
+                }
+                ("round", _) => {
+                    let [round] = numbers(*at, name, setting, "round 12")?;
+                    kind.round = Some(round.max(0.0));
+                }
+                ("wide", _) => {
+                    let [wide] = numbers(*at, name, setting, "wide 400")?;
+                    kind.wide = Some(wide.max(1.0));
+                }
+                ("letters", _) => {
+                    let [letters] = numbers(*at, name, setting, "letters 30")?;
+                    kind.letters = Some(letters.max(0.0));
+                }
                 ("clip", Setting::Clip(clip)) => {
                     if kind.clips.iter().any(|c| c.name == clip.name) {
                         return fail(*at, format!("There are two clips called \"{}\"", clip.name));
@@ -1333,7 +1673,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
-                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters",
                         "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader",
                     ];
                     let hint = guess(name, known.into_iter());
@@ -1377,6 +1717,8 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         let given: Vec<&str> = part.settings.iter().map(|s| s.1.as_str()).collect();
         effects::fits(&kind, &given, part.at)?;
+        widgets::finish(&mut kind, &given, part.at)?;
+        eye.extend(widgets::columns(&kind));
         if kind.water.is_some() {
             kind.picture = Picture::Square;
             if !given.contains(&"color") {
@@ -1444,10 +1786,11 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 kind.columns.push((name.into(), value));
             }
         }
-        let own: [(bool, &[(&str, f32)]); 4] = [
+        let own: [(bool, &[(&str, f32)]); 5] = [
             (kind.corner.is_some(), &[("corner x", 0.0), ("corner y", 0.0)]),
             (!kind.clips.is_empty(), &CLIPS),
             (!kind.states.is_empty(), &[("state", 0.0), ("lasted", 0.0), ("state before", 0.0)]),
+            (kind.machine, &[(crate::states::INSIDE, -1.0)]),
             (kind.choice, &[("chosen", 0.0)]),
         ];
         for (_, columns) in own.into_iter().filter(|o| o.0) {
@@ -1489,7 +1832,13 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
         for (at, name, value) in &part.values {
-            let value = constant(*at, value)?;
+            let (value, text) = first_value(*at, value)?;
+            if text {
+                if column_of(&kind, name).is_some() {
+                    return fail(*at, format!("\"{name}\" is a number, so it can not be words"));
+                }
+                kind.texts.push(kind.columns.len());
+            }
             match column_of(&kind, name) {
                 Some(c @ (X | Y | ANGLE)) => kind.columns[c].1 = value,
                 Some(c) if kind.frames.is_some() && MOVING.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
@@ -1514,12 +1863,32 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         kind.font = kind.font.or(all.game.font);
     }
     for (kind, at, names) in ignores {
-        let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+        let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
         let mut found = Vec::new();
         for name in &names {
             found.extend(if name == "me" { vec![kind] } else { scope.kinds_named(at, name)? });
         }
         all.kinds[kind].ignores.extend(found);
+    }
+    for (kind, at, new) in written {
+        let mut scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
+        let mut source = |e: &crate::read::Expr, text: bool| {
+            let n = scope.any(at, e)?;
+            if scope.is_text(&n) != text {
+                return fail(at, if text { "A field needs a value with words, like: name = \"\"" } else { "Here must be a number, but these are words" });
+            }
+            match n {
+                Num::Me(column) => Ok(Source::Own(column)),
+                Num::Shared(place) => Ok(Source::Shared(place)),
+                Num::Const(n) => Ok(Source::Fixed(n)),
+                _ => fail(at, "This must be a value of this berry or of the game"),
+            }
+        };
+        let (value, ends) = (source(&new.value, new.what == Tool::Field)?, [source(&new.ends[0], false)?, source(&new.ends[1], false)?]);
+        if matches!(value, Source::Fixed(_)) {
+            return fail(at, "This can not be changed. Use a value of this berry or of the game");
+        }
+        all.kinds[kind].widget = Some(Widget { what: new.what, value, ends, step: new.step, hint: number_of(&new.hint), most: new.most });
     }
     for (kind, at, name) in chases {
         let Some(i) = all.kinds.iter().position(|k| k.name == name) else {
@@ -1596,7 +1965,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         for (at, name, setting) in &part.settings {
             if let (Some(_), "text" | "label", Setting::Text(text)) = (kind, name.as_str(), setting) {
                 let mut scope =
-                    Scope { all: &mut all, kind, other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+                    Scope { all: &mut all, kind, other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
                 let (text, values) = scope.text(*at, &pieces(*at, text)?)?;
                 let rays = scope.rays;
                 all.blocks.push(Block {
@@ -1614,7 +1983,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         }
         for (at, when, lines) in &part.blocks {
             let mut scope =
-                Scope { all: &mut all, kind, other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+                Scope { all: &mut all, kind, other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
             let level = part.name.as_ref().filter(|_| part.level);
             let level = level.and_then(|n| scope.all.levels.iter().position(|l| l == n));
             let happens = match when {
@@ -1670,6 +2039,16 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
             all.blocks.push(Block { at: *at, kind, happens, wide, changes_me: mine, changes_other: others, rays, work: work(&code) });
             all.code.push(Code { lines: code, locals });
         }
+    }
+    let mut steps: Vec<Option<Step>> = talks.iter().map(|_| None).collect();
+    for (i, part) in talks.iter().enumerate() {
+        cut_dialog(&mut all, part.dialog.as_ref().unwrap(), part.at, i + 1, 0, &mut steps)?;
+    }
+    for (i, step) in steps.into_iter().enumerate() {
+        let (at, lines, locals, rays) = step.expect("every step is cut");
+        let (changes_me, changes_other) = (Vec::new(), Vec::new());
+        all.blocks.push(Block { at, kind: None, happens: Happens::Talk(i + 1), wide: false, changes_me, changes_other, rays, work: work(&lines) });
+        all.code.push(Code { lines, locals });
     }
     Ok(all)
 }

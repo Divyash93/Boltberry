@@ -32,6 +32,8 @@ pub enum Op {
 #[derive(Clone, Debug)]
 pub enum Expr {
     Number(f32),
+    /// Words in quotes. They can have values in { }.
+    Text(String),
     Name(String),
     /// `other.speed` or `Player.x`
     Of(String, String),
@@ -89,6 +91,9 @@ pub enum What {
     NextLevel,
     /// The level, or with true the whole game.
     Restart(bool),
+    /// Begins this dialog.
+    Talk(String),
+    StopTalking,
     /// Something for the eye: particles, shake, flash and fade.
     Ask(Ask),
 }
@@ -152,6 +157,8 @@ pub enum Setting {
     Clip(Clip),
     /// `10 to 0`
     Range(Vec<f32>, Vec<f32>),
+    /// `slider volume 0 to 1`
+    Widget(crate::widgets::Written),
     /// `"wave.wgsl" speed power`
     File(String, Vec<String>),
 }
@@ -172,9 +179,13 @@ pub struct Part {
     pub language: Option<Vec<(At, String, String)>>,
     /// True for an `effect`.
     pub effect: bool,
+    /// Only for a `dialog`: what is said in it.
+    pub dialog: Option<Vec<crate::dialogs::Said>>,
     pub settings: Vec<(At, String, Setting)>,
     pub values: Vec<(At, String, Expr)>,
     pub blocks: Vec<(At, When, Vec<Line>)>,
+    /// Every `state`, with what happens in it.
+    pub states: Vec<crate::states::State>,
     /// How the `start` parts are written, to notice when they change.
     pub start: String,
 }
@@ -331,7 +342,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn end(&self) -> Result<()> {
+    pub fn end(&self) -> Result<()> {
         if self.tokens.is_empty() {
             return Ok(());
         }
@@ -427,6 +438,10 @@ impl<'a> Reader<'a> {
             self.tokens = &self.tokens[1..];
             return Ok(Expr::Number(*n));
         }
+        if let Some(Token::Text(words)) = self.tokens.first() {
+            self.tokens = &self.tokens[1..];
+            return Ok(Expr::Text(words.clone()));
+        }
         let name = self.any_name("a number or a name")?;
         match name.as_str() {
             "true" => return Ok(Expr::Number(1.0)),
@@ -464,8 +479,8 @@ impl<'a> Reader<'a> {
 }
 
 /// Reads whole lines from top to bottom.
-struct Rows<'a> {
-    rows: &'a [Row],
+pub(crate) struct Rows<'a> {
+    pub rows: &'a [Row],
 }
 
 impl<'a> Rows<'a> {
@@ -482,7 +497,7 @@ impl<'a> Rows<'a> {
         Ok(Rows { rows: inside })
     }
 
-    fn next(&mut self) -> Result<Option<(&'a Row, Rows<'a>)>> {
+    pub fn next(&mut self) -> Result<Option<(&'a Row, Rows<'a>)>> {
         let Some((row, rest)) = self.rows.split_first() else { return Ok(None) };
         self.rows = rest;
         let inside = self.inside(row.indent)?;
@@ -494,7 +509,7 @@ impl<'a> Rows<'a> {
         Ok(Some((row, inside)))
     }
 
-    fn lines(mut self) -> Result<Vec<Line>> {
+    pub fn lines(mut self) -> Result<Vec<Line>> {
         let mut lines: Vec<Line> = Vec::new();
         while let Some((row, inside)) = self.next()? {
             let at = row.at;
@@ -607,6 +622,14 @@ impl<'a> Rows<'a> {
                 let game = r.tokens[1] == Token::Name("game".into());
                 r.tokens = &r.tokens[2..];
                 What::Restart(game)
+            } else if matches!(r.tokens, [Token::Name(a), Token::Name(_)] if a == "talk") {
+                r.tokens = &r.tokens[1..];
+                What::Talk(r.any_name("a dialog")?)
+            } else if matches!(r.tokens, [Token::Name(a), Token::Name(b)] if a == "stop" && b == "talking") {
+                r.tokens = &[];
+                What::StopTalking
+            } else if matches!(r.tokens, [Token::Name(a), Token::Text(_), ..] if a == "say" || a == "choose") {
+                return fail(at, "Only somebody in a dialog can say something. Write a part like: dialog Meeting, and start it with: talk Meeting");
             } else if let [Token::Name(a), Token::Text(name), rest @ ..] = r.tokens
                 && a == "animate"
             {
@@ -837,7 +860,18 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
             }
             let (settings, values, blocks) = (Vec::new(), Vec::new(), Vec::new());
             let (name, language) = (Some(name), Some(words));
-            parts.push(Part { at: row.at, name, level: false, piece: false, effect: false, language, settings, values, blocks, start: String::new() });
+            parts.push(Part { at: row.at, name, level: false, piece: false, effect: false, language, dialog: None, settings, values, blocks, states: Vec::new(), start: String::new() });
+            continue;
+        }
+        if r.word("dialog") {
+            let name = r.new_name("a name for the dialog, like: dialog Meeting")?;
+            r.end()?;
+            let dialog = crate::dialogs::said(inside)?;
+            if dialog.is_empty() {
+                return fail(row.at, format!("Nobody says anything in {name}. Under it, write: say \"Hello!\" by \"Anna\""));
+            }
+            let (settings, values, blocks) = (Vec::new(), Vec::new(), Vec::new());
+            parts.push(Part { at: row.at, name: Some(name), level: false, piece: false, effect: false, language: None, dialog: Some(dialog), settings, values, blocks, states: Vec::new(), start: String::new() });
             continue;
         }
         let (mut level, mut piece, mut effect) = (false, false, false);
@@ -855,11 +889,11 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
             effect = true;
             Some(r.new_name("a name for the effect")?)
         } else {
-            return fail(row.at, "Start with \"game\", or with \"berry\", \"level\", \"piece\" or \"effect\" and a name, like: berry Coin");
+            return fail(row.at, "Start with \"game\", or with \"berry\", \"level\", \"piece\", \"effect\" or \"dialog\" and a name, like: berry Coin");
         };
         r.end()?;
         let (settings, values, blocks) = (Vec::new(), Vec::new(), Vec::new());
-        let mut part = Part { at: row.at, name, level, piece, effect, language: None, settings, values, blocks, start: String::new() };
+        let mut part = Part { at: row.at, name, level, piece, effect, language: None, dialog: None, settings, values, blocks, states: Vec::new(), start: String::new() };
         if level {
             for row in inside.rows {
                 part.start += &format!("{} {:?}\n", row.indent, row.tokens);
@@ -871,6 +905,22 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
         while let Some((row, inside)) = inside.next()? {
             let at = row.at;
             let mut r = Reader { at, tokens: &row.tokens };
+            let state = match r.tokens {
+                [Token::Name(a), Token::Name(_)] if a == "state" => {
+                    r.tokens = &r.tokens[1..];
+                    Some(Some(r.new_name("a name for the state, like: state run")?))
+                }
+                [Token::Name(a), Token::Name(b)] if a == "any" && b == "state" => Some(None),
+                _ => None,
+            };
+            if let Some(state) = state {
+                if part.name.is_none() {
+                    return fail(at, "States belong to a berry, not to the game");
+                }
+                let state = crate::states::read_state(at, state, inside, &mut part.blocks)?;
+                part.states.push(state);
+                continue;
+            }
             let when = if r.word("start") {
                 Some(When::Start)
             } else if r.word("touch") {
@@ -925,7 +975,9 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 r.end()?;
                 continue;
             }
+            let tool = crate::widgets::NAMES.iter().find(|n| n.0 == name && !r.tokens.is_empty());
             let setting = match r.tokens {
+                tokens if tool.is_some() => crate::widgets::read(at, tool.unwrap().1, tokens)?,
                 [Token::Text(_), ..] if name == "tile" => Setting::Tile(Tile::read(at, r.tokens)?),
                 [Token::Text(clip), rest @ ..] if name == "clip" => Setting::Clip(clip_from(at, clip, rest)?),
                 [Token::Text(text)] => Setting::Text(text.clone()),

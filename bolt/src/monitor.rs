@@ -33,7 +33,7 @@ fn number(n: f32) -> String {
 }
 
 /// The names and values of the berry under the mouse.
-fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Vec<(String, f32)>)> {
+fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Vec<(String, String)>)> {
     let window = engine.size().max(Vec2::ONE);
     for (info, kind) in world.program().kinds.iter().zip(world.kinds()).rev() {
         let view = views[info.fixed as usize];
@@ -44,7 +44,10 @@ fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Ve
         let (xs, ys) = (table.column(X), table.column(Y));
         let hit = (0..table.len()).rev().find(|&i| (Vec2::new(xs[i], ys[i]) - mouse).abs().cmple(half).all());
         if let Some(row) = hit {
-            let own = |(i, c): (usize, &(String, f32))| (!c.0.contains(' ')).then(|| (c.0.clone(), table.column(i)[row]));
+            let own = |(i, c): (usize, &(String, f32))| (!c.0.contains(' ')).then(|| {
+                let value = table.column(i)[row];
+                (c.0.clone(), if info.is_text(i) { world.ctx.host.words(value).to_string() } else { number(value) })
+            });
             return Some((info.name.clone(), info.columns.iter().enumerate().filter_map(own).collect()));
         }
     }
@@ -124,14 +127,15 @@ impl Monitor {
             let counts = program.kinds.iter().zip(world.kinds());
             let counts: Vec<_> = counts.map(|(k, id)| (&k.name, engine.berries.table(*id).staying())).collect();
             lines.push((format!("{} berries", counts.iter().map(|c| c.1).sum::<usize>()), WHITE));
-            let mut values = vec![("Berries".to_string(), counts.into_iter().map(|(n, c)| (n.clone(), c as f32)).collect::<Vec<_>>())];
-            let shared = program.shared.iter().zip(&world.ctx.host.shared).filter(|(s, _)| !s.0.contains(' '));
-            values.push(("Game".into(), shared.map(|(s, v)| (s.0.clone(), *v)).collect()));
+            let mut values = vec![("Berries".to_string(), counts.into_iter().map(|(n, c)| (n.clone(), c.to_string())).collect::<Vec<_>>())];
+            let shared = program.shared.iter().zip(&world.ctx.host.shared).enumerate().filter(|(_, (s, _))| !s.0.contains(' '));
+            let show = |i: usize, v: f32| if program.shared_texts.contains(&i) { world.ctx.host.words(v).to_string() } else { number(v) };
+            values.push(("Game".into(), shared.map(|(i, (s, v))| (s.0.clone(), show(i, *v))).collect()));
             values.extend(under(world, engine, views));
             for (name, values) in values.into_iter().filter(|v| !v.1.is_empty()) {
                 lines.push((name, LEMON));
                 let more = values.len().saturating_sub(MOST);
-                lines.extend(values.into_iter().take(MOST).map(|(n, v)| (format!("{n}  {}", number(v)), DIM)));
+                lines.extend(values.into_iter().take(MOST).map(|(n, v)| (format!("{n}  {v}"), DIM)));
                 if more > 0 {
                     lines.push((format!("and {more} more"), DIM));
                 }

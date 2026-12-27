@@ -160,6 +160,8 @@ impl Editor {
         // Short, but still as exact as it can be seen.
         let number = |n: f32| number_text(if n.abs() >= 100.0 { (n * 10.0).round() / 10.0 } else { n });
         for (name, (list, line)) in lists {
+            let words = program.kinds[kind].columns.iter().position(|c| c.0 == name).is_some_and(|c| program.kinds[kind].is_text(c));
+            let number = |n: f32| if words { format!("\"{}\"", boltberry_script::words_of(n)) } else { number(n) };
             // The engine goes on with what a line began, for example when something jumps and falls.
             let line = line.as_ref().filter(|l| !list.contains(l));
             for (i, c) in list.iter().chain(line).enumerate() {

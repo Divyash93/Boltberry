@@ -7,11 +7,18 @@ use crate::bindings::Bindings;
 use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
 use crate::why::{Cause, Watch};
+#[path = "widgets.rs"]
+pub mod widgets;
+
+#[path = "talk.rs"]
+mod talk;
+
+pub use widgets::Typed;
 use boltberry::{
     ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, TextureId, Vec2, View, Writing,
     X, Y, Z, cores,
 };
-use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Parts, Picture, Program};
+use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,6 +36,16 @@ pub struct World {
     kinds: Vec<KindId>,
     /// For every kind that is a text: the table with its letters.
     letters: Vec<Option<KindId>>,
+    /// For every kind that is drawn out of simple shapes: the table with them.
+    shapes: Vec<Option<KindId>>,
+    /// What was written on the keyboard in this frame.
+    pub typed: Vec<Typed>,
+    /// Keys that the game does not see until they are let go.
+    muted: [bool; KEYS.len()],
+    /// None if the game has no dialogs.
+    talk: Option<talk::Talk>,
+    /// Seconds since the texts were written last.
+    since: f32,
     moving: Vec<Option<Moving>>,
     /// Everything that is solid or has physics.
     bodies: Vec<Body>,
@@ -63,7 +80,9 @@ pub struct World {
     /// Something went wrong while playing. In words for the person who wrote the script.
     pub problem: Option<String>,
     areas: Areas,
-    /// Where the mouse is on the screen, if it moved just now.
+    /// Where the mouse is on the screen.
+    mouse: Vec2,
+    /// The same, if it moved just now.
     mouse_at: Option<Vec2>,
     last_mouse: Vec2,
     /// Somebody wants to know why something happens.
@@ -172,6 +191,8 @@ pub struct Pictures {
     pub ball: TextureId,
     pub square: TextureId,
     pub letters: TextureId,
+    /// All round shapes are cut out of it.
+    pub disc: TextureId,
     /// One for each of [`Program::pictures`].
     pub files: Vec<Sheet>,
     /// One for each of [`Program::bones`].
@@ -258,7 +279,7 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
             },
             fields: k.columns[Z + 2..].iter().map(|c| c.1).collect(),
             half: k.half.map(|h| Vec2::from(h) + more),
-            visible: k.text.is_none(),
+            visible: k.text.is_none() && !k.drawn,
             fixed: k.fixed,
         });
         berries.table_mut(id).far = far_of(k);
@@ -291,7 +312,7 @@ pub fn shaded_text(k: &KindInfo) -> bool {
 /// Adds a table for the letters of every text.
 fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Option<KindId>> {
     let add = |k: &KindInfo| {
-        (k.text.is_some() || k.label).then(|| {
+        (k.text.is_some() || k.label || k.tool == Some(Tool::Field)).then(|| {
             let id = berries.add_kind(Kind {
                 texture: p.letters,
                 blend: Blend::Soft,
@@ -329,7 +350,13 @@ impl World {
         bindings.write_names(&mut ctx);
         Self {
             bindings,
+            shapes: widgets::add_shapes(&program, berries, pictures),
             letters: add_letters(&program, berries, pictures),
+            typed: Vec::new(),
+            muted: [false; KEYS.len()],
+            talk: talk::Talk::new(&program),
+            since: 0.0,
+            mouse: Vec2::ZERO,
             moving: find_moving(&program, pictures),
             bodies: find_bodies(&program, &kinds),
             chases: chase::find(&program, &kinds),
@@ -365,12 +392,13 @@ impl World {
     /// Makes the engine's tables again for a clone of this world, without any berries.
     pub fn add_tables(&self, berries: &mut Berries, pictures: &Pictures) {
         add_kinds(&self.program, berries, pictures);
+        widgets::add_shapes(&self.program, berries, pictures);
         add_letters(&self.program, berries, pictures);
     }
 
     /// How many tables of the engine belong to this world.
     pub fn tables(&self) -> usize {
-        self.kinds.len() + self.letters.iter().flatten().count()
+        self.kinds.len() + self.shapes.iter().chain(&self.letters).flatten().count()
     }
 
     /// About how many bytes a clone needs.
@@ -492,6 +520,7 @@ impl World {
         });
         new.bindings.keep(&new.program, &self.bindings, &self.program);
         new.bindings.write_names(&mut new.ctx);
+        new.keep_talking(self);
         new.ctx.time = self.ctx.time;
         new.started = self.started;
         new.areas = std::mem::take(&mut self.areas);
@@ -504,6 +533,10 @@ impl World {
 
     /// Moves the game on by `dt` seconds.
     pub fn step(&mut self, berries: &mut Berries, dt: f32) {
+        self.stay_mute();
+        self.write_in_fields(berries, dt);
+        self.since += dt;
+        self.hear_answers(berries, dt);
         self.bindings.look(&mut self.ctx);
         self.play(berries, dt);
         self.bindings.answer(&self.program, &mut self.ctx);
@@ -517,22 +550,27 @@ impl World {
         }
         self.stay_in_corners(berries);
         self.saw(berries, Cause::Corner);
-        menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, self.mouse_at.map(|m| [self.seen(m), m]), self.eye);
+        let sideways = !self.slider_is_chosen(berries);
+        let mouse = self.mouse_at.map(|m| [self.seen(m), m]);
+        menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, sideways, mouse, self.eye, |k| !self.is_talk_kind(k));
+        self.use_widgets(berries, dt);
         self.saw(berries, Cause::Menu);
         self.mouse_at = None;
         if self.paused() {
             self.ctx.time -= dt;
             // Only the game itself goes on, and what is made for a pause, like a menu.
-            let awake: Vec<bool> = self.program.kinds.iter().map(|k| k.always).collect();
+            let awake: Vec<bool> = self.program.kinds.iter().enumerate().map(|(i, k)| k.always && !self.is_talk_kind(i)).collect();
             self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| awake[k]));
             glide::step(&self.program, &self.kinds, berries, dt, true);
             self.saw(berries, Cause::Glide(None));
             self.travel(berries);
+            self.go_on_talking(berries);
             self.stay_in_corners(berries);
             self.saw(berries, Cause::Corner);
             return self.look(berries, dt);
         }
-        self.run_all(berries, |_, happens| happens == Happens::Frame);
+        let talks: Vec<bool> = (0..self.kinds.len()).map(|k| self.is_talk_kind(k)).collect();
+        self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| !talks[k]));
         glide::step_shared(&self.program, &mut self.ctx.host.shared, dt);
         glide::step(&self.program, &self.kinds, berries, dt, false);
         self.saw(berries, Cause::Glide(None));
@@ -546,6 +584,7 @@ impl World {
         self.saw(berries, Cause::Physics);
         self.run_all(berries, |_, happens| matches!(happens, Happens::Touch(_)));
         self.travel(berries);
+        self.go_on_talking(berries);
         self.stay_in_corners(berries);
         self.saw(berries, Cause::Corner);
         self.animate(berries, dt);
@@ -697,6 +736,7 @@ impl World {
                     if let Some(paused) = self.places.paused {
                         self.ctx.host.shared[paused] = 0.0;
                     }
+                    self.stop_talking();
                     glide::stop_shared(&self.program, &mut self.ctx.host.shared);
                     self.use_saved(&saved);
                     self.ctx.time = 0.0;
@@ -816,6 +856,7 @@ impl World {
         let window = window.max(Vec2::ONE);
         self.window = window * (Vec2::from(self.program.game.size) / window).max_element();
         let screen = (mouse / window - 0.5) * self.window * Vec2::new(1.0, -1.0);
+        self.mouse = screen;
         if self.last_mouse != mouse {
             // Only a mouse that moves chooses something.
             self.mouse_at = Some(screen);
@@ -837,8 +878,8 @@ impl World {
 
     /// The tables that the screen effects leave alone.
     pub fn clear(&self) -> impl Iterator<Item = KindId> {
-        let clear = self.program.kinds.iter().zip(self.kinds.iter().zip(&self.letters)).filter(|k| k.0.clear);
-        clear.flat_map(|(_, (kind, letters))| [*kind].into_iter().chain(*letters))
+        let clear = self.program.kinds.iter().zip(self.kinds.iter().zip(self.shapes.iter().zip(&self.letters))).filter(|k| k.0.clear);
+        clear.flat_map(|(_, (kind, (shapes, letters)))| [*kind].into_iter().chain(*shapes).chain(*letters))
     }
 
     /// What the window shows of the world, and of berries that are fixed on the screen.
@@ -853,6 +894,10 @@ impl World {
     pub fn saved(&self) -> String {
         let line = |i: &usize| {
             let value = self.ctx.host.shared[*i];
+            if self.program.shared_texts.contains(i) {
+                // A quote inside is fine: only the first and the last one count.
+                return Some(format!("{} \"{}\"\n", self.program.shared[*i].0, words_of(value).replace('\n', " ")));
+            }
             value.is_finite().then(|| format!("{} {value}\n", self.program.shared[*i].0))
         };
         let values: String = self.program.saved.iter().filter_map(line).collect();
@@ -865,10 +910,19 @@ impl World {
             if self.bindings.use_saved(&self.program, line) {
                 continue;
             }
-            let Some((name, value)) = line.trim().rsplit_once(' ') else { continue };
+            let line = line.trim();
+            if let Some((name, words)) = line.split_once(" \"").and_then(|(name, words)| Some((name, words.strip_suffix('"')?))) {
+                let place = self.program.saved.iter().find(|i| self.program.shared[**i].0 == name && self.program.shared_texts.contains(i));
+                if let Some(place) = place {
+                    self.ctx.host.shared[*place] = number_of(words);
+                }
+                continue;
+            }
+            let Some((name, value)) = line.rsplit_once(' ') else { continue };
             let place = self.program.saved.iter().find(|i| self.program.shared[**i].0 == name.trim());
             if let (Some(place), Ok(value)) = (place, value.parse::<f32>())
                 && value.is_finite()
+                && !self.program.shared_texts.contains(place)
             {
                 self.ctx.host.shared[*place] = value;
             }
@@ -962,6 +1016,9 @@ impl World {
 
     /// Turns all text berries into letters. Call it after [`World::step`].
     pub fn write(&mut self, berries: &mut Berries, letters: &mut Letters, [view, screen]: [View; 2]) {
+        let dt = std::mem::take(&mut self.since);
+        self.draw_shapes(berries, letters, [view, screen], dt);
+        let paused = self.paused();
         self.text_widths.clear();
         for i in 0..self.program.blocks.len() {
             let block = &self.program.blocks[i];
@@ -1003,7 +1060,45 @@ impl World {
                 let foot = writing.place.y - info.foot().unwrap_or(0.0);
                 let own = info.shader.as_ref().filter(|_| shaded_text(info)).map(|s| s.own.iter().map(|c| from.column(*c)[row]).collect::<Vec<_>>());
                 let begin = berries.table(sheet).len();
-                let width = letters.write(berries.table_mut(sheet), view, writing);
+                let mut words = writing.text.to_string();
+                if words.contains("\\n") {
+                    words = words.replace("\\n", "\n");
+                }
+                let mut width = 0.0f32;
+                if info.wide.is_none() && info.letters.is_none() && !words.contains('\n') {
+                    width = letters.write(berries.table_mut(sheet), view, writing);
+                } else {
+                    let mut left = usize::MAX;
+                    if let Some(speed) = info.letters {
+                        let [shown, ready, before] = ["shown", "ready", "shown words"].map(|n| info.columns.iter().position(|c| c.0 == n).expect("always there"));
+                        let [shown, ready, before] = berries.table_mut(self.kinds[kind]).columns_mut([shown, ready, before]);
+                        let (number, count) = (number_of(&words), words.chars().filter(|c| *c != '\n').count());
+                        let still = paused && !info.always;
+                        shown[row] = if before[row] == number { shown[row] + if still { 0.0 } else { speed * dt } } else { 0.0 }.min(count as f32);
+                        (before[row], ready[row]) = (number, (shown[row] >= count as f32) as u8 as f32);
+                        left = shown[row] as usize;
+                    }
+                    let lines = widgets::lines(&words, info.wide, |t| letters.seen_width(view, t, writing.size, writing.font));
+                    let step = Vec2::from_angle(writing.angle.to_radians()).rotate(Vec2::new(0.0, writing.size * -1.35));
+                    // Words on a berry stay in its middle. Others begin at their place and go down.
+                    let first = if info.label { step * (lines.len() - 1) as f32 * -0.5 } else { Vec2::ZERO };
+                    let whole = writing.place + first;
+                    for (i, line) in lines.iter().enumerate() {
+                        // All letters keep their place while they come.
+                        let wide = letters.seen_width(view, line, writing.size, writing.font);
+                        width = width.max(wide);
+                        let part: String = line.chars().take(left).collect();
+                        left = left.saturating_sub(line.chars().count());
+                        writing.place = whole + step * i as f32;
+                        if part.len() < line.len() && writing.align != Align::Left {
+                            let back = if writing.align == Align::Center { -0.5 } else { -1.0 };
+                            writing.place += Vec2::from_angle(writing.angle.to_radians()) * wide * back;
+                            letters.write(berries.table_mut(sheet), view, Writing { text: &part, align: Align::Left, ..writing });
+                        } else {
+                            letters.write(berries.table_mut(sheet), view, Writing { text: &part, ..writing });
+                        }
+                    }
+                }
                 if info.stands.is_some() || own.is_some() {
                     let sheet = berries.table_mut(sheet);
                     sheet.column_mut(LETTER_FOOT)[begin..].fill(foot);
@@ -1216,8 +1311,6 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use boltberry_script::KEYS;
-
     use super::*;
     use boltberry_script::Sound;
 
@@ -1265,6 +1358,194 @@ mod tests {
         assert_eq!((label.stands, label.column(LETTER_FOOT)), (Some(Stand::Column(LETTER_FOOT)), &[70.0; 2][..]));
         assert_eq!((text.stands, text.column(LETTER_VALUES)), (None, &[7.0; 3][..]));
         assert_eq!(t.berries.table(t.world.kinds[0]).stands, Some(Stand::Below(30.0)));
+    }
+
+    impl Test {
+        /// Presses keys for one frame, with the mouse at this place on the screen.
+        fn press(&mut self, names: &[&str], mouse: [f32; 2], fresh: bool) -> &mut Self {
+            self.world.ctx.host.keys.fill(0);
+            for name in names {
+                let i = KEYS.iter().position(|k| k == name).unwrap();
+                self.world.ctx.host.keys[i] = 1;
+                self.world.ctx.host.keys[i + KEYS.len()] = fresh as u8;
+            }
+            let window = Vec2::new(960.0, 640.0);
+            self.world.point(window, Vec2::new(mouse[0], -mouse[1]) + window * 0.5, 0.0);
+            self.step(0.1)
+        }
+
+        fn write(&mut self, typed: &[Typed]) -> &mut Self {
+            self.world.typed = typed.to_vec();
+            self.press(&[], [900.0, 900.0], false)
+        }
+
+        fn words(&self, name: &str) -> String {
+            words_of(self.shared(name)).to_string()
+        }
+    }
+
+    #[test]
+    fn sliders_and_switches_change_values() {
+        let script = "game\n  volume = 0.5\n  sound = 1\n  top = 10\n  start\n    make Volume at 0, 100\n    make Sound at 0, 0\n    make Life at 0, -100\n\
+            berry Volume\n  slider volume 0 to top step 1\nberry Sound\n  switch sound\nberry Life\n  health = 30\n  bar health 0 to 100\n  label \"{health}\"\n";
+        let mut t = Test::new(script);
+        const FAR: [f32; 2] = [400.0, 300.0];
+        t.press(&[], FAR, false);
+        // The way of the knob is 196 long. It follows the mouse even outside, until it is let go.
+        t.press(&["mouse"], [98.0, 100.0], true);
+        assert_eq!((t.shared("volume"), t.values("Volume", "chosen")), (10.0, vec![1.0]));
+        t.press(&["mouse"], [-20.0, 300.0], false);
+        assert_eq!(t.shared("volume"), 4.0);
+        t.press(&[], [98.0, 100.0], false).press(&[], FAR, false);
+        assert_eq!(t.shared("volume"), 4.0);
+        // One step for one press. Held down it goes on after a while.
+        t.press(&["right"], FAR, true);
+        assert_eq!(t.shared("volume"), 5.0);
+        t.press(&["right"], FAR, false).press(&["right"], FAR, false);
+        assert_eq!(t.shared("volume"), 5.0);
+        (0..9).for_each(|_| _ = t.press(&["right"], FAR, false));
+        assert_eq!(t.shared("volume"), 10.0);
+        t.press(&["down"], FAR, true);
+        assert_eq!(t.values("Sound", "chosen"), [1.0]);
+        t.press(&["enter"], FAR, true);
+        assert_eq!(t.shared("sound"), 0.0);
+        t.press(&["mouse"], [10.0, 0.0], true);
+        assert_eq!(t.shared("sound"), 1.0);
+        t.world.write(&mut t.berries, &mut Letters::new(Default::default()), [VIEW; 2]);
+        let shapes = |i: usize| t.berries.table(t.world.shapes[i].unwrap()).looks().iter().map(|l| l.size.x).fold(0.0, f32::max);
+        assert!(shapes(0) > 150.0 && shapes(2) > 150.0);
+        assert_eq!(t.world.tables(), t.world.kinds.len() + 4);
+    }
+
+    #[test]
+    fn words_are_written_into_fields() {
+        let script = "game\n  name = \"\"\n  town = \"Rome\"\n  jumps = 0\n  ready = 0\n  save name\n  keys jump space\n  start\n    make Name at 0, 100\n    make Town at 0, 0\n  every frame\n    if pressed jump or pressed a\n      jumps += 1\nberry Name\n  field name \"Your name\" most 5\n  every frame\n    if entered\n      ready += 1\nberry Town\n  field town\n";
+        let mut t = Test::new(script);
+        const FAR: [f32; 2] = [400.0, 300.0];
+        let say = |text: &str| Typed::Letters(text.into());
+        t.press(&["mouse"], [0.0, 100.0], true);
+        assert!(t.world.is_typing(&t.berries));
+        t.world.typed = vec![say("An"), say("na")];
+        t.press(&["a", "space"], FAR, true);
+        assert_eq!((t.words("name"), t.shared("jumps")), ("Anna".into(), 0.0), "the game does not see letters");
+        t.write(&[Typed::Left, Typed::Back, say("ddd"), Typed::Home, Typed::Delete]);
+        assert_eq!(t.words("name"), "ndda");
+        t.write(&[Typed::Next]).write(&[Typed::Back, say("a!")]);
+        assert_eq!((t.words("name"), t.words("town")), ("ndda".into(), "Roma!".into()));
+        t.write(&[Typed::Next, ]).write(&[Typed::End]);
+        t.world.typed = vec![Typed::Done(true)];
+        t.press(&["enter", "a"], FAR, true);
+        assert_eq!((t.shared("ready"), t.world.is_typing(&t.berries)), (1.0, false));
+        // The key is still down, but it does not count before it is pressed again.
+        t.press(&["a"], FAR, true).press(&[], FAR, false);
+        assert_eq!((t.shared("ready"), t.shared("jumps")), (1.0, 0.0));
+        t.press(&["a"], FAR, true);
+        assert_eq!(t.shared("jumps"), 1.0);
+        t.press(&["mouse"], [0.0, 0.0], true).press(&[], FAR, false).press(&["mouse"], FAR, true);
+        assert!(!t.world.is_typing(&t.berries), "a click somewhere else stops it");
+        assert_eq!(t.world.saved(), "name \"ndda\"\n");
+        t.world.use_saved("name \"Bo \"X\"\"\ntown \"No\"\n");
+        assert_eq!((t.words("name"), t.words("town")), ("Bo \"X\"".into(), "Roma!".into()));
+        t.world.write(&mut t.berries, &mut Letters::new(Default::default()), [VIEW; 2]);
+        assert_eq!(t.berries.table(t.world.letters[0].unwrap()).len(), 5, "a space is not drawn");
+    }
+
+    #[test]
+    fn states_go_on_by_their_rules() {
+        let script = "game\n  start\n    make Hero\n    make Enemy at 900, 0\nberry Enemy\n  size 10\nberry Hero\n  size 10\n  health = 2\n  log = 0\n\
+            \u{20} state idle\n    log = log * 10 + 1\n    go to run if key right\n\
+            \u{20} state run\n    log = log * 10 + 2\n    if health > 1\n      y = 1\n    else\n      y = 2\n    every frame\n      x += 1\n    end\n      y = 0\n    go to idle if not key right\n    go to jump if pressed up\n\
+            \u{20} state jump\n    log = log * 10 + 3\n    go to idle after 0.25\n\
+            \u{20} state hurt\n    log = log * 10 + 4\n    health -= 1\n    touch Enemy\n      log = 0\n    go to idle after 0.1\n\
+            \u{20} state dead\n    log = log * 10 + 5\n\
+            \u{20} any state\n    go to dead if health < 1\n\
+            \u{20} every frame\n    if pressed h\n      go to hurt\n";
+        let mut t = Test::new(script);
+        const FAR: [f32; 2] = [400.0, 300.0];
+        let see = |t: &Test| ["log", "x", "y"].map(|n| t.values("Hero", n)[0]);
+        t.press(&[], FAR, false).press(&[], FAR, false);
+        assert_eq!(see(&t), [1.0, 0.0, 0.0], "it begins once");
+        t.press(&["right"], FAR, true);
+        assert_eq!(see(&t), [12.0, 1.0, 1.0], "it changes and moves in the same frame");
+        t.press(&["right"], FAR, false).press(&["right", "up"], FAR, true);
+        assert_eq!(see(&t), [123.0, 2.0, 0.0], "the end of one comes before the next one");
+        t.press(&[], FAR, false).press(&[], FAR, false);
+        assert_eq!(see(&t)[0], 123.0);
+        t.press(&[], FAR, false).press(&[], FAR, false);
+        assert_eq!(see(&t)[0], 1231.0);
+        // Any other line can change the state too. The second time nothing is left.
+        t.press(&["h"], FAR, true).press(&[], FAR, false);
+        assert_eq!((see(&t)[0], t.values("Hero", "health")[0]), (12314.0, 1.0));
+        t.press(&[], FAR, false).press(&[], FAR, false).press(&["h"], FAR, true);
+        t.press(&[], FAR, false).press(&[], FAR, false).press(&[], FAR, false);
+        assert_eq!((t.values("Hero", "state"), t.values("Hero", "health")), (vec![4.0], vec![0.0]));
+    }
+
+    #[test]
+    fn dialogs_go_on_with_answers() {
+        let script = "game\n  name = \"Bo\"\n  gold = 0\n  jumps = 0\n  start\n    talk Meeting\n  every frame\n    if pressed space\n      jumps += 1\n\
+            dialog Meeting\n  say \"Hello {name}!\" by \"Anna\"\n  gold += 5\n  choose \"Do you want it?\"\n    \"Yes\"\n      gold += 10\n      say \"Fine.\"\n    \"Take 50\" if gold > 50\n      talk Meeting\n    \"No\"\n  if gold > 9\n    say \"Rich!\"\n  else\n    talk End\n  name = \"X\"\n\
+            dialog End\n  say \"Bye.\"\n";
+        const FAR: [f32; 2] = [400.0, 300.0];
+        let mut letters = Letters::new(Default::default());
+        let play = |answer: &[&str], letters: &mut Letters| {
+            let mut t = Test::new(script);
+            t.press(&[], FAR, false);
+            let mut heard = Vec::new();
+            for i in 0..12 {
+                t.world.write(&mut t.berries, letters, [VIEW; 2]);
+                let at = t.world.program.kinds.iter().position(|k| k.name == "TalkText").unwrap();
+                if t.berries.table(t.world.kinds[at]).staying() == 0 {
+                    break;
+                }
+                heard.push(t.words("talk words"));
+                assert_eq!(t.shared("talking now"), 1.0);
+                let choice = t.values("TalkChoice", "words").len();
+                if choice > 0 {
+                    assert_eq!(t.values("TalkChoice", "words").iter().map(|w| words_of(*w).to_string()).collect::<Vec<_>>(), ["Yes", "No"]);
+                    answer.iter().for_each(|key| _ = t.press(&[key], FAR, true).press(&[], FAR, false));
+                } else {
+                    // The first press shows all letters, and the second one goes on.
+                    t.press(&["space"], FAR, true);
+                    t.world.write(&mut t.berries, letters, [VIEW; 2]);
+                    t.press(&[], FAR, false);
+                    t.press(&["space"], FAR, true).press(&["space"], FAR, false).press(&[], FAR, false);
+                }
+                assert!(i < 11, "it never ends");
+            }
+            assert_eq!((t.shared("talking now"), t.shared("jumps")), (0.0, 0.0), "the game did not see the keys");
+            t.press(&["space"], FAR, true);
+            assert_eq!(t.shared("jumps"), 1.0);
+            assert_eq!(t.values("TalkBox", "x").len(), 0);
+            (heard, t.shared("gold"), t.words("name"))
+        };
+        let (heard, gold, name) = play(&["enter"], &mut letters);
+        assert_eq!((heard.join("|"), gold, name), ("Hello Bo!|Do you want it?|Fine.|Rich!".into(), 15.0, "X".into()));
+        let (heard, gold, name) = play(&["down", "enter"], &mut letters);
+        assert_eq!((heard.join("|"), gold, name), ("Hello Bo!|Do you want it?|Bye.".into(), 5.0, "Bo".into()));
+    }
+
+    #[test]
+    fn letters_come_one_after_the_other() {
+        let script = "game\n  line = \"One two three\"\n  start\n    make T\nberry T\n  text \"{line}\"\n  size 20\n  wide 90\n  letters 20\n";
+        let mut t = Test::new(script);
+        let mut letters = Letters::new(Default::default());
+        let mut count = |t: &mut Test| {
+            t.step(0.1);
+            t.world.write(&mut t.berries, &mut letters, [VIEW; 2]);
+            let table = t.berries.table(t.world.letters[0].unwrap());
+            let mut lines: Vec<bool> = table.column(Y).iter().map(|y| *y < -13.0).collect();
+            lines.dedup();
+            (table.len(), lines.len())
+        };
+        assert_eq!(count(&mut t), (0, 0));
+        assert_eq!(count(&mut t).0, 2);
+        assert_eq!(t.values("T", "ready"), [0.0]);
+        (0..6).for_each(|_| _ = count(&mut t));
+        assert_eq!((count(&mut t), t.values("T", "ready")), ((11, 2), vec![1.0]));
+        let place = t.world.program.find("line").unwrap();
+        t.world.ctx.host.shared[place] = number_of("New");
+        assert_eq!((count(&mut t).0, count(&mut t).0), (0, 2), "new words begin again");
     }
 
     #[test]

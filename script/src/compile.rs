@@ -6,8 +6,9 @@
 //! the 4 berries may disagree, so both sides are worked out and each berry keeps its own.
 
 use crate::effects::{Asked, EffectInfo};
-use crate::check::{Checked, Code, Do, Num, One, Yes, check};
-use crate::read::{Op, Sound, read};
+use crate::check::{Checked, Code, Do, Find, Num, One, Yes, check};
+use crate::words::{number_of, words_of};
+use crate::read::{Op, Piece, Sound, read};
 use crate::tiles::Map;
 use crate::{Action, Animation, PictureFile, At, Block, Error, GameInfo, Happens, KEYS, KindInfo, Tie, Words};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -18,9 +19,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::mem::offset_of;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The most berries one block may make, so a mistake does not eat all memory.
 const MOST_MADE: usize = 2_000_000;
@@ -85,6 +88,8 @@ pub struct Host {
     pub key_names: Vec<String>,
     /// The shared value with the language.
     language: Option<usize>,
+    /// For each language: what words of the script are called there.
+    translated: Arc<Vec<HashMap<u32, String>>>,
     /// Slower machine code runs, which says in which line it is and what it changes. The values
     /// become exactly the same.
     pub tells: bool,
@@ -111,6 +116,36 @@ pub struct Told {
 }
 
 impl Host {
+    /// The words behind this number in the language that is chosen now.
+    pub fn words(&self, number: f32) -> Arc<str> {
+        let language = self.language.map_or(0, |i| self.shared[i].max(0.0) as usize);
+        let new = language.checked_sub(1).and_then(|l| self.translated.get(l)?.get(&(number as u32)));
+        new.map_or_else(|| words_of(number), |new| new.as_str().into())
+    }
+
+    /// The words of a text, with the waiting values in it.
+    fn put_together(&mut self, line: &mut String, text: u32) {
+        let mut values = std::mem::take(&mut self.values);
+        let words = &self.texts[text as usize][self.text(text)];
+        for (i, part) in words.parts.iter().enumerate() {
+            line.push_str(part);
+            if let Some(place) = words.values.get(i) {
+                let value = values[*place];
+                if words.names.contains(place) {
+                    line.push_str(self.key_names.get(value as usize).map_or("", |k| k));
+                } else if words.texts.contains(place) {
+                    line.push_str(&self.words(value));
+                } else {
+                    // At most 2 digits after the point, and never "-0".
+                    let tidy = (value as f64 * 100.0).round() / 100.0 + 0.0;
+                    let _ = write!(line, "{tidy}");
+                }
+            }
+        }
+        values.clear();
+        self.values = values;
+    }
+
     /// The words of this text in the language that is chosen now.
     fn text(&self, text: u32) -> usize {
         let language = self.language.map_or(0, |i| self.shared[i].max(0.0) as usize);
@@ -187,6 +222,7 @@ impl Host {
             texts: Vec::new(),
             key_names: Vec::new(),
             language: None,
+            translated: Default::default(),
             tells: false,
             line: At::default(),
             removed_by: Vec::new(),
@@ -207,6 +243,7 @@ impl Ctx {
             first_values: program.kinds.iter().map(|k| k.columns.iter().map(|c| c.1).collect()).collect(),
             texts: program.texts.clone(),
             language: program.find("language now"),
+            translated: program.translated.clone(),
             ..Host::empty()
         };
         let none = std::ptr::null_mut();
@@ -288,40 +325,40 @@ unsafe extern "C" fn host_value(ctx: *mut Ctx, value: f32) {
     unsafe { (*ctx).host.values.push(value) }
 }
 
-/// Puts the words of a text and the waiting values together.
-fn join(line: &mut String, words: &Words, values: &mut Vec<f32>, keys: &[String]) {
-    for (i, part) in words.parts.iter().enumerate() {
-        line.push_str(part);
-        if let Some(place) = words.values.get(i) {
-            let value = values[*place];
-            if words.names.contains(place) {
-                line.push_str(keys.get(value as usize).map_or("", |k| k));
-                continue;
-            }
-            // At most 2 digits after the point, and never "-0".
-            let tidy = (value as f64 * 100.0).round() / 100.0 + 0.0;
-            let _ = write!(line, "{tidy}");
-        }
-    }
-    values.clear();
-}
-
 unsafe extern "C" fn host_show(ctx: *mut Ctx, text: u32) {
     let host = unsafe { &mut (*ctx).host };
     let mut line = host.shown.take().unwrap_or_default();
     line.clear();
-    let language = host.text(text);
-    join(&mut line, &host.texts[text as usize][language], &mut host.values, &host.key_names);
+    host.put_together(&mut line, text);
     host.shown = Some(line);
 }
 
 unsafe extern "C" fn host_write(ctx: *mut Ctx, text: u32, row: u64) {
     let host = unsafe { &mut (*ctx).host };
     let start = host.words.len();
-    let language = host.text(text);
-    join(&mut host.words, &host.texts[text as usize][language], &mut host.values, &host.key_names);
+    let mut words = std::mem::take(&mut host.words);
+    host.put_together(&mut words, text);
+    host.words = words;
     host.written.push((row as u32, start..host.words.len()));
 }
+
+unsafe extern "C" fn host_say(ctx: *mut Ctx, text: u32) -> f32 {
+    let mut line = String::new();
+    unsafe { (*ctx).host.put_together(&mut line, text) };
+    number_of(&line)
+}
+
+unsafe extern "C" fn host_find(ctx: *mut Ctx, what: u32) -> f32 {
+    let host = unsafe { &mut (*ctx).host };
+    let found = match what {
+        LENGTH => words_of(host.values[0]).chars().count() as f32,
+        _ => 0.0,
+    };
+    host.values.clear();
+    found
+}
+
+const LENGTH: u32 = Find::Length as u32;
 
 unsafe extern "C" fn host_play(ctx: *mut Ctx, sound: u32, volume: f32, pitch: f32, x: f32, y: f32) {
     unsafe { (*ctx).host.played.push((sound, volume, pitch, [x, y])) }
@@ -423,6 +460,8 @@ pub struct Program {
     /// Every font file, and where it is used first.
     pub fonts: Vec<(At, String)>,
     pub actions: Vec<Action>,
+    /// The names of all dialogs.
+    pub dialogs: Vec<String>,
     /// How the game's `start` is written. When this changes, the game must start again.
     pub start: String,
     pub levels: Vec<String>,
@@ -435,6 +474,9 @@ pub struct Program {
     /// The kinds that each `ray( )` looks for.
     pub rays: Vec<Vec<usize>>,
     texts: Vec<Vec<Words>>,
+    /// Shared values that are words, see [`crate::words_of`].
+    pub shared_texts: Vec<usize>,
+    translated: Arc<Vec<HashMap<u32, String>>>,
     functions: Machine,
     /// The same, but it says what it does. Only made when somebody asks.
     telling: OnceCell<Option<Machine>>,
@@ -463,8 +505,13 @@ impl Program {
         let functions = compile(&checked, false)
             .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
         let files = files.iter().map(|f| f.as_ref().to_string()).collect();
-        let Checked { game, shared, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, start, levels, saved, maps, ties, rays, .. } = checked;
-        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, start, levels, saved, maps, ties, rays, texts, functions, telling: OnceCell::new(), files })
+        let whole = |(_, from, to): &(At, Vec<Piece>, String)| match &from[..] {
+            [Piece::Text(from)] => Some((number_of(from) as u32, to.clone())),
+            _ => None,
+        };
+        let translated = Arc::new(checked.languages.iter().map(|l| l.1.iter().filter_map(whole).collect()).collect());
+        let Checked { game, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, .. } = checked;
+        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files })
     }
 
     /// Makes the code for [`Host::tells`] ready. False if that is not possible.
@@ -561,6 +608,8 @@ struct HostIds<T> {
     music: T,
     go: T,
     ask: T,
+    say: T,
+    find: T,
     random: T,
 }
 
@@ -594,6 +643,8 @@ fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
     builder.symbol("music", host_music as *const u8);
     builder.symbol("go", host_go as *const u8);
     builder.symbol("ask", host_ask as *const u8);
+    builder.symbol("say", host_say as *const u8);
+    builder.symbol("find", host_find as *const u8);
     builder.symbol("random", host_random as *const u8);
     let mut module = JITModule::new(builder);
 
@@ -621,6 +672,8 @@ fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
         music: import("music", &[I32, F32], None)?,
         go: import("go", &[I32], None)?,
         ask: import("ask", &[I32], None)?,
+        say: import("say", &[I32], Some(F32))?,
+        find: import("find", &[I32], Some(F32))?,
         random: import("random", &[], Some(F32))?,
     };
 
@@ -697,6 +750,7 @@ fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(us
             }
             Num::One(_, a) => num(a, visit, keys),
             Num::Ray(_, ends) => ends.iter().for_each(|n| num(n, visit, keys)),
+            Num::Say(_, values) | Num::Host(_, values) => values.iter().for_each(|n| num(n, visit, keys)),
             Num::Flag(y) => yes(y, visit, keys),
             _ => {}
         }
@@ -775,6 +829,8 @@ fn write_block(
         music: link(host.music),
         go: link(host.go),
         ask: link(host.ask),
+        say: link(host.say),
+        find: link(host.find),
         random: link(host.random),
     };
 
@@ -1113,18 +1169,12 @@ impl Writer<'_> {
                 self.b.ins().call(self.host.play, &[self.ctx, sound, volume, pitch, x, y]);
             }
             Do::Ask(what, values) => {
-                for n in values {
-                    let value = self.num(n);
-                    self.b.ins().call(self.host.value, &[self.ctx, value]);
-                }
+                self.give(values);
                 let what = self.b.ins().iconst(I32, *what as i64);
                 self.b.ins().call(self.host.ask, &[self.ctx, what]);
             }
             Do::Show(text, values) | Do::Write(text, values) => {
-                for n in values {
-                    let value = self.num(n);
-                    self.b.ins().call(self.host.value, &[self.ctx, value]);
-                }
+                self.give(values);
                 let text = self.b.ins().iconst(I32, *text as i64);
                 if matches!(line, Do::Show(..)) {
                     self.b.ins().call(self.host.show, &[self.ctx, text]);
@@ -1133,6 +1183,21 @@ impl Writer<'_> {
                 }
             }
         }
+    }
+
+    /// Gives some values to the host. All are worked out first, because that can need the host too.
+    fn give(&mut self, values: &[Num]) {
+        let values: Vec<_> = values.iter().map(|n| self.num(n)).collect();
+        for value in values {
+            self.b.ins().call(self.host.value, &[self.ctx, value]);
+        }
+    }
+
+    fn found(&mut self, from: FuncRef, what: usize, values: &[Num]) -> Value {
+        self.give(values);
+        let what = self.b.ins().iconst(I32, what as i64);
+        let call = self.b.ins().call(from, &[self.ctx, what]);
+        self.b.inst_results(call)[0]
     }
 
     fn yes(&mut self, y: &Yes) -> Value {
@@ -1176,7 +1241,9 @@ impl Writer<'_> {
 
     fn num(&mut self, n: &Num) -> Value {
         match n {
-            Num::Const(n) => self.constant(*n),
+            Num::Const(n) | Num::Word(n) => self.constant(*n),
+            Num::Say(what, values) => self.found(self.host.say, *what, values),
+            Num::Host(what, values) => self.found(self.host.find, *what as usize, values),
             Num::Me(c) => self.b.use_var(find(&self.mine, *c)),
             Num::Local(i) => self.b.use_var(self.locals[*i]),
             Num::Other(c) => {

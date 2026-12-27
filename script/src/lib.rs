@@ -11,21 +11,29 @@ mod clips;
 mod compile;
 mod effects;
 mod corners;
+mod dialogs;
 mod grid;
 mod parts;
 mod patch;
 mod pieces;
 mod read;
 mod scene;
+mod states;
 mod tiles;
+mod widgets;
+mod words;
 
 pub use compile::{Ctx, Go, Host, Made, Parts, Program, Ray, Told, Wish};
 pub use effects::{Asked, Control, EFFECTS, EffectInfo, SCREEN, Shading, control_place, screen_word};
 pub use parts::{Part, check_name, parts, rename};
+pub use states::Rule;
+pub use dialogs::BERRIES as TALK_BERRIES;
 pub use pieces::alone;
 pub use read::{At, Glide, Sound, Tying};
 pub use grid::Grid;
 pub use scene::{Placed, Scene};
+pub use widgets::{Source, Tool, Widget};
+pub use words::{number_of, words_of};
 pub use tiles::{Cell, EMPTY, Group, MOST, Map, Tile, cells};
 
 /// Columns every berry has, in the same order as in the engine.
@@ -159,6 +167,8 @@ pub struct Words {
     pub values: Vec<usize>,
     /// Which of the values are the number of an [`Action`]. The name of its key is shown.
     pub names: Vec<usize>,
+    /// Which of the values are words themselves, see [`words_of`].
+    pub texts: Vec<usize>,
 }
 
 /// Something that the player does with a key, like `keys jump space w`. The key can be changed while playing.
@@ -261,10 +271,29 @@ pub struct KindInfo {
     pub chase: Option<usize>,
     /// True if it has words on it, which are its text blocks.
     pub label: bool,
+    /// What a menu is made of: a slider, a switch, a bar or a field to write in.
+    pub tool: Option<Tool>,
+    /// The same with all that belongs to it. Always there if `tool` is.
+    pub widget: Option<Widget>,
+    /// How round the corners of its square are.
+    pub round: Option<f32>,
+    /// It has no picture. The game draws it out of simple shapes.
+    pub drawn: bool,
+    /// It is not in the script: a berry of the box in which characters talk.
+    pub built_in: bool,
+    /// Its words go on in the next line when a line is longer than this.
+    pub wide: Option<f32>,
+    /// So many letters of its words come each second, one after the other. It also has the values shown
+    /// and ready.
+    pub letters: Option<f32>,
     /// Its animations made of single pictures.
     pub clips: Vec<Clip>,
     /// Its states. The value `state` counts through them.
     pub states: Vec<String>,
+    /// All ways from one state to another. Empty if the script changes the state itself.
+    pub rules: Vec<Rule>,
+    /// True if its states have lines of their own.
+    pub machine: bool,
     /// Can be chosen with keys or a gamepad, like in a menu.
     pub choice: bool,
     /// Goes on while the game is paused.
@@ -290,6 +319,8 @@ pub struct KindInfo {
     pub shader: Option<Shading>,
     /// Name and first value of every column, starting with x, y, z and angle.
     pub columns: Vec<(String, f32)>,
+    /// Columns that are words and not numbers. Their value is the number of the words, see [`words_of`].
+    pub texts: Vec<usize>,
 }
 
 /// Lamps shine on a picture from one side, as if it was not flat.
@@ -301,6 +332,11 @@ pub struct Relief {
 }
 
 impl KindInfo {
+    /// Is this column words and not a number?
+    pub fn is_text(&self, column: usize) -> bool {
+        self.texts.contains(&column)
+    }
+
     /// How far its feet are below its place, if it stands on the ground.
     pub fn foot(&self) -> Option<f32> {
         self.stands.map(|foot| if foot.is_nan() { self.size[1].abs() * 0.5 } else { foot })
@@ -386,14 +422,24 @@ impl Default for KindInfo {
             shader: None,
             chase: None,
             label: false,
+            tool: None,
+            widget: None,
+            round: None,
+            drawn: false,
+            built_in: false,
+            wide: None,
+            letters: None,
             clips: Vec::new(),
             states: Vec::new(),
+            rules: Vec::new(),
+            machine: false,
             choice: false,
             always: false,
             corner: None,
             glides: Vec::new(),
             skin: None,
             columns: Vec::new(),
+            texts: Vec::new(),
         }
     }
 }
@@ -411,6 +457,8 @@ pub enum Happens {
     Text,
     /// For each part of an endless world that comes near. The size is in [`GameInfo::area`].
     Area,
+    /// This step of a dialog, counted from 1.
+    Talk(usize),
 }
 
 /// What is tied to what, for each `tie` in a script. The kinds of both berries in its block come first.

@@ -243,6 +243,25 @@ impl Letters {
         letter
     }
 
+    /// How wide this is in the world when it is written.
+    pub fn seen_width(&self, view: View, text: &str, size: f32, font: Font) -> f32 {
+        let scale = view.window.x / view.width;
+        let wanted = size * scale;
+        if !(wanted.is_finite() && wanted >= 1.0) {
+            return 0.0;
+        }
+        let pixels = wanted.round().min(LARGEST);
+        let unit = if wanted > LARGEST { size / pixels } else { 1.0 / scale };
+        let mut before = None;
+        let mut width = 0.0;
+        for c in text.chars().filter(|c| !c.is_control()) {
+            let face = self.face(c, font);
+            width += before.and_then(|b| face.horizontal_kern(b, c, pixels)).unwrap_or(0.0) + face.metrics(c, pixels).advance_width;
+            before = Some(c);
+        }
+        width * unit
+    }
+
     /// Adds one sprite for each letter to `table`. Gives back how wide the text is in the world.
     pub fn write(&mut self, table: &mut Table, view: View, w: Writing) -> f32 {
         let scale = view.window.x / view.width;

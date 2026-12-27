@@ -9,7 +9,7 @@ mod book;
 mod canvas;
 mod code;
 mod cover;
-mod cursor;
+pub mod cursor;
 mod desk;
 mod draft;
 mod draw_page;

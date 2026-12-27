@@ -16,15 +16,16 @@ fn next(choices: &[Choice], from: usize, way: Vec2) -> Option<usize> {
     (0..choices.len()).filter_map(|i| Some((i, rate(i)?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|b| b.0)
 }
 
-/// `mouse` is set when the mouse moved: its place in the world, and on the screen. `eye` is where the camera is.
-pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[u8], mouse: Option<[Vec2; 2]>, eye: Vec2) {
+/// Without `sideways`, left and right are for something else, like a slider.
+/// Only kinds that are `mine` count. `mouse` is set when the mouse moved: its place in the world, and on the screen. `eye` is where the camera is.
+pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[u8], sideways: bool, mouse: Option<[Vec2; 2]>, eye: Vec2, mine: impl Fn(usize) -> bool) {
     if !program.kinds.iter().any(|k| k.choice) {
         return;
     }
     let column = |kind: usize, name: &str| program.kinds[kind].columns.iter().position(|c| c.0 == name);
     let mut choices: Vec<Choice> = Vec::new();
     let mut chosen = None;
-    for (i, info) in program.kinds.iter().enumerate().filter(|k| k.1.choice) {
+    for (i, info) in program.kinds.iter().enumerate().filter(|k| k.1.choice && mine(k.0)) {
         let table = berries.table(kinds[i]);
         let place = column(i, "chosen").expect("every choice has it");
         let wide = info.text.and_then(|_| column(i, "text wide"));
@@ -50,7 +51,7 @@ pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[
     let mut new = chosen.or_else(first).unwrap();
     for (key, way) in [("left", Vec2::NEG_X), ("right", Vec2::X), ("up", Vec2::Y), ("down", Vec2::NEG_Y)] {
         let key = KEYS.iter().position(|k| *k == key).unwrap() + KEYS.len();
-        if keys[key] != 0 {
+        if keys[key] != 0 && (sideways || way.x == 0.0) {
             new = next(&choices, new, way).unwrap_or(new);
         }
     }

@@ -7,7 +7,9 @@ use crate::monitor::Monitor;
 use crate::rewind::{Input, Tape};
 use crate::show::Show;
 use crate::why::Watch;
-use crate::world::{Pictures, Sheet, World};
+use crate::editor::cursor::{Board, Clipboard};
+use crate::world::widgets::disc;
+use crate::world::{Pictures, Sheet, Typed, World};
 use boltberry::*;
 use boltberry_script::{Happens, KEYS, KindInfo, Program};
 use std::path::PathBuf;
@@ -771,6 +773,7 @@ impl Game for Play {
             ball: engine.add_texture(size, size, &pixels, Filter::Smooth),
             square: engine.add_texture(1, 1, &[255; 4], Filter::Sharp),
             letters: engine.letters.texture(),
+            disc: { let (size, pixels) = disc(); engine.add_texture(size, size, &pixels, Filter::Smooth) },
             ..Pictures::default()
         };
         engine.auto_camera = false;
@@ -841,7 +844,30 @@ impl Play {
             mouse: engine.mouse(),
             wheel: engine.wheel(),
             ended: Vec::new(),
+            typed: self.typed(engine),
         }
+    }
+
+    /// What was written, if somebody writes into a field of the game.
+    fn typed(&self, engine: &Engine) -> Vec<Typed> {
+        if !self.world.as_ref().is_some_and(|w| w.is_typing(&engine.berries)) {
+            return Vec::new();
+        }
+        let ctrl = engine.key(Key::ControlLeft) || engine.key(Key::ControlRight);
+        let one = |p: &Press| match p.key {
+            _ if ctrl && p.letter == Some('v') => Clipboard.get().map(|text| Typed::Letters(text.replace(['\n', '\r', '\t'], " "))),
+            Some(Key::Backspace) => Some(Typed::Back),
+            Some(Key::Delete) => Some(Typed::Delete),
+            Some(Key::ArrowLeft) => Some(Typed::Left),
+            Some(Key::ArrowRight) => Some(Typed::Right),
+            Some(Key::Home) => Some(Typed::Home),
+            Some(Key::End) => Some(Typed::End),
+            Some(Key::Enter | Key::NumpadEnter) => Some(Typed::Done(true)),
+            Some(Key::Escape) => Some(Typed::Done(false)),
+            Some(Key::Tab) => Some(Typed::Next),
+            _ => (!p.text.is_empty()).then(|| Typed::Letters(p.text.clone())),
+        };
+        engine.presses().iter().filter_map(one).collect()
     }
 
     /// One frame with these keys. A frame that is not `live` was played before, so nothing is
@@ -853,6 +879,7 @@ impl Play {
         let world = self.world.as_mut().unwrap();
         world.point(input.window, input.mouse, input.wheel);
         world.ctx.host.keys = input.keys;
+        world.typed.clone_from(&input.typed);
         for (name, value) in PAD_VALUES.iter().zip(input.pad) {
             if let Some(place) = world.program().find(name) {
                 world.ctx.host.shared[place] = value;

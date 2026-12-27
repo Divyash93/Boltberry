@@ -1,0 +1,44 @@
+//! State machines, as they are written in scripts.
+
+use boltberry_script::{Happens, Program, Rule};
+
+fn wrong(lines: &str) -> String {
+    let game = format!("berry A\n{lines}");
+    Program::new(&[game]).err().unwrap_or_else(|| panic!("no mistake in {lines}")).message
+}
+
+#[test]
+fn states_become_one_block_and_know_their_ways() {
+    let game = "berry A\n  health = 3\n  state idle\n    go to run if key right\n  state run\n    health -= 1\n    every frame\n      x += 1\n    go to idle after 0.5 if not key right\n    end\n      y = 5\n\
+                  \x20 any state\n    go to dead if health < 1\n  state dead\n    remove me\n";
+    let p = Program::new(&[game]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(p.kinds[0].states, ["idle", "run", "dead"]);
+    let ways: Vec<_> = p.kinds[0].rules.iter().map(|r: &Rule| (r.at.line, r.from, r.to)).collect();
+    assert_eq!(ways, [(13, None, 2), (4, Some(0), 1), (9, Some(1), 0)]);
+    assert_eq!(p.blocks.iter().filter(|b| b.happens == Happens::Frame).count(), 1);
+    assert!(p.kinds[0].machine);
+    let old = Program::new(&["berry A\n  states idle run\n  every frame\n    state = run\n"]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!old.kinds[0].machine && !old.kinds[0].columns.iter().any(|c| c.0 == "state in"), "it costs nothing if it is not used");
+}
+
+#[test]
+fn a_berry_adds_to_the_states_of_its_piece() {
+    let game = "piece Walks\n  state idle\n    go to run if key right\n  state run\n    go to idle if not key right\nberry A\n  use Walks\n  state run\n    go to jump if key up\n  state jump\n    go to idle after 1\n";
+    let p = Program::new(&[game]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(p.kinds[0].states, ["idle", "run", "jump"]);
+    let ways: Vec<_> = p.kinds[0].rules.iter().map(|r| (r.from, r.to)).collect();
+    assert_eq!(ways, [(Some(0), 1), (Some(1), 2), (Some(1), 0), (Some(2), 0)], "what the berry says counts first");
+}
+
+#[test]
+fn mistakes_in_states_are_explained() {
+    let way = |way: &str| wrong(&format!("  state idle\n    {way}\n  state run\n    x = 1\n"));
+    assert!(way("go to rn if key right").contains("Did you mean \"run\"?"));
+    assert!(way("go to run").contains("Say when"));
+    assert!(way("every 2 seconds\n      x = 1").contains("go to idle after 2"));
+    assert!(way("every frame\n      go to jump").contains("no state called \"jump\""));
+    assert!(wrong("  any state\n    x = 1\n").contains("only ways to other states"));
+    assert!(wrong("  state\n").contains("needs a value"));
+    let game = Program::new(&["game\n  state idle\n    x = 1\n"]).err().unwrap();
+    assert!(game.message.contains("belong to a berry"));
+}

@@ -41,11 +41,16 @@ fn report(program: &Program, files: &Files) {
     println!("No mistakes found.\n");
     for block in &program.blocks {
         let who = block.kind.map_or("game", |k| &program.kinds[k].name);
+        // The box of a dialog is not in any file.
+        if files.texts.len() <= block.at.file {
+            continue;
+        }
         let line = files.texts[block.at.file].lines().nth(block.at.line - 1).unwrap_or("").trim();
         let how = match (block.kind, block.happens, block.wide) {
             (None, ..) => "once",
             (_, Happens::Touch(_), _) => "for each touch",
             (_, Happens::Text, _) => "for each text",
+            (_, Happens::Talk(_), _) => "for each answer",
             (_, _, true) => "4 berries at a time",
             _ => "1 berry at a time",
         };
