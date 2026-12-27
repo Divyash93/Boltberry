@@ -13,6 +13,7 @@ mod cursor;
 mod desk;
 mod draft;
 mod draw_page;
+mod drawer;
 mod export;
 mod held;
 mod home;
@@ -175,9 +176,20 @@ pub struct Editor {
     desk: desk::Desk,
     /// Only the middle is shown.
     alone: bool,
+    unsaved_desk: bool,
     picker: desk::Picker,
     pointer: Pointer,
     listens: bool,
+    /// The last sound that was listened to.
+    heard: String,
+    /// What is looked for in the files, a file that the mouse holds, and files that are being
+    /// chosen in a window.
+    find_file: String,
+    carry: Option<drawer::Carry>,
+    picks: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// Why the game stopped, the newest first, and if the mistake in the script was put away.
+    problems: Vec<String>,
+    mistake_seen: bool,
     clock: f32,
     /// Seconds since the last frame.
     passed: f32,
@@ -262,9 +274,16 @@ impl Editor {
             wanted: Vec::new(),
             desk: desk::Desk::load(),
             alone: false,
+            unsaved_desk: false,
             picker: Default::default(),
             pointer: Pointer::Default,
             listens: false,
+            heard: String::new(),
+            find_file: String::new(),
+            carry: None,
+            picks: None,
+            problems: Vec::new(),
+            mistake_seen: false,
             clock: 0.0,
             passed: 0.0,
             message: String::new(),
@@ -314,6 +333,8 @@ impl Editor {
         (self.selected, self.about, self.brush) = (Vec::new(), None, None);
         (self.look, self.closer) = (Vec2::ZERO, 1.0);
         self.find.clear();
+        self.find_file.clear();
+        self.problems.clear();
         self.hidden.clear();
         (self.code, self.thumbs) = (Code::default(), HashMap::new());
         self.painter = Painter::default();
@@ -836,6 +857,13 @@ impl Editor {
                 self.later(move |e, g| e.undo(g, back));
             }
         }
+        let r = Rect::new(wide - 31.0, Y, 24.0, HIGH);
+        if self.ui.over(r) {
+            self.hint = if self.alone { "Show the sides again (Tab)" } else { "Hide both sides, for more room (Tab)" }.into();
+        }
+        if self.ui.sign_button(r, Some(Sign::Sides), "", if self.alone { Style::On } else { Style::Ghost }) {
+            self.alone = !self.alone;
+        }
     }
 
     /// The line at the bottom: what just happened, or what can be done now.
@@ -844,6 +872,7 @@ impl Editor {
         self.ui.rect(Rect::new(0.0, size.y - BAR, size.x, BAR), PANEL);
         self.ui.rect(Rect::new(0.0, size.y - BAR, size.x, 1.0), LINE);
         let y = size.y - BAR * 0.5;
+        let from = if self.page == Page::Scene { self.low_tabs() + 8.0 } else { GAP };
         let code = self.scene.by_code;
         let many = self.selected.len();
         let hint = match (self.page, &self.brush) {
@@ -870,36 +899,32 @@ impl Editor {
             _ => "Ctrl+click or drag a box: choose many     Wheel: zoom     Right drag: look around     F5: play, then F6: go back in time",
         };
         let help_wide = self.ui.width(help, SMALL);
-        let room = size.x - GAP * 2.0;
+        let room = size.x - GAP - from;
         let hint = self.ui.fit(&hint, SMALL, room);
-        self.ui.text(&hint, GAP, y, SMALL, TEXT, Align::Left);
+        self.ui.text(&hint, from, y, SMALL, TEXT, Align::Left);
         if self.ui.width(&hint, SMALL) + help_wide + 40.0 < room {
             self.ui.text(help, size.x - GAP, y, SMALL, FAINT, Align::Right);
         }
     }
 
-    /// The mistake in the scripts, over the work area.
+    /// The mistake, over the script.
     fn mistake_box(&mut self, area: Rect) {
         let Some(broken) = &self.broken else { return };
         let lines: Vec<String> = broken.message.lines().filter(|l| !l.trim().is_empty()).map(Into::into).collect();
-        let place = broken.place.clone();
-        let button = place.is_some() && self.page != Page::Script;
         let r = Rect::new(area.at.x + 8.0, area.at.y + 8.0, area.size.x - 16.0, broken_high(broken) - 12.0);
         self.ui.round(r, RED, ROUND + 1.0);
         for (i, line) in lines.iter().enumerate() {
-            let line = self.ui.fit(line, SMALL, r.size.x - if button { 140.0 } else { 24.0 });
+            let line = self.ui.fit(line, SMALL, r.size.x - 24.0);
             self.ui.text(&line, r.at.x + 12.0, r.at.y + 17.0 + i as f32 * 16.0, SMALL, TEXT, Align::Left);
-        }
-        if let (true, Some((path, line))) = (button, place)
-            && self.ui.button(Rect::new(r.end().x - 82.0, r.at.y + 8.0, 74.0, 19.0), "Show me", Style::Plain)
-        {
-            self.later(move |e, _| e.open_script(path, line));
         }
     }
 
     fn script_page(&mut self) {
         let size = self.ui.size;
         let high = size.y - TOP - BAR;
+        if self.alone {
+            return self.code_area(Rect::new(0.0, TOP, size.x, high));
+        }
         // The files.
         let side = Rect::new(0.0, TOP, self.side(), high);
         self.ui.rect(side, PANEL);
@@ -995,6 +1020,11 @@ impl Editor {
                 self.ui.presses.clear();
                 self.undo(engine, z && !shift);
             }
+            // Tab shows only the middle.
+            let tab = engine.key_pressed(Key::Tab) && self.ui.focus.is_none() && !ctrl && !self.ui.held.alt;
+            if tab && self.page != Page::Script {
+                self.alone = !self.alone;
+            }
             if pressed('s') {
                 self.save_rig();
                 self.save();
@@ -1033,6 +1063,7 @@ impl Game for Editor {
             } else if let Some(problem) = self.play.frame(engine, dt) {
                 self.stop_playing(engine);
                 self.message = problem.lines().next().unwrap_or("").into();
+                self.add_problem(&problem);
             } else {
                 if self.play.holds() {
                     self.held_page(engine, dt);
@@ -1103,6 +1134,7 @@ impl Game for Editor {
                 self.take_file(engine, &file);
             }
             let page = self.page;
+            self.edges();
             match page {
                 Page::Home => {
                     self.home.take_covers(engine);
@@ -1112,8 +1144,8 @@ impl Game for Editor {
                     // The right side first: clicking anywhere else finishes its fields.
                     self.panel();
                     self.berry_list();
+                    self.drawer(engine);
                     self.tool_row();
-                    self.mistake_box(self.work_area());
                 }
                 Page::Script => self.script_page(),
                 Page::Bones => self.rig_page(),

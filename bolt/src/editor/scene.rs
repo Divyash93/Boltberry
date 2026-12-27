@@ -161,7 +161,7 @@ const COLLIDER: Color = [124, 154, 42, 255];
 
 impl Editor {
     pub fn work_area(&self) -> Rect {
-        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR);
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + self.low());
         Rect { at: Vec2::new(self.side(), TOP), size: size.max(Vec2::splat(40.0)) }
     }
 
@@ -217,7 +217,7 @@ impl Editor {
         self.selected = all;
     }
 
-    fn place_new(&mut self, engine: &mut Engine, name: &str, at: Vec2) {
+    pub(super) fn place_new(&mut self, engine: &mut Engine, name: &str, at: Vec2) {
         let message = format!("make {name} at {}, {}", number_text(at.x), number_text(at.y));
         if self.apply(engine, "", &message, false, |d| d.place(name, at.x, at.y)) {
             // The new one is the last of all that are placed.

@@ -2,24 +2,29 @@
 //! of the right side that all pages share.
 
 use super::panel::{COLORS, Flow, ROW};
+use super::drawer::{TABS, Tab};
 use super::*;
 
 /// How narrow and how wide the sides can be.
 const SIDES: [f32; 2] = [130.0, 340.0];
 const PANELS: [f32; 2] = [212.0, 440.0];
+const LOWS: [f32; 2] = [96.0, 420.0];
 
 /// What stays the same when the editor is closed and opened again.
 #[derive(Debug, PartialEq)]
 pub struct Desk {
     pub side: f32,
     pub wide: f32,
+    /// How high the part at the bottom of the scene is, and what it shows.
+    pub low: f32,
+    pub tab: Option<Tab>,
     /// Parts that were opened or folded by hand.
     pub folds: HashMap<String, bool>,
 }
 
 impl Default for Desk {
     fn default() -> Self {
-        Self { side: 150.0, wide: 236.0, folds: HashMap::new() }
+        Self { side: 150.0, wide: 236.0, low: 124.0, tab: Some(Tab::Files), folds: HashMap::new() }
     }
 }
 
@@ -33,6 +38,8 @@ impl Desk {
             match word {
                 "left" => desk.side = size(SIDES, desk.side),
                 "right" => desk.wide = size(PANELS, desk.wide),
+                "low" => desk.low = size(LOWS, desk.low),
+                "bottom" => desk.tab = TABS.iter().find(|t| t.2 == rest).map(|t| t.0),
                 "open" => drop(desk.folds.insert(rest.into(), true)),
                 "folded" => drop(desk.folds.insert(rest.into(), false)),
                 _ => {}
@@ -44,7 +51,8 @@ impl Desk {
     pub fn text(&self) -> String {
         let mut folds: Vec<String> = self.folds.iter().map(|(name, open)| format!("{} {name}\n", if *open { "open" } else { "folded" })).collect();
         folds.sort();
-        format!("left {}\nright {}\n{}", self.side, self.wide, folds.concat())
+        let tab = TABS.iter().find(|t| Some(t.0) == self.tab).map_or("nothing", |t| t.2);
+        format!("left {}\nright {}\nlow {}\nbottom {tab}\n{}", self.side, self.wide, self.low, folds.concat())
     }
 
     fn file() -> Option<PathBuf> {
@@ -137,6 +145,41 @@ impl Picker {
 }
 
 impl Editor {
+    /// The edges of the sides can be moved.
+    pub(super) fn edges(&mut self) {
+        if self.page == Page::Home || self.alone && self.low() == 0.0 {
+            return;
+        }
+        let (size, before) = (self.ui.size, [self.desk.side, self.desk.wide, self.desk.low]);
+        let high = size.y - TOP - BAR;
+        let (left, right) = (self.side(), size.x - self.wide());
+        if !self.alone {
+            if let Some(x) = self.ui.edge("left side", Rect::new(left - 3.0, TOP, 5.0, high), true) {
+                self.desk.side = x.round().clamp(SIDES[0], SIDES[1]);
+            }
+            // The words on the right of the script are as wide as the left side.
+            if self.page != Page::Script
+                && let Some(x) = self.ui.edge("right side", Rect::new(right - 2.0, TOP, 5.0, high), true)
+            {
+                self.desk.wide = (size.x - x).round().clamp(PANELS[0], PANELS[1]);
+            }
+        }
+        let low = self.low();
+        if self.page == Page::Scene && low > 0.0 {
+            let r = Rect::new(left + 3.0, size.y - BAR - low - 2.0, right - left - 6.0, 5.0);
+            if let Some(y) = self.ui.edge("low side", r, false) {
+                self.desk.low = (size.y - BAR - y).round().clamp(LOWS[0], LOWS[1]);
+            }
+        }
+        if before != [self.desk.side, self.desk.wide, self.desk.low] {
+            self.unsaved_desk = true;
+        }
+        if self.unsaved_desk && !self.ui.down {
+            self.unsaved_desk = false;
+            self.desk.save();
+        }
+    }
+
     /// How wide the left and the right side are. 0 while they are hidden.
     pub(super) fn side(&self) -> f32 {
         if self.alone { 0.0 } else { self.desk.side }
@@ -325,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_desk_stays_as_it_was() {
-        let mut desk = Desk { side: 180.0, wide: 300.0, ..Desk::default() };
+        let mut desk = Desk { side: 180.0, wide: 300.0, low: 200.0, tab: None, ..Desk::default() };
         desk.folds.insert("Screen effects".into(), true);
         desk.folds.insert("World".into(), false);
         assert_eq!(Desk::read(&desk.text()), desk);

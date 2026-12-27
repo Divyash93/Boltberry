@@ -412,6 +412,9 @@ impl Editor {
 
     /// The list on the left: examples, and all blocks.
     fn block_list(&mut self) {
+        if self.alone {
+            return;
+        }
         let side = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(side, PANEL);
         self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, side.size.y), LINE);
@@ -733,6 +736,9 @@ impl Editor {
 
     /// The right side: how it looks, and more about the chosen block.
     fn shader_side(&mut self) {
+        if self.alone {
+            return;
+        }
         let size = self.ui.size;
         let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);

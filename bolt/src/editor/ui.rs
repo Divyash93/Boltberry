@@ -460,11 +460,6 @@ impl Ui {
         }
     }
 
-    /// Is something held with the mouse, like a slider?
-    pub fn holds(&self) -> bool {
-        self.hold.is_some() || self.pull.is_some()
-    }
-
     /// Lights this up for a moment when it is shown next.
     pub fn light_up(&mut self, name: &str) {
         self.flash = Some((name.into(), self.time + 1.6));

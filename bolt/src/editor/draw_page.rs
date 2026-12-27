@@ -302,6 +302,7 @@ impl Editor {
     }
 
     fn new_form(&mut self) {
+        self.alone = false;
         // The colour that it had until now is good to begin with.
         let color = self.drawn_kind().map_or([255; 4], |k| k.color);
         let d = &mut self.draw;
@@ -750,6 +751,9 @@ impl Editor {
 
     /// The left side: tools and colours.
     fn draw_tools(&mut self) {
+        if self.alone {
+            return;
+        }
         let side = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(side, PANEL);
         self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, side.size.y), LINE);
@@ -855,6 +859,9 @@ impl Editor {
 
     /// The right side: preview, picture, frames and clips.
     fn draw_panel(&mut self) {
+        if self.alone {
+            return;
+        }
         let size = self.ui.size;
         let side = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(side, PANEL);

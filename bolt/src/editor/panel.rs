@@ -134,6 +134,9 @@ fn step_of(value: f32) -> f32 {
 impl Editor {
     pub(super) fn panel(&mut self) {
         let size = self.ui.size;
+        if self.alone {
+            return;
+        }
         let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
@@ -1093,7 +1096,7 @@ impl Editor {
                 let message = if mine { format!("No music when {when} starts") } else { format!("{song} plays when {when} starts") };
                 self.change("", message, move |d| d.music((!mine).then_some(&song)));
             }
-            let (sign, word) = if self.listens { (Sign::Stop, "Stop") } else { (Sign::Play, "Listen") };
+            let (sign, word) = if self.listens && self.heard == song { (Sign::Stop, "Stop") } else { (Sign::Play, "Listen") };
             if self.ui.sign_button(listen, Some(sign), word, Style::Plain) {
                 self.later(move |e, g| e.listen(g, &song));
             }
@@ -1213,10 +1216,14 @@ impl Editor {
         }
     }
 
-    fn listen(&mut self, engine: &mut Engine, song: &str) {
+    pub(super) fn listen(&mut self, engine: &mut Engine, song: &str) {
         if self.listens {
-            return self.quiet(engine);
+            self.quiet(engine);
+            if self.heard == song {
+                return;
+            }
         }
+        self.heard = song.into();
         match std::fs::read(self.folder().join(song)).map_err(|e| e.to_string()).and_then(Song::new) {
             Ok(song) => {
                 engine.speaker.play_music(&song, 1.0);

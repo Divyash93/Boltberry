@@ -129,8 +129,9 @@ fn cross(ui: &mut Ui, r: Rect, name: &str) -> bool {
 }
 
 impl RigPage {
-    pub fn file(&self) -> &Path {
-        &self.rig.path
+    pub fn choose_animation(&mut self, name: String) {
+        (self.moves, self.animation, self.time, self.key) = (true, Some(name), 0.0, None);
+        self.show();
     }
 
     fn at(&self) -> Option<(&str, f32)> {
@@ -345,6 +346,9 @@ impl Editor {
     // ---- left side
 
     fn rig_list(&mut self) {
+        if self.alone {
+            return;
+        }
         let Some(page) = &self.rig else { return };
         let r = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
@@ -418,6 +422,9 @@ impl Editor {
     // ---- right side
 
     fn rig_panel(&mut self) {
+        if self.alone {
+            return;
+        }
         let size = self.ui.size;
         let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);

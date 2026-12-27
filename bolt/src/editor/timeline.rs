@@ -522,6 +522,15 @@ impl Editor {
         });
     }
 
+    /// Shows this animation, on the page that is open.
+    pub(super) fn show_animation(&mut self, name: String) {
+        if let (Page::Bones, Some(p)) = (self.page, &mut self.rig) {
+            p.choose_animation(name);
+        } else if self.draw.clips.iter().any(|c| c.name == name) {
+            self.draw.time = Timeline { name: Some(name), ..Timeline::default() };
+        }
+    }
+
     /// The list of clips on the right side.
     pub(super) fn clips_part(&mut self, f: &mut Flow) {
         f.title(&mut self.ui, Sign::Video, "Clips");
