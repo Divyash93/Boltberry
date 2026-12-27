@@ -221,7 +221,7 @@ To read them, start the game with the word <code>licences</code>, or click Licen
 
 # The first table of the README is long, so it is shown in groups. Every row must have a place.
 GROUPS = [
-    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`frames 6`", "`pixels sharp`", '`text "Score', "`bones ", "`video "]),
+    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
     ("When things happen", ["`start`", "`every frame`", "`touch Coin`", "`if`", "`make Coin", "`remove me`"]),
     ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`random(", "`ray(", "`# words`"]),
     ("Keys and gamepad", ["`key left`", "`stick.x`"]),
@@ -257,7 +257,7 @@ belong together start further to the right.</p>
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
     from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Your own shaders",
-                   "Levels, and saving", "Menus and pause", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
+                   "Levels, and saving", "Menus and pause", "Keys that the player can change", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
     for title in from_readme:
         side.append(title)
         text = part(title)
@@ -294,7 +294,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "Standing, corners, fonts and keys", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -323,6 +323,19 @@ Very big games keep less than a minute.</p>
 <p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
 Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+
+{h2("Standing, corners, fonts and keys")}
+{picture("small", "Yellow players in front of and behind trees, a title with rainbow colours, and a box with clean corners", "Who is lower is in front. The title has a shader, and the box keeps its corners.")}
+<ul>
+<li><strong>Stands</strong>: a player can be behind one tree and in front of another. Choose it under "Add something" for the player and for the trees.</li>
+<li><strong>Corners</strong>: a small picture becomes a box or button of any size, and its corners stay clean.</li>
+<li><strong>Font</strong>: drop a .ttf or .otf file into the window. Then choose it for one text, or in Game settings for all.</li>
+<li><strong>Shader</strong>: texts can have one too, for outlines, rainbow colours or waves.</li>
+<li><strong>Keys</strong>: give them a name in Game settings. With <code>ask key jump</code> the player chooses another one, and it is still there next time.
+<code>rumble</code> shakes the gamepad.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Rumble has not been tried with a real gamepad yet.</p>
+{more("Berries and looks")}{more("Keys that the player can change", "Keys")}
 
 {h2(side[0])}
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>
@@ -471,8 +484,7 @@ def future():
 {h2("Better 2D games")}
 <ul>
 <li>Shadows.</li>
-<li>A player that can be behind one tree and in front of another.</li>
-<li>Shaders for texts.</li>
+<li>Normal maps, water and trails.</li>
 <li>Motors in hinges, and ropes that you can see and that break.</li>
 </ul>
 

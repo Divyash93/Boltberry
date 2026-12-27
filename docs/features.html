@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -42,6 +42,19 @@ Very big games keep less than a minute.</p>
 <p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
 Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+
+<h2 id="standing-corners-fonts-and-keys">Standing, corners, fonts and keys</h2>
+<figure><a href="pics/small.webp"><img src="pics/small.webp" width="1600" height="841" alt="Yellow players in front of and behind trees, a title with rainbow colours, and a box with clean corners" loading=lazy></a><figcaption>Who is lower is in front. The title has a shader, and the box keeps its corners.</figcaption></figure>
+<ul>
+<li><strong>Stands</strong>: a player can be behind one tree and in front of another. Choose it under "Add something" for the player and for the trees.</li>
+<li><strong>Corners</strong>: a small picture becomes a box or button of any size, and its corners stay clean.</li>
+<li><strong>Font</strong>: drop a .ttf or .otf file into the window. Then choose it for one text, or in Game settings for all.</li>
+<li><strong>Shader</strong>: texts can have one too, for outlines, rainbow colours or waves.</li>
+<li><strong>Keys</strong>: give them a name in Game settings. With <code>ask key jump</code> the player chooses another one, and it is still there next time.
+<code>rumble</code> shakes the gamepad.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Rumble has not been tried with a real gamepad yet.</p>
+<p><a href="script.html#berries-and-looks">The commands</a></p><p><a href="script.html#keys-that-the-player-can-change">Keys</a></p>
 
 <h2 id="scene-and-pieces">Scene and pieces</h2>
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>

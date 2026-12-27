@@ -204,6 +204,8 @@ Good to know:
   brush, a rectangle or fill. One stroke is one step for Ctrl+Z.
 - **Pieces**: what many berries share. Make one at the bottom left, or make one out of a berry on the
   right side. Then click it in every berry that should use it.
+- **Keys and fonts**: in "Game settings" you give keys a name, like jump, and choose the font of all texts.
+  Drop a .ttf or .otf file into the window first.
 - **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
   shader. Your own particles are in "Game settings".
 - **Screen effects**: in "Game settings", in groups that open: Light, Bloom, Color, Details, Vignette, Round
@@ -265,11 +267,14 @@ x 0, y 0, and y goes up. Lines that belong together start further to the right.
 | `picture ball`, `color 255 205 60`, `size 32`, `layer 2` | How it looks, and what is in front. `picture square` works too |
 | `reach 14`, `box 40 60`, `capsule 30 60` | The shape that touches others: a circle, a box or a capsule. See "Walls and physics" |
 | `picture "coin.png"` | Your own picture from the game folder. Leave out `size` to use its real size. `size 48` makes the longer side 48, and `size 60 20` stretches it. `color` tints it |
+| `stands` | Whoever is lower on the screen is in front, so a player can walk behind one tree and in front of another. Write it in every berry that should take part. The feet are at its lower edge. `stands 20` puts them 20 below its middle |
+| `corners 12` | For boxes and buttons: the corners of the picture keep their size, and only the middle is stretched. `corners 4 to 12` shows 4 pixels of the picture 12 big, and `corners 12 20` is for corners that are not square |
 | `frames 6` | An animation: the picture has 6 frames side by side. `frames 6 4` has 4 lines of them. Then you can also change `animate = 10` (frames per second), `frame`, `row` (which line) and `flip = 1` (look the other way) |
 | `pixels sharp` | Under `game`: keeps pixel art sharp instead of smooth |
 | `bones "hero.ost"` | A character that moves with bones, made in the editor (see "Characters with bones"), with [Osteon 2D](https://github.com/Divyash93/Osteon2D/releases/latest) (free) or exported as Spine JSON. `animate "walk"` plays an animation again and again, `animate "jump" once` plays it one time and then goes back. `busy` is 1 as long as that takes. `flip = 1` looks the other way, `animate = 2` is twice as fast, and `skin "red"` chooses the clothes |
 | `video "intro.mp4"` | A berry that shows a video, with its sound. `loop = 1` plays it again and again, `playing = 0` stops it for a while, `volume = 0.5` makes it quieter, and `ended` is 1 when it is over |
 | `text "Score {score}"` | A berry that is a text instead of a picture. `{ }` always shows the newest value. `size 32` is its height, and `align left` or `align right` choose which end is at `x` |
+| `font "round.ttf"` | The letters of this text, from a .ttf or .otf file in the game folder. Under `game` it is for all texts. If a letter is missing in it, the built in font helps out |
 | `speed = 5` | A value that every berry of this kind has. All have `x`, `y` and `angle` (in degrees) |
 | `start` | Runs once, for the game or for each new berry |
 | `every frame`, `every 0.5 seconds` | Runs again and again |
@@ -529,6 +534,10 @@ the whole screen. This is the whole file:
         return picture(in.uv + vec2(wave, 0.0)) * in.color;
     }
 
+In a berry with a `text`, every letter gets the shader for itself: `in.uv` goes across one letter, and `in.place`
+is its place in the world, for something that goes through the whole word. There is some empty room around
+each letter for outlines and glow.
+
 `shader "wave.wgsl" power` also gives it the value `power`, as `in.own.x`. Up to 4 values work. Save the
 file while the game runs, and it changes at once. With a mistake in it the old one stays, and you read
 in which line it is. Everything a shader knows and can use is at the top of `engine/src/shaders.rs`.
@@ -596,6 +605,41 @@ Berries that the game's own `start` makes stay in every level. All others go whe
 | `paused = 1` | Everything stops, until `paused = 0`. The `game` part goes on |
 | `always` | This berry goes on in a pause, like a menu |
 | `fixed top left` | Like `fixed`, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle |
+
+### Keys that the player can change
+
+Give a key a name under `game`, and the player can choose another one while playing:
+
+    game
+      keys jump space w padA
+
+    berry Player
+      physics
+
+      every frame
+        if pressed jump
+          vy = 500
+
+    berry JumpButton
+      picture square
+      size 260 50
+      choice
+      label "Jump: {key jump}"
+
+      every frame
+        if clicked
+          ask key jump
+
+| Write | What it does |
+|---|---|
+| `keys jump space w padA` | All these keys and buttons mean `jump` |
+| `key jump`, `pressed jump` | Is one of them down? Did it go down just now? |
+| `ask key jump` | The next key or button is the new one. Escape stops it. A gamepad button only takes the place of the gamepad buttons, and a key only that of the keys |
+| `reset keys` | All of them are again as in the script |
+| `text "Press {key jump}"` | Shows the name of the key, or of the button while the player uses a gamepad. It is `...` while the game waits for a new one |
+| `rumble`, `rumble 0.8 for 0.3 seconds` | The gamepad shakes: how strongly, from 0 to 1, and how long. Nothing happens without a gamepad that can do it |
+
+What the player chose is kept when the game is closed.
 
 ### Smooth moves, animations and states
 
@@ -738,9 +782,7 @@ What professional 2D engines have and Boltberry does not have yet:
 
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
-- **Looks**: shadows, shaders for texts.
-  See-through kinds are layered as a whole, so a player can not yet be behind one tree and in front
-  of another.
+- **Looks**: shadows, normal maps, water and trails.
 - **Playing**: touch screens, games for several players over the internet.
 - **Making games**: games for phones, the web, Mac and Linux.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
