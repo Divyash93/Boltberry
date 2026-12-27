@@ -11,12 +11,14 @@ const WORK: u32 = 20_000;
 /// The world of a game without a `world` line grows in steps of this size.
 const STEP: f32 = 512.0;
 
+#[derive(Clone)]
 struct Wall {
     kind: KindId,
     half: Vec2,
 }
 
 /// One kind of berry that chases another kind.
+#[derive(Clone)]
 pub struct Chase {
     who: KindId,
     target: KindId,
@@ -69,6 +71,11 @@ pub fn find(program: &Program, kinds: &[KindId]) -> Vec<Chase> {
 }
 
 impl Chase {
+    /// About how many bytes this needs.
+    pub fn weight(&self) -> usize {
+        self.blocked.len() * 40
+    }
+
     pub fn step(&mut self, berries: &mut Berries, dt: f32) {
         if berries.table(self.who).is_empty() {
             return;

@@ -25,6 +25,9 @@ pub struct Sight {
     /// Makes everything ready for lights and for screen effects before they are used, so the
     /// first explosion does not make the game stop for a moment.
     pub expect: [bool; 2],
+    /// This kind and all that were added after it are drawn over everything else, and nothing on
+    /// the screen changes them: no dark, no fading and no shader.
+    pub over: Option<KindId>,
 }
 
 /// Screen colours to amounts of light, the same as in the shaders.

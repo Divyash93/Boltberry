@@ -4,16 +4,47 @@ use crate::actors::Puppet;
 use crate::cinema::{Cinema, paint};
 use crate::files::{Album, Film, Files, Loaded, Rig, Stamp};
 use crate::monitor::Monitor;
+use crate::rewind::{Input, Tape};
 use crate::show::Show;
 use crate::world::{Pictures, Sheet, World};
 use boltberry::*;
-use boltberry_script::KEYS;
+use boltberry_script::{Happens, KEYS, Program};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Seconds between looks at the files.
 pub const LOOK_AGAIN: f32 = 0.2;
+
+/// How long the editor may stand still to find out what comes after a change of the script.
+const LOOK_AHEAD: Duration = Duration::from_millis(500);
+
+/// A script and everything it needs. A game that is changed while it runs has several, one after
+/// the other.
+pub struct Version {
+    pub program: Rc<Program>,
+    clips: Vec<Clip>,
+    songs: Vec<Song>,
+    pictures: Vec<Arc<Frames>>,
+    rigs: Vec<Arc<Rig>>,
+    films: Vec<Arc<Film>>,
+    shaders: Vec<String>,
+}
+
+impl From<Loaded> for Version {
+    fn from(l: Loaded) -> Self {
+        let Loaded { program, clips, songs, pictures, rigs, films, shaders } = l;
+        Self { program: program.into(), clips, songs, pictures, rigs, films, shaders }
+    }
+}
+
+/// Without any files.
+#[cfg(test)]
+pub fn version(program: Rc<Program>) -> Rc<Version> {
+    let (clips, songs, pictures, rigs, films, shaders) = Default::default();
+    Rc::new(Version { program, clips, songs, pictures, rigs, films, shaders })
+}
 
 pub struct Play {
     pub place: PathBuf,
@@ -47,6 +78,20 @@ pub struct Play {
     keep_again: f32,
     /// Only for finished games: the file for saved values, and where to put what went wrong.
     pub finished: Option<(Option<PathBuf>, Arc<Mutex<Option<String>>>)>,
+    /// The script that is played now, and the newest one. They are not the same when the time went
+    /// back to before a change.
+    version: Option<Rc<Version>>,
+    newest: Option<Rc<Version>>,
+    /// What happened so far, if the time can go back.
+    tape: Option<Tape>,
+    /// What is on the screen was drawn once more, so the game is not exactly like it was.
+    drawn: bool,
+    /// The recorded frames are played again, and the time that is left of the last picture.
+    watching: Option<f32>,
+    /// How big the window was when a held game was drawn.
+    shown_size: Vec2,
+    /// Grows whenever all tables of the engine were made again.
+    pub made: u32,
     /// True until the mouse is let go. The click on "Play" is not a click in the game.
     mouse_waits: bool,
 }
@@ -77,6 +122,13 @@ impl Play {
             kept: String::new(),
             keep_again: 1.0,
             finished: None,
+            version: None,
+            newest: None,
+            tape: None,
+            drawn: false,
+            watching: None,
+            shown_size: Vec2::ZERO,
+            made: 0,
             mouse_waits: true,
         }
     }
@@ -98,14 +150,17 @@ impl Play {
     }
 
     /// Starts a game from the beginning.
-    pub fn begin(&mut self, engine: &mut Engine, mut loaded: Loaded) {
+    pub fn begin(&mut self, engine: &mut Engine, loaded: Loaded) {
         let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         let random = time.map_or(1, |t| t.subsec_nanos());
-        self.use_files(engine, &mut loaded);
+        let version = Rc::new(Version::from(loaded));
+        self.use_files(engine, &version);
         self.monitor.forget();
-        self.monitor.held = false;
+        (self.monitor.held, self.monitor.quiet) = (false, false);
+        (self.tape, self.watching, self.drawn) = (None, None, false);
+        self.made += 1;
         engine.berries = Berries::default();
-        let mut world = World::new(loaded.program, &mut engine.berries, &self.pictures, random);
+        let mut world = World::new(version.program.clone(), &mut engine.berries, &self.pictures, random);
         if !world.program().saved.is_empty() {
             world.use_saved(&std::fs::read_to_string(self.keep_file()).unwrap_or_default());
         }
@@ -115,8 +170,15 @@ impl Play {
         self.mouse_waits = true;
         self.mistake = None;
         self.show.begin(engine);
-        self.use_settings(engine);
-        self.use_eye(engine, loaded.shaders);
+        self.use_version(engine, &version);
+        self.newest = Some(version);
+    }
+
+    /// From now on, the time of this game can go back. Call it after [`Play::begin`].
+    pub fn record(&mut self) {
+        let version = self.newest.as_ref().expect("a game was started");
+        self.tape = Some(Tape::new(hero(&version.program)));
+        self.monitor.quiet = true;
     }
 
     /// Where the values stand that the game saves.
@@ -171,7 +233,7 @@ impl Play {
     }
 
     /// Gives the engine all pictures and sounds of the game.
-    fn use_files(&mut self, engine: &mut Engine, loaded: &mut Loaded) {
+    fn use_files(&mut self, engine: &mut Engine, loaded: &Version) {
         let filter = if loaded.program.game.sharp { Filter::Sharp } else { Filter::Smooth };
         for (i, new) in loaded.pictures.iter().enumerate() {
             let known = self.on_card.get(i);
@@ -221,10 +283,16 @@ impl Play {
             if i < self.films_on_card.len() { self.films_on_card[i] = (film.clone(), id) } else { self.films_on_card.push((film.clone(), id)) }
         }
         self.pictures.videos = self.films_on_card.iter().map(|f| f.1).collect();
-        self.songs = std::mem::take(&mut loaded.songs);
-        let clips = std::mem::take(&mut loaded.clips);
+        self.songs = loaded.songs.clone();
         engine.speaker.forget_all();
-        self.sounds = clips.into_iter().map(|clip| engine.speaker.add(clip)).collect();
+        self.sounds = loaded.clips.iter().map(|clip| engine.speaker.add(clip.clone())).collect();
+    }
+
+    /// After the world has another program.
+    fn use_version(&mut self, engine: &mut Engine, version: &Rc<Version>) {
+        self.version = Some(version.clone());
+        self.use_settings(engine);
+        self.use_eye(engine, version.shaders.clone());
     }
 
     /// Tells the engine about effects and shaders.
@@ -259,16 +327,8 @@ impl Play {
             return;
         }
         match self.read_files() {
-            Ok((_, mut loaded)) => {
-                self.use_files(engine, &mut loaded);
-                let world = self.world.as_mut().unwrap();
-                self.monitor.forget();
-                world.replace(loaded.program, &mut engine.berries, &self.pictures);
-                let old = std::mem::replace(&mut self.cinema, Cinema::new(world, &self.films_on_card));
-                self.cinema.go_on_from(old);
-                self.use_settings(engine);
-                self.mistake = None;
-                self.use_eye(engine, loaded.shaders);
+            Ok((_, loaded)) => {
+                self.change(engine, loaded);
                 println!("Changed.");
             }
             Err(e) => {
@@ -276,6 +336,304 @@ impl Play {
                 self.mistake = e.lines().next().map(Into::into);
             }
         }
+    }
+}
+
+/// The kind whose way is shown when the time goes back: what the camera follows, or what walks.
+fn hero(program: &Program) -> Option<String> {
+    let runs = |i: usize| program.blocks.iter().any(|b| b.kind == Some(i) && b.happens == Happens::Frame && !b.changes_me.is_empty());
+    let walks = |i: &usize| program.kinds[*i].text.is_none() && !program.kinds[*i].fixed && runs(*i);
+    let all = 0..program.kinds.len();
+    let physics = |i: &usize| program.kinds[*i].body == boltberry_script::Body::Physics;
+    let found = program.game.camera.or_else(|| all.clone().filter(physics).find(walks)).or_else(|| all.clone().find(walks));
+    found.map(|i| program.kinds[i].name.clone())
+}
+
+/// Going back in time.
+impl Play {
+    /// True while the game is held and its time can be moved.
+    pub fn holds(&self) -> bool {
+        self.monitor.held && self.tape.is_some()
+    }
+
+    pub fn tape(&self) -> Option<&Tape> {
+        self.tape.as_ref()
+    }
+
+    /// Are the old frames played again right now?
+    pub fn watches(&self) -> bool {
+        self.watching.is_some()
+    }
+
+    /// The player goes on playing from the moment that is shown.
+    pub fn go_on(&mut self) {
+        (self.monitor.held, self.watching) = (false, None);
+        self.mouse_waits = true;
+    }
+
+    /// Stops the old frames.
+    pub fn stop_watching(&mut self) {
+        self.watching = None;
+    }
+
+    /// Plays the same frames with the same keys once more, from the moment that is shown. The
+    /// newest script counts.
+    pub fn watch_again(&mut self, engine: &mut Engine) {
+        let Some(tape) = &self.tape else { return };
+        if tape.at >= tape.end() {
+            let mut from = tape.end();
+            while from > tape.first() && tape.seconds(from, tape.end()) < 3.0 {
+                from -= 1;
+            }
+            self.show_moment(engine, from);
+        }
+        self.use_newest(engine, true);
+        self.watching = Some(0.0);
+    }
+
+    /// Shows the game as it was after the frame before this one.
+    pub fn show_moment(&mut self, engine: &mut Engine, at: u64) {
+        let Some(tape) = &self.tape else { return };
+        self.watching = None;
+        // Before the first frame there is nothing to see.
+        let first = (tape.first() + 1).min(tape.end());
+        self.travel(engine, at.clamp(first, tape.end()), true);
+    }
+
+    /// Takes over a changed script. A held game shows at once what it changes.
+    pub fn change(&mut self, engine: &mut Engine, loaded: Loaded) {
+        let version = Rc::new(Version::from(loaded));
+        self.newest = Some(version.clone());
+        if self.holds() {
+            self.watching = None;
+            return self.use_newest(engine, true);
+        }
+        if let Some(tape) = self.tape.as_mut().filter(|t| t.at < t.end()) {
+            tape.cut();
+        }
+        self.take_over(engine, &version, true);
+        self.add_copy(engine, true);
+    }
+
+    /// Brings another script into the game as it is now.
+    fn take_over(&mut self, engine: &mut Engine, version: &Rc<Version>, again: bool) {
+        self.use_files(engine, version);
+        self.monitor.forget();
+        self.made += 1;
+        let world = self.world.as_mut().unwrap();
+        world.replace(version.program.clone(), &mut engine.berries, &self.pictures, again);
+        self.new_cinema();
+        self.mistake = None;
+        self.use_version(engine, version);
+    }
+
+    fn new_cinema(&mut self) {
+        let world = self.world.as_ref().unwrap();
+        let old = std::mem::replace(&mut self.cinema, Cinema::new(world, &self.films_on_card));
+        self.cinema.go_on_from(old);
+    }
+
+    /// From the moment that is shown, the newest script counts. With `ahead` it also finds out what
+    /// happens then.
+    fn use_newest(&mut self, engine: &mut Engine, ahead: bool) {
+        let (Some(tape), Some(newest)) = (&self.tape, self.newest.clone()) else { return };
+        let mut at = tape.at;
+        if self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, &newest)) {
+            return;
+        }
+        // The very first picture comes from the game's `start`, so that must run again.
+        if at == tape.first() + 1 && !tape.copy(0).world.started() {
+            at -= 1;
+        }
+        self.travel(engine, at, false);
+        engine.berries.tidy();
+        self.take_over(engine, &newest, false);
+        let tape = self.tape.as_mut().unwrap();
+        tape.forget_copies(at);
+        tape.forget_path(at);
+        tape.hero = hero(&newest.program);
+        self.add_copy(engine, true);
+        if ahead {
+            let begun = Instant::now();
+            while self.tape.as_ref().is_some_and(|t| t.at < t.end()) && begun.elapsed() < LOOK_AHEAD {
+                self.play_old(engine, false);
+            }
+        }
+        self.show_moment(engine, at);
+    }
+
+    /// Writes down the whole game as it is now.
+    fn add_copy(&mut self, engine: &Engine, changed: bool) {
+        let (Some(tape), Some(world), Some(version)) = (&mut self.tape, &self.world, &self.version) else { return };
+        tape.add_copy(version, changed, &engine.berries, world, &self.show, &engine.eye.effects, self.cinema.times());
+    }
+
+    /// Puts back a whole copy of the game.
+    fn put_back(&mut self, engine: &mut Engine, place: usize) {
+        let mut tape = self.tape.take().unwrap();
+        let copy = tape.copy(place);
+        let other = !self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, &copy.version));
+        if other {
+            self.use_files(engine, &copy.version);
+            self.monitor.forget();
+            self.made += 1;
+            engine.berries = Berries::default();
+            copy.world.add_tables(&mut engine.berries, &self.pictures);
+        }
+        engine.berries.go_back(&copy.berries);
+        self.world = Some(copy.world.clone());
+        self.show = copy.show.clone();
+        engine.eye.effects.go_back(&copy.effects);
+        if other {
+            self.new_cinema();
+            self.use_version(engine, &copy.version);
+        }
+        self.cinema.set_times(&copy.videos);
+        self.drawn = false;
+        tape.at = copy.at;
+        self.tape = Some(tape);
+    }
+
+    /// Goes to a moment. Without `picture` nothing may be drawn there yet.
+    fn travel(&mut self, engine: &mut Engine, to: u64, picture: bool) {
+        let Some(tape) = &self.tape else { return };
+        let Some(mut place) = tape.copy_before(to) else { return };
+        // Only a frame that is played draws a picture, so begin a bit earlier.
+        if picture && place > 0 && tape.copy(place).at == to && !tape.copy(place).changed {
+            place -= 1;
+        }
+        let from = tape.copy(place).at;
+        let near = !self.drawn && tape.at >= from && (tape.at < to || !picture && tape.at == to);
+        if !near {
+            self.put_back(engine, place);
+        }
+        while self.tape.as_ref().is_some_and(|t| t.at < to) {
+            self.play_old(engine, false);
+        }
+        if picture {
+            if from == to {
+                self.draw_again(engine);
+            }
+            self.cinema.jump();
+            self.shown_size = engine.size();
+        }
+    }
+
+    /// Plays one recorded frame again. Only with `live` it can be heard.
+    fn play_old(&mut self, engine: &mut Engine, live: bool) {
+        let tape = self.tape.as_ref().unwrap();
+        let at = tape.at;
+        let Some(input) = tape.input(at).cloned() else { return };
+        engine.berries.tidy();
+        let place = tape.copy_before(at).filter(|i| tape.copy(*i).at == at && tape.copy(*i).changed);
+        if place.is_some_and(|i| !self.version.as_ref().is_some_and(|v| Rc::ptr_eq(v, &tape.copy(i).version))) {
+            self.put_back(engine, place.unwrap());
+        } else if tape.wants_copy() {
+            self.add_copy(engine, false);
+        }
+        self.run(engine, &input, live);
+        let hero = self.hero_place(engine);
+        let tape = self.tape.as_mut().unwrap();
+        tape.set_place(at, hero);
+        tape.at = at + 1;
+    }
+
+    /// Where the followed berry is.
+    fn hero_place(&self, engine: &Engine) -> Vec2 {
+        let place = || {
+            let (name, world) = (self.tape.as_ref()?.hero.as_ref()?, self.world.as_ref()?);
+            let kind = world.program().kinds.iter().position(|k| k.name == *name)?;
+            let table = engine.berries.table(world.kinds()[kind]);
+            let row = (0..table.len()).find(|row| !table.is_leaving(*row))?;
+            Some(Vec2::new(table.column(X)[row], table.column(Y)[row]))
+        };
+        place().unwrap_or(Vec2::NAN)
+    }
+
+    /// Draws a game that was just put back. This can change it a little, for example when a text
+    /// has something random in it.
+    fn draw_again(&mut self, engine: &mut Engine) {
+        self.drawn = true;
+        let window = engine.size().max(Vec2::ONE);
+        let world = self.world.as_mut().unwrap();
+        let views = world.views(window);
+        world.pose(&mut engine.berries, 0.0, views, false);
+        self.show_views(engine, views, window, 0.0);
+    }
+
+    /// Particles, lights, the camera and all texts.
+    fn show_views(&mut self, engine: &mut Engine, views: [View; 2], window: Vec2, dt: f32) -> [View; 2] {
+        let world = self.world.as_mut().unwrap();
+        let views = self.show.frame(engine, world, views, dt);
+        [engine.camera, engine.screen] = views.map(|v| Camera::flat(v.center, v.width * window / window.x));
+        world.write(&mut engine.berries, &mut engine.letters, views);
+        views
+    }
+
+    /// One frame of a game whose time can go back.
+    fn frame_with_tape(&mut self, engine: &mut Engine, real: f32, dt: f32) -> Option<String> {
+        self.look_again -= real;
+        if self.look_again <= 0.0 {
+            self.look_again = LOOK_AGAIN;
+            self.look_for_changes(engine);
+        }
+        let one_more = self.monitor.held && dt > 0.0;
+        let tape = self.tape.as_ref().unwrap();
+        if one_more && tape.at < tape.end() {
+            self.show_moment(engine, tape.at + 1);
+            return None;
+        }
+        if self.monitor.held && !one_more {
+            self.hold(engine, real);
+            return None;
+        }
+        self.watching = None;
+        self.travel(engine, tape.at, false);
+        self.use_newest(engine, false);
+        if self.drawn {
+            let at = self.tape.as_ref().unwrap().at;
+            self.travel(engine, at, false);
+        }
+        engine.berries.tidy();
+        let tape = self.tape.as_mut().unwrap();
+        if tape.at < tape.end() {
+            tape.cut();
+        }
+        if tape.wants_copy() {
+            self.add_copy(engine, false);
+        }
+        let mut input = self.input(engine, dt);
+        let problem = self.run(engine, &input, true);
+        input.ended = std::mem::take(&mut self.cinema.ended);
+        let hero = self.hero_place(engine);
+        self.tape.as_mut().unwrap().push(input, hero);
+        self.keep_sometimes(dt);
+        problem
+    }
+
+    fn hold(&mut self, engine: &mut Engine, real: f32) {
+        let Some(mut left) = self.watching else {
+            let at = self.tape.as_ref().unwrap().at;
+            if self.shown_size != engine.size() && at > 0 {
+                self.show_moment(engine, at);
+            }
+            let world = self.world.as_ref().unwrap();
+            let views = world.views(engine.size().max(Vec2::ONE));
+            self.monitor.draw(engine, world, &self.pictures, views);
+            return self.cinema.rest(engine);
+        };
+        left += real;
+        for _ in 0..8 {
+            let tape = self.tape.as_ref().unwrap();
+            let Some(input) = tape.input(tape.at) else { break };
+            if left < input.dt - 0.002 {
+                break;
+            }
+            left = (left - input.dt).min(0.1);
+            self.play_old(engine, true);
+        }
+        let over = self.tape.as_ref().is_some_and(|t| t.at >= t.end());
+        self.watching = (!over).then_some(left);
     }
 }
 
@@ -313,35 +671,62 @@ impl Play {
     /// Plays one frame. Gives back what went wrong, if the game can not go on.
     pub fn frame(&mut self, engine: &mut Engine, dt: f32) -> Option<String> {
         // A finished game keeps its numbers for itself.
+        let real = dt;
         let dt = if self.finished.is_some() { dt } else { self.monitor.time(engine, dt) };
-        let held = self.monitor.held && dt == 0.0;
+        if self.tape.is_some() {
+            return self.frame_with_tape(engine, real, dt);
+        }
         self.look_again -= dt;
         if self.look_again <= 0.0 && self.finished.is_none() {
             self.look_again = LOOK_AGAIN;
             self.look_for_changes(engine);
         }
-        let world = self.world.as_mut().unwrap();
+        let input = self.input(engine, dt);
+        let problem = self.run(engine, &input, true);
+        self.keep_sometimes(dt);
+        problem
+    }
 
-        let window = engine.size().max(Vec2::ONE);
-        world.point(window, engine.mouse(), engine.wheel());
+    /// What the player does right now.
+    fn input(&mut self, engine: &Engine, dt: f32) -> Input {
+        let mut all = [0; KEYS.len() * 2];
         let buttons = [Mouse::Left, Mouse::Right];
         self.mouse_waits &= buttons.iter().any(|b| engine.mouse_down(*b) || engine.mouse_pressed(*b).is_some());
         for (i, button) in buttons.into_iter().enumerate() {
             let i = self.keys.len() + i;
-            world.ctx.host.keys[i] = (engine.mouse_down(button) && !self.mouse_waits) as u8;
-            world.ctx.host.keys[i + KEYS.len()] = (engine.mouse_pressed(button).is_some() && !self.mouse_waits) as u8;
+            all[i] = (engine.mouse_down(button) && !self.mouse_waits) as u8;
+            all[i + KEYS.len()] = (engine.mouse_pressed(button).is_some() && !self.mouse_waits) as u8;
         }
         for (i, key) in self.keys.iter().enumerate() {
-            world.ctx.host.keys[i] = engine.key(*key) as u8;
-            world.ctx.host.keys[i + KEYS.len()] = engine.key_pressed(*key) as u8;
+            all[i] = engine.key(*key) as u8;
+            all[i + KEYS.len()] = engine.key_pressed(*key) as u8;
         }
         // A gamepad works like the keys, so games made for the keyboard need nothing new.
         let pad = &engine.gamepad;
-        let (down, pressed) = world.ctx.host.keys.split_at_mut(KEYS.len());
+        let (down, pressed) = all.split_at_mut(KEYS.len());
         add_pad(down, |button| pad.down(button));
         add_pad(pressed, |button| pad.pressed(button));
-        let values = [pad.left.x, pad.left.y, pad.right.x, pad.right.y, pad.triggers[0], pad.triggers[1]];
-        for (name, value) in PAD_VALUES.iter().zip(values) {
+        Input {
+            dt,
+            keys: all,
+            pad: [pad.left.x, pad.left.y, pad.right.x, pad.right.y, pad.triggers[0], pad.triggers[1]],
+            window: engine.size().max(Vec2::ONE),
+            mouse: engine.mouse(),
+            wheel: engine.wheel(),
+            ended: Vec::new(),
+        }
+    }
+
+    /// One frame with these keys. A frame that is not `live` was played before, so nothing is
+    /// heard and nothing can go wrong. Gives back what went wrong.
+    fn run(&mut self, engine: &mut Engine, input: &Input, live: bool) -> Option<String> {
+        let dt = input.dt;
+        // With a tape, only frames that really happened come here.
+        let held = self.monitor.held && dt == 0.0 && self.tape.is_none();
+        let world = self.world.as_mut().unwrap();
+        world.point(input.window, input.mouse, input.wheel);
+        world.ctx.host.keys = input.keys;
+        for (name, value) in PAD_VALUES.iter().zip(input.pad) {
             if let Some(place) = world.program().find(name) {
                 world.ctx.host.shared[place] = value;
             }
@@ -349,12 +734,25 @@ impl Play {
         if !held {
             world.step(&mut engine.berries, dt);
         }
-        let views = world.views(window);
-        let views = self.show.frame(engine, world, views, dt);
-        [engine.camera, engine.screen] = views.map(|v| Camera::flat(v.center, v.width * window / window.x));
-        world.write(&mut engine.berries, &mut engine.letters, views);
+        let views = world.views(input.window);
+        let views = self.show_views(engine, views, input.window, dt);
+        let world = self.world.as_mut().unwrap();
+        if !live {
+            world.ctx.host.played.clear();
+            world.ctx.host.music = None;
+            world.problem = None;
+            for kind in &input.ended {
+                let program = world.program();
+                let column = program.kinds.get(*kind).and_then(|k| k.columns.iter().position(|c| c.0 == "ended"));
+                if let Some(column) = column {
+                    engine.berries.table_mut(world.kinds()[*kind]).column_mut(column).fill(1.0);
+                }
+            }
+            self.cinema.follow(engine, world, dt);
+            return None;
+        }
         self.monitor.draw(engine, world, &self.pictures, views);
-        let view = world.views(window)[0];
+        let view = world.views(input.window)[0];
         for (sound, volume, pitch, from) in world.ctx.host.played.drain(..) {
             let (loud, side) = heard(from.into(), view);
             engine.speaker.play_from(self.sounds[sound as usize], volume * loud, pitch, side);
@@ -375,11 +773,14 @@ impl Play {
             _ => world.program().game.title.clone(),
         };
         self.set_title(engine, title + self.title_end);
+        problem
+    }
+
+    fn keep_sometimes(&mut self, dt: f32) {
         self.keep_again -= dt;
         if self.keep_again <= 0.0 {
             self.keep_values();
         }
-        problem
     }
 
     pub fn set_title(&mut self, engine: &Engine, title: String) {

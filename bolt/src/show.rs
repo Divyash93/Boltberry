@@ -16,7 +16,7 @@ struct Cover {
     way: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Show {
     /// The text of every shader of the program, and its name in the engine.
     shaders: Vec<(String, Option<ShaderId>)>,

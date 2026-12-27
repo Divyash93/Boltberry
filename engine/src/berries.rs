@@ -69,7 +69,8 @@ impl Kind {
     }
 }
 
-struct Slot {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Slot {
     row: u32,
     life: u32,
     leaving: bool,
@@ -81,21 +82,21 @@ struct Slot {
 /// are really taken out, so keep a [`Berry`] and not a row for later.
 pub struct Table {
     pub(crate) kind: Kind,
-    columns: Vec<Vec<f32>>,
+    pub(crate) columns: Vec<Vec<f32>>,
     /// Which of x, y, z and angle must be sent to the graphics card again.
     pub(crate) moved: [bool; OWN],
-    looks: Vec<Look>,
-    slot_of_row: Vec<u32>,
-    slots: Vec<Slot>,
-    free: Vec<u32>,
-    leaving: Vec<u32>,
+    pub(crate) looks: Vec<Look>,
+    pub(crate) slot_of_row: Vec<u32>,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) free: Vec<u32>,
+    pub(crate) leaving: Vec<u32>,
     pub(crate) looks_changed: bool,
     /// Is drawn in the place of the berries. Whoever sets it fills it again in every frame.
     pub mesh: Option<crate::Mesh>,
-    changes: u64,
+    pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
-    turned: u64,
-    tilted: (u64, bool),
+    pub(crate) turned: u64,
+    pub(crate) tilted: (u64, bool),
     /// The shape for touching, if it can turn or has free corners.
     form: Option<Box<FormInfo>>,
 }
@@ -272,6 +273,11 @@ impl Table {
         &mut self.looks
     }
 
+    /// How many values every berry has, with the first [`OWN`].
+    pub fn width(&self) -> usize {
+        self.columns.len()
+    }
+
     /// One value of every berry: [`X`], [`Y`], [`Z`], [`ANGLE`] or one of the kind's own.
     pub fn column(&self, column: usize) -> &[f32] {
         &self.columns[column]
@@ -330,7 +336,7 @@ impl Table {
 pub struct Berries {
     pub(crate) tables: Vec<Table>,
     grid: Grid,
-    physics: Physics,
+    pub(crate) physics: Physics,
 }
 
 impl Berries {

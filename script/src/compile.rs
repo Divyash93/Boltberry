@@ -25,6 +25,7 @@ use std::ops::Range;
 const MOST_MADE: usize = 2_000_000;
 
 /// What compiled scripts read. They get a pointer to this.
+#[derive(Clone)]
 #[repr(C)]
 pub struct Ctx {
     shared: *mut f32,
@@ -37,6 +38,7 @@ pub struct Ctx {
 }
 
 /// What a script asked for. The one who runs it carries this out afterwards.
+#[derive(Clone)]
 pub struct Host {
     /// Values from the `game` part.
     pub shared: Vec<f32>,

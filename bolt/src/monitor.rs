@@ -18,6 +18,8 @@ const SIZE: f32 = 13.0;
 pub struct Monitor {
     pub shown: bool,
     pub held: bool,
+    /// Somebody else shows that the game is held.
+    pub quiet: bool,
     /// The engine's tables for the box and for the letters.
     tables: Option<[KindId; 2]>,
     /// Times of all pictures since the last new numbers: count, total, script, drawing, slowest.
@@ -89,7 +91,8 @@ impl Monitor {
         if self.shown {
             self.measure(engine);
         }
-        if !self.shown && !self.held {
+        let held = self.held && !self.quiet;
+        if !self.shown && !held {
             if let Some(tables) = self.tables {
                 tables.iter().for_each(|t| engine.berries.table_mut(*t).clear());
             }
@@ -111,7 +114,7 @@ impl Monitor {
             })
         });
         let mut lines: Vec<(String, [u8; 4])> = Vec::new();
-        if self.held {
+        if held {
             lines.push(("Held.  F7: next picture   F6: go on".into(), LEMON));
         }
         if self.shown {

@@ -158,6 +158,8 @@ pub struct Tables {
     top: KindId,
     text: KindId,
     icons: HashMap<TextureId, KindId>,
+    /// They stay on the screen when the camera of a game moves.
+    fixed: bool,
 }
 
 /// The picture for all boxes: a full part, a disc for every size of round corners, and all signs.
@@ -269,7 +271,7 @@ pub fn repaint(engine: &mut Engine, boxes: TextureId) {
     engine.replace_texture(boxes, DISCS, DISCS, &box_picture(engine.scale()), Filter::Smooth);
 }
 
-fn add_table(berries: &mut Berries, texture: TextureId, layer: f32) -> KindId {
+fn add_table(berries: &mut Berries, texture: TextureId, layer: f32, fixed: bool) -> KindId {
     berries.add_kind(Kind {
         texture,
         blend: Blend::Soft,
@@ -279,20 +281,32 @@ fn add_table(berries: &mut Berries, texture: TextureId, layer: f32) -> KindId {
         fields: Vec::new(),
         half: None,
         visible: true,
-        fixed: false,
+        fixed,
     })
 }
 
 impl Tables {
     /// `boxes` comes from [`prepare`].
     pub fn new(engine: &mut Engine, boxes: TextureId) -> Self {
+        Self::add(engine, boxes, false)
+    }
+
+    /// For drawing over a game, whatever its camera and its screen effects do.
+    pub fn over(engine: &mut Engine, boxes: TextureId) -> Self {
+        let tables = Self::add(engine, boxes, true);
+        engine.eye.over = Some(tables.boxes);
+        tables
+    }
+
+    fn add(engine: &mut Engine, boxes: TextureId, fixed: bool) -> Self {
         let letters = engine.letters.texture();
         let berries = &mut engine.berries;
         Self {
-            boxes: add_table(berries, boxes, 990.0),
-            top: add_table(berries, boxes, 997.0),
-            text: add_table(berries, letters, 999.0),
+            boxes: add_table(berries, boxes, 990.0, fixed),
+            top: add_table(berries, boxes, 997.0, fixed),
+            text: add_table(berries, letters, 999.0, fixed),
             icons: HashMap::new(),
+            fixed,
         }
     }
 
@@ -879,9 +893,9 @@ impl Ui {
                     (table, row + 1)
                 }
                 Shape::Icon(r, icon, color) => {
-                    let berries = &mut engine.berries;
+                    let (berries, fixed) = (&mut engine.berries, tables.fixed);
                     let known = tables.icons.entry(icon.texture);
-                    let id = *known.or_insert_with(|| add_table(berries, icon.texture, 995.0));
+                    let id = *known.or_insert_with(|| add_table(berries, icon.texture, 995.0, fixed));
                     let (low, high) = corners(r);
                     let table = berries.table_mut(id);
                     let row = table.add((low.x + high.x) * 0.5, (low.y + high.y) * 0.5);
@@ -929,7 +943,7 @@ mod tests {
     #[test]
     fn sprites_are_cut_with_their_picture() {
         let mut berries = Berries::default();
-        let id = add_table(&mut berries, TextureId::default(), 0.0);
+        let id = add_table(&mut berries, TextureId::default(), 0.0, false);
         let table = berries.table_mut(id);
         for x in [0.0, 50.0] {
             let row = table.add(x, 0.0);

@@ -540,6 +540,7 @@ impl Gpu {
         let mut order: Vec<usize> = (0..tables.len()).collect();
         order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer));
 
+        let over = eye.over.map_or(usize::MAX, |k| k.0 as usize);
         let view = frame.texture.create_view(&Default::default());
         let mut drawer = std::mem::take(&mut self.drawer);
         drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1]);
@@ -575,7 +576,7 @@ impl Gpu {
             for wanted in [Blend::Cutout, Blend::Soft] {
                 let sprites = if wanted == Blend::Soft { &self.soft } else { &self.cutout };
                 pass.set_pipeline(sprites);
-                for (place, &i) in order.iter().enumerate() {
+                for (place, &i) in order.iter().enumerate().filter(|(_, i)| **i < over) {
                     let (table, buffers) = (&tables[i], &self.batches[i]);
                     if table.kind.blend != wanted || table.is_empty() || !table.kind.visible {
                         continue;
@@ -605,10 +606,46 @@ impl Gpu {
         }
         drawer.finish(&self.kit(), &mut encoder, &view, eye, &self.cameras[0].1);
         self.drawer = drawer;
+        if order.iter().any(|i| *i >= over && !tables[*i].is_empty()) {
+            self.draw_over(&mut encoder, &view, tables, order.iter().copied().filter(|i| *i >= over));
+        }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
         // Hands back finished upload buffers. Does not wait.
         let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+}
+
+impl Gpu {
+    /// Draws these tables onto the finished picture.
+    fn draw_over(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, tables: &[Table], order: impl Iterator<Item = usize>) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("over everything"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.soft);
+        for i in order {
+            let (table, buffers) = (&tables[i], &self.batches[i]);
+            let Some(looks) = buffers.looks.as_ref().filter(|_| !table.is_empty() && table.kind.visible) else { continue };
+            pass.set_bind_group(0, &self.cameras[table.kind.fixed as usize].1, &[]);
+            pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
+            for (column, stream) in buffers.places.iter().enumerate() {
+                pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
+            }
+            pass.set_vertex_buffer(OWN as u32, looks.slice(..));
+            pass.draw(0..4, 0..table.len() as u32);
+        }
     }
 }
 

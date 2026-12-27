@@ -138,13 +138,14 @@ press Create.</p>
 <tr><td>Mouse wheel, right drag, Home</td><td>Closer, look around, back to normal</td></tr>
 <tr><td>F5, Esc</td><td>Play, back to the editor</td></tr>
 <tr><td>F3</td><td>While playing: how fast the game is and all its values, live. Point at a berry to see its values</td></tr>
-<tr><td>F6, F7</td><td>While playing: hold the game, and go on by one picture</td></tr>
+<tr><td>F6</td><td>While playing: stops the time, to go back and to change the script. Once more goes on</td></tr>
+<tr><td>F7, arrow keys</td><td>While the time stands still: go on by one picture, or back and forth. With Shift by 10</td></tr>
 </tbody></table></div>
 
 <h2 id="find-out-what-is-wrong">Find out what is wrong</h2>
 <ul>
 <li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
-<li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
+<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the bottom to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):<pre><code>cargo run --release -p bolt -- games/catch check</code></pre></li>

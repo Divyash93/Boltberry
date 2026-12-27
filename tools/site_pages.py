@@ -100,6 +100,7 @@ class, no bracket and nothing to import.</p>
 
 {h2("What you get")}
 <div class="shots">
+{picture("time", "A held game with an old and a new jump as lines, next to its script", "<strong>Go back in time.</strong> A jump missed? Go back, change a number, and see the same keys again.")}
 {picture("editor", "The editor with the game Catch", "<strong>Editor.</strong> Put berries in the scene, change them on the right, and press Play in the same window.")}
 {picture("physics", "Crates sliding down a slope, a chain and a ball on a rope", "<strong>Physics.</strong> Things tip over, roll and slide. Ropes, rods, springs and hinges tie them together.")}
 {picture("shader", "Blocks connected with lines, and a small preview", "<strong>Shader creator.</strong> Connect blocks and see the result while you work.")}
@@ -200,7 +201,7 @@ press Create.</p>
 {h2(side[6])}
 <ul>
 <li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
-<li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
+<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the bottom to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):{plain("cargo run --release -p bolt -- games/catch check")}</li>
@@ -285,13 +286,28 @@ find.addEventListener("input", () => {
 
 def features():
     side = ["Scene and pieces", "Tile maps", "Draw", "Shader creator", "Characters with bones", "Physics", "Light and effects", "Levels and saving",
-            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed"]
+            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed", "Go back in time"]
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return side, f"""
+    return [side[13], *side[:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
+
+{h2(side[13])}
+{picture("time", "A held game with a grey line for the old jump and a green line for the new one, next to its script", "The grey line is the jump that missed. With 600 in the script and the same keys, the player lands on the orange step.")}
+<p>Your player misses a jump. Do not play all of it again. Go back:</p>
+<ol>
+<li>Press <kbd>F6</kbd> while you play. The time stands still, and the script opens next to the game.</li>
+<li>Drag the bar at the bottom back to before the jump. The last minute is there.</li>
+<li>Change a number in the script. The same keys are played again at once, and a green line shows where the player goes now.</li>
+<li>Press <strong>Again</strong> to watch it, or <strong>Go on</strong> to play from that moment.</li>
+</ol>
+<p>The arrow keys go back and forth by one picture, with <kbd>Shift</kbd> by 10. It works with everything in a game: physics, particles, bones,
+levels and chance. The same things happen again exactly, to the last bit.</p>
+<p>It costs little: a copy of 200,000 berries takes 2 ms, twice in each second, and only while you play in the editor.
+Very big games keep less than a minute.</p>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 {h2(side[0])}
 <p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>

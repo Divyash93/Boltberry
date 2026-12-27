@@ -67,6 +67,7 @@ struct Particle {
     chance: f32,
 }
 
+#[derive(Clone)]
 struct Cloud {
     effect: Effect,
     /// A ring. Its size is a power of two.
@@ -79,7 +80,7 @@ struct Cloud {
 }
 
 /// All particles of a game.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Effects {
     clouds: Vec<Cloud>,
     clock: f64,
@@ -103,6 +104,18 @@ impl Effects {
         for cloud in &mut self.clouds {
             (cloud.first, cloud.new) = (cloud.end, cloud.end);
         }
+    }
+
+    /// Puts back a copy of all particles.
+    pub fn go_back(&mut self, old: &Effects) {
+        self.clone_from(old);
+        // The graphics card has others now.
+        self.clouds.iter_mut().for_each(|c| c.new = c.first);
+    }
+
+    /// About how many bytes all particles need.
+    pub fn weight(&self) -> usize {
+        self.clouds.iter().map(|c| c.all.len() * size_of::<Particle>()).sum()
     }
 
     /// How many are flying.

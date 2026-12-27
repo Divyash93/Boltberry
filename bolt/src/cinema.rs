@@ -29,6 +29,8 @@ struct Show {
 #[derive(Default)]
 pub struct Cinema {
     shows: Vec<Show>,
+    /// Kinds whose video was over in the last step.
+    pub ended: Vec<usize>,
 }
 
 /// The sound of a video, as loud as the script wants it.
@@ -59,7 +61,7 @@ impl Cinema {
             let (film, texture) = films[i].clone();
             Some(Show { kind, film, texture, state: State::Waiting, now: 0.0 })
         };
-        Self { shows: world.program().kinds.iter().enumerate().filter_map(one).collect() }
+        Self { shows: world.program().kinds.iter().enumerate().filter_map(one).collect(), ended: Vec::new() }
     }
 
     /// Keeps videos going that are still there after a change of the script.
@@ -72,9 +74,57 @@ impl Cinema {
         }
     }
 
+    /// How far each video is, in seconds.
+    pub fn times(&self) -> Vec<f64> {
+        let one = |s: &Show| if let State::Playing(video, _) = &s.state { video.position() } else { s.now };
+        self.shows.iter().map(one).collect()
+    }
+
+    /// Puts back what [`Cinema::times`] gave. The videos only go there with [`Cinema::jump`].
+    pub fn set_times(&mut self, times: &[f64]) {
+        self.shows.iter_mut().zip(times).for_each(|(show, now)| show.now = *now);
+    }
+
+    /// Instead of [`Cinema::step`], while old frames are played again without showing them.
+    pub fn follow(&mut self, engine: &Engine, world: &World, dt: f32) {
+        for show in &mut self.shows {
+            let info = &world.program().kinds[show.kind];
+            let playing = info.columns.iter().position(|c| c.0 == "playing").expect("always there");
+            let table = engine.berries.table(world.kinds()[show.kind]);
+            match (0..table.len()).find(|row| !table.is_leaving(*row)) {
+                None => show.now = 0.0,
+                Some(row) if table.column(playing)[row] > 0.0 && (info.always || !world.paused()) => show.now += dt as f64,
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Every video goes to where the game is now.
+    pub fn jump(&mut self) {
+        for show in &mut self.shows {
+            if let State::Playing(video, _) = &mut show.state {
+                let long = video.duration();
+                video.seek(if long > 0.0 { show.now % long } else { show.now });
+            }
+        }
+    }
+
+    /// While the game is held: no video goes on, but one that was sent somewhere shows its picture.
+    pub fn rest(&mut self, engine: &mut Engine) {
+        for show in &mut self.shows {
+            if let State::Playing(video, _) = &mut show.state {
+                video.set_paused(true);
+                if let Some(frame) = video.frame(show.now) {
+                    paint(engine, show.texture, frame);
+                }
+            }
+        }
+    }
+
     /// Call it after every step of the world. Gives back what went wrong.
     pub fn step(&mut self, engine: &mut Engine, world: &World, dt: f32) -> Option<String> {
         let mut problem = None;
+        self.ended.clear();
         for show in &mut self.shows {
             let info = &world.program().kinds[show.kind];
             let column = |name: &str| info.columns.iter().position(|c| c.0 == name).expect("always there");
@@ -128,11 +178,13 @@ impl Cinema {
                         paint(engine, show.texture, frame);
                     }
                     if video.is_over() {
+                        self.ended.push(show.kind);
                         engine.berries.table_mut(world.kinds()[show.kind]).column_mut(ended).fill(1.0);
                     }
                 }
                 State::Broken => {
                     // Go on as if it was over, so a game does not wait forever.
+                    self.ended.push(show.kind);
                     engine.berries.table_mut(world.kinds()[show.kind]).column_mut(ended).fill(1.0);
                 }
             }

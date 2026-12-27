@@ -79,7 +79,7 @@ struct Rough {
 
 /// Remembers for two things how far they slid, from one frame to the next. Without it, things that
 /// lie on each other would creep a little in every frame.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Memory {
     /// A name and what belongs to it. The place of a name comes from the name itself.
     places: Vec<(u64, f32)>,
@@ -155,7 +155,31 @@ pub(super) fn is_tilted(angle: f32) -> bool {
     angle % 360.0 != 0.0 && angle.is_finite()
 }
 
+/// See [`super::Kept`].
+pub(super) struct Kept {
+    bodies: Vec<Body>,
+    stood: Vec<Vec<Stood>>,
+    memory: Memory,
+}
+
+impl Kept {
+    pub fn weight(&self) -> usize {
+        self.stood.iter().map(|s| s.len() * size_of::<Stood>()).sum::<usize>() + self.memory.places.len() * size_of::<(u64, f32)>()
+    }
+}
+
 impl Turning {
+    pub fn keep(&self) -> Kept {
+        Kept { bodies: self.bodies.clone(), stood: self.stood.clone(), memory: self.memory.clone() }
+    }
+
+    pub fn go_back(&mut self, kept: &Kept) {
+        // The kinds first, or what stood would be forgotten.
+        self.begin(&kept.bodies);
+        self.stood.clone_from(&kept.stood);
+        self.memory = kept.memory.clone();
+    }
+
     /// Looks at what kinds there are. Only does something when they changed.
     pub fn begin(&mut self, bodies: &[Body]) {
         if self.bodies != bodies {

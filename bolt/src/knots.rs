@@ -15,6 +15,14 @@ pub struct Eyes {
     me: Option<usize>,
 }
 
+impl Clone for Eyes {
+    /// A copy looks at everything again.
+    fn clone(&self) -> Self {
+        let kinds = self.kinds.iter().map(|k| k.as_ref().map(Rays::fresh)).collect();
+        Self { lists: self.lists.clone(), kinds, me: self.me }
+    }
+}
+
 impl Eyes {
     /// None if no script uses `ray( )`.
     pub fn new(program: &Program, kinds: &[KindId]) -> Option<Box<Self>> {
@@ -54,6 +62,7 @@ impl Eyes {
 
 /// Ties berries together like the scripts want it.
 #[derive(Default)]
+#[derive(Clone)]
 pub struct Knots {
     /// The berries that were just made, in their order. The first one is from the time before.
     made: Vec<Option<Berry>>,

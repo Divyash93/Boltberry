@@ -36,6 +36,21 @@ impl Rays {
         }
     }
 
+    /// The same, but it has not looked at any berry yet.
+    pub fn fresh(&self) -> Self {
+        Self {
+            kind: self.kind,
+            form: self.form.clone(),
+            turns: self.turns,
+            seen: None,
+            places: Default::default(),
+            poses: Vec::new(),
+            areas: Vec::new(),
+            rows: Vec::new(),
+            cells: Cells::default(),
+        }
+    }
+
     /// Looks where the berries are now. Does nothing if all are where they were.
     pub fn look(&mut self, berries: &Berries) {
         let table = berries.table(self.kind);

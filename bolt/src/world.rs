@@ -10,6 +10,7 @@ use boltberry::{
     X, Y, Z,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, Made, Picture, Program};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The most berries that may appear at once, so a mistake does not eat all memory.
@@ -18,8 +19,10 @@ const MOST_MADE: usize = 2_000_000;
 /// The most parts of an endless world that may be made at once.
 const MOST_AREAS: usize = 4096;
 
+/// A clone is good for going back to this moment, together with [`Berries::copy`].
+#[derive(Clone)]
 pub struct World {
-    program: Program,
+    program: Rc<Program>,
     pub ctx: Box<Ctx>,
     kinds: Vec<KindId>,
     /// For every kind that is a text: the table with its letters.
@@ -58,6 +61,7 @@ pub struct World {
 }
 
 /// Where the shared values and columns are that the game itself fills in, if the scripts use them.
+#[derive(Clone)]
 struct Places {
     mouse: [Option<usize>; 2],
     /// The same, but seen from the middle of the screen.
@@ -160,6 +164,7 @@ pub struct Sheet {
 }
 
 /// Where an animated kind has its values.
+#[derive(Clone)]
 struct Moving {
     /// Columns of frame, row and animate. Berries without frames can still have a flip.
     frame: Option<[usize; 3]>,
@@ -260,7 +265,8 @@ fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Op
 }
 
 impl World {
-    pub fn new(program: Program, berries: &mut Berries, pictures: &Pictures, random: u32) -> Self {
+    pub fn new(program: impl Into<Rc<Program>>, berries: &mut Berries, pictures: &Pictures, random: u32) -> Self {
+        let program = program.into();
         let kinds = add_kinds(&program, berries, pictures);
         let mut ctx = Ctx::new(&program, random);
         // For finding out if the mouse is over a berry.
@@ -301,6 +307,27 @@ impl World {
         }
     }
 
+    /// Makes the engine's tables again for a clone of this world, without any berries.
+    pub fn add_tables(&self, berries: &mut Berries, pictures: &Pictures) {
+        add_kinds(&self.program, berries, pictures);
+        add_letters(&self.program, berries, pictures);
+    }
+
+    /// How many tables of the engine belong to this world.
+    pub fn tables(&self) -> usize {
+        self.kinds.len() + self.letters.iter().flatten().count()
+    }
+
+    /// About how many bytes a clone needs.
+    pub fn weight(&self) -> usize {
+        self.casts.iter().map(Cast::weight).sum::<usize>() + self.chases.iter().map(Chase::weight).sum::<usize>() + 4096
+    }
+
+    /// False before the first frame.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
     /// The engine's table for every kind in the program.
     pub fn kinds(&self) -> &[KindId] {
         &self.kinds
@@ -311,28 +338,30 @@ impl World {
         &self.letters
     }
 
-    pub fn program(&self) -> &Program {
+    pub fn program(&self) -> &Rc<Program> {
         &self.program
     }
 
     /// Shows a kind, or without one the background, in another colour. The script stays as it is.
     /// The editor uses this while a colour is being chosen, because it needs no compiling.
     pub fn paint(&mut self, berries: &mut Berries, kind: Option<&str>, color: [u8; 4]) {
+        let program = Rc::get_mut(&mut self.program).expect("the editor has no copies of what it shows");
         let Some(name) = kind else {
-            self.program.game.background = color;
+            program.game.background = color;
             return;
         };
-        if let Some(i) = self.program.kinds.iter().position(|k| k.name == name) {
-            self.program.kinds[i].color = color;
+        if let Some(i) = program.kinds.iter().position(|k| k.name == name) {
+            program.kinds[i].color = color;
             berries.table_mut(self.kinds[i]).set_color(color);
         }
     }
 
     /// Swaps in a changed script while the game goes on. Berries and values stay as they are,
     /// but a first value that was changed in the script is used at once. If the game's own
-    /// `start` was changed, the game starts again, or the change would never be seen.
-    pub fn replace(&mut self, program: Program, berries: &mut Berries, pictures: &Pictures) {
-        if program.start != self.program.start {
+    /// `start` was changed and `again` is set, the game starts again, or the change would never be seen.
+    pub fn replace(&mut self, program: impl Into<Rc<Program>>, berries: &mut Berries, pictures: &Pictures, again: bool) {
+        let program = program.into();
+        if again && program.start != self.program.start {
             *berries = Berries::default();
             let mut new = Self::new(program, berries, pictures, self.ctx.host.random);
             new.use_saved(&self.saved());
@@ -1277,7 +1306,7 @@ mod tests {
         let mut t = Test::new(script);
         t.step(0.1);
         let changed = script.replace("speed = 1", "extra = 4\n  speed = 100").replace("lives = 3", "lives = 8");
-        t.world.replace(Program::new(&[changed]).unwrap(), &mut t.berries, &Default::default());
+        t.world.replace(Program::new(&[changed]).unwrap(), &mut t.berries, &Default::default(), true);
         t.step(0.1);
         assert_eq!(t.values("A", "x"), [108.0], "place kept, new speed used");
         assert_eq!(t.values("A", "extra"), [4.0]);
@@ -1339,7 +1368,7 @@ mod tests {
         let mut t = Test::new(script);
         t.step(0.1);
         let changed = Program::new(&[format!("{script}    make A\nberry A\n")]).unwrap();
-        t.world.replace(changed, &mut t.berries, &Default::default());
+        t.world.replace(changed, &mut t.berries, &Default::default(), true);
         t.step(0.1);
         assert_eq!((t.shared("score"), t.values("A", "x").len()), (6.0, 1));
     }
@@ -1453,7 +1482,7 @@ mod tests {
         t.step(0.1);
         assert_eq!(t.values("Coin", "x"), [0.0]);
         let changed = Program::new(&[format!("{script}level C\n").replace("make Coin", "make Coin at 7, 7")]).unwrap();
-        t.world.replace(changed, &mut t.berries, &Default::default());
+        t.world.replace(changed, &mut t.berries, &Default::default(), true);
         t.step(0.1);
         assert_eq!(t.values("Coin", "x"), [7.0]);
     }
@@ -1623,7 +1652,7 @@ mod tests {
         world.step(&mut berries, 0.01);
         assert_eq!(berries.ties().count(), 4, "the lamp cut both of its ties");
         berries.tidy();
-        world.replace(program, &mut berries, &Default::default());
+        world.replace(program, &mut berries, &Default::default(), true);
         assert_eq!(berries.ties().count(), 0, "there are no links any more");
     }
 
@@ -1633,7 +1662,7 @@ mod tests {
         let mut t = Test::new(script);
         t.step(0.01);
         let program = Program::new(&[format!("{script}  size 9\nberry More\n")]).unwrap();
-        t.world.replace(program, &mut t.berries, &Default::default());
+        t.world.replace(program, &mut t.berries, &Default::default(), true);
         assert_eq!(t.berries.ties().count(), 1);
         seconds(&mut t, 2.0);
         assert!((t.values("Lamp", "y")[0] + 50.0).abs() < 0.5);

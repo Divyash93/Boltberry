@@ -22,6 +22,7 @@ mod monitor;
 mod knots;
 mod pack;
 mod play;
+mod rewind;
 mod show;
 mod world;
 

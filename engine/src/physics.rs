@@ -419,6 +419,23 @@ pub(crate) struct Physics {
     pub ties: Ties,
 }
 
+/// What physics must remember to go on from a moment in the past exactly like it did then.
+/// Everything else is worked out again in every frame.
+pub(crate) struct Kept {
+    places: Vec<Vec<(u32, Vec2, f32)>>,
+    knots: Vec<Knot>,
+    turning: turning::Kept,
+}
+
+impl Kept {
+    /// About how many bytes this needs.
+    pub fn weight(&self) -> usize {
+        self.places.iter().map(|p| p.len() * size_of::<(u32, Vec2, f32)>()).sum::<usize>()
+            + self.knots.len() * size_of::<Knot>()
+            + self.turning.weight()
+    }
+}
+
 /// If two lists are equal. Looks at many numbers at once, so it is as fast as reading them.
 pub(crate) fn all_same(a: &[f32], b: &[f32]) -> bool {
     let part = |(a, b): (&[f32], &[f32])| a.iter().zip(b).fold(true, |same, (a, b)| same & (a == b));
@@ -510,6 +527,18 @@ fn two(things: &mut [Quick], a: u32, b: u32) -> (&mut Quick, &mut Quick) {
 }
 
 impl Physics {
+    pub fn keep(&self) -> Kept {
+        Kept { places: self.places.clone(), knots: self.ties.knots.clone(), turning: self.turning.keep() }
+    }
+
+    pub fn go_back(&mut self, kept: &Kept) {
+        self.places.clone_from(&kept.places);
+        self.ties.knots.clone_from(&kept.knots);
+        self.turning.go_back(&kept.turning);
+        // The walls are looked at again.
+        self.still.clear();
+    }
+
     /// True if every wall is exactly where it was. Big maps have very many walls, and comparing
     /// is much faster than looking at each of them again.
     fn walls_stand_still(&mut self, berries: &Berries, bodies: &[Body]) -> bool {

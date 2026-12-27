@@ -13,6 +13,7 @@ mod cursor;
 mod draft;
 mod draw_page;
 mod export;
+mod held;
 mod home;
 mod panel;
 mod pieces;
@@ -93,6 +94,8 @@ type Act = Box<dyn FnOnce(&mut Editor, &mut Engine)>;
 pub struct Editor {
     play: Play,
     playing: bool,
+    /// What is over a game whose time stands still.
+    held: held::Held,
     page: Page,
     /// The folder with all games.
     base: PathBuf,
@@ -174,7 +177,7 @@ impl Editor {
     /// Opens this game, or the list of all games.
     pub fn new(place: Option<PathBuf>) -> Self {
         let mut play = Play::nothing(place.clone().unwrap_or_default());
-        play.title_end = " - playing. Esc goes back to the editor";
+        play.title_end = " - playing. F6 stops the time, Esc goes back to the editor";
         let parent = place.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
         // The program that people download keeps the games next to itself, wherever it is started from.
         let usual = crate::pack::released().map_or("games".into(), |folder| folder.join("games"));
@@ -185,6 +188,7 @@ impl Editor {
         Self {
             play,
             playing: false,
+            held: Default::default(),
             page: Page::Home,
             base,
             home: Home::default(),
@@ -527,6 +531,7 @@ impl Editor {
                 (self.tables, self.stage) = (None, None);
                 (self.brush, self.hold) = (None, Hold::Nothing);
                 self.play.begin(engine, loaded);
+                self.play.record();
                 let world = self.play.world.as_mut().unwrap();
                 let level = world.program().levels.iter().position(|l| Some(l) == self.level.as_ref());
                 if let Some(level) = level {
@@ -540,6 +545,8 @@ impl Editor {
 
     fn stop_playing(&mut self, engine: &mut Engine) {
         self.playing = false;
+        self.tables = None;
+        engine.eye.over = None;
         self.play.keep_values();
         self.message.clear();
         engine.speaker.stop_music();
@@ -775,7 +782,7 @@ impl Editor {
             Page::Script => "Ctrl+Z: undo     F5: play     Esc: back to the scene",
             Page::Shader => "Del: remove     Wheel: zoom     Right drag: look around     Ctrl+Z: undo     Esc: back",
             _ if self.painter.on => "B brush     E eraser     R rectangle     F fill     P pick     Wheel: zoom     Right drag: look around",
-            _ => "Ctrl+click or drag a box: choose many     Wheel: zoom     Right drag: look around     F5: play",
+            _ => "Ctrl+click or drag a box: choose many     Wheel: zoom     Right drag: look around     F5: play, then F6: go back in time",
         };
         let help_wide = self.ui.width(help, SMALL);
         let room = size.x - GAP * 2.0;
@@ -847,14 +854,21 @@ impl Editor {
         }
         self.ui.free();
 
-        // The script.
-        let area = Rect::new(SIDE, TOP, size.x - SIDE - wide, high);
+        self.code_area(Rect::new(SIDE, TOP, size.x - SIDE - wide, high));
+    }
+
+    /// The open script, to write in it.
+    fn code_area(&mut self, area: Rect) {
         let path = self.code.path.clone().filter(|p| self.book.texts.contains_key(p));
         let Some(path) = path else {
             // The file is gone, for example after an undo.
             self.code.path = None;
-            if let Some(first) = files.first().cloned() {
-                self.later(move |e, _| e.open_script(first, 0));
+            if let Some(first) = self.book.texts.keys().next().cloned() {
+                self.later(move |e, _| {
+                    if let Some(text) = e.book.texts.get(&first) {
+                        e.code.open(first, text, 0);
+                    }
+                });
             }
             return;
         };
@@ -933,12 +947,18 @@ impl Game for Editor {
 
     fn update(&mut self, engine: &mut Engine, dt: f32) {
         if self.playing {
-            if engine.key_pressed(Key::Escape) || engine.key_pressed(Key::F5) {
+            let writes = self.play.holds() && self.held.writes;
+            if engine.key_pressed(Key::Escape) && !writes || engine.key_pressed(Key::F5) {
                 self.stop_playing(engine);
             } else if let Some(problem) = self.play.frame(engine, dt) {
                 self.stop_playing(engine);
                 self.message = problem.lines().next().unwrap_or("").into();
             } else {
+                if self.play.holds() {
+                    self.held_page(engine, dt);
+                } else {
+                    self.clear_held(engine);
+                }
                 return;
             }
         } else if engine.key_pressed(Key::F5) && self.page != Page::Home {

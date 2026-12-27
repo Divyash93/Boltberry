@@ -14,6 +14,7 @@ pub struct Puppet {
 }
 
 /// The character of one berry.
+#[derive(Clone)]
 struct Actor {
     character: Character,
     /// The animation that plays again and again, and the one that plays once on top of it.
@@ -24,6 +25,7 @@ struct Actor {
 }
 
 /// All berries of one kind with bones.
+#[derive(Clone)]
 pub struct Cast {
     pub kind: KindId,
     fixed: bool,
@@ -103,6 +105,11 @@ impl Cast {
                 self.actors.len()
             }
         }
+    }
+
+    /// About how many bytes everybody needs.
+    pub fn weight(&self) -> usize {
+        self.actors.len() * self.puppet.rig.skeleton.bones().len() * 700
     }
 
     pub fn pages(&self) -> Vec<usize> {

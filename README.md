@@ -181,6 +181,10 @@ Good to know:
   right side. Then click it in every berry that should use it.
 - **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
   shader. Screen effects and your own particles are in "Game settings".
+- **Go back in time**: press F6 while you play. The game stands still, and a bar shows the last minute.
+  Drag it back to before a jump, change a number in the script next to the game, and the same keys are
+  played again. The grey line is the way the player went first, the green line is the way now. "Again"
+  shows it as it happens, and "Go on" lets you play from that moment.
 - **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Game settings".
 
 | Do this | And this happens |
@@ -193,7 +197,8 @@ Good to know:
 | Mouse wheel, right drag, Home | Closer, look around, back to normal |
 | F5, Esc | Play, back to the editor |
 | F3 | While playing: how fast the game is and all its values, live. Point at a berry to see its values |
-| F6, F7 | While playing: hold the game, and go on by one picture |
+| F6 | While playing: stops the time, to go back and to change the script. Once more goes on |
+| F7, arrow keys | While the time stands still: go on by one picture, or back and forth. With Shift by 10 |
 
 Everything the editor does is written into the game's own scripts, and saved by itself. You can edit
 the scripts in another program at the same time: the editor shows your changes. If a change would

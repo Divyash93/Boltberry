@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use boltberry::Vec2;
 
 /// Which parts of the world are there now, and under which number.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Areas {
     known: HashMap<[i32; 2], u32>,
     count: u32,

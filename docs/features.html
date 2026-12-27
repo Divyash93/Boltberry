@@ -13,9 +13,24 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
+
+<h2 id="go-back-in-time">Go back in time</h2>
+<figure><a href="pics/time.webp"><img src="pics/time.webp" width="1600" height="841" alt="A held game with a grey line for the old jump and a green line for the new one, next to its script" loading=lazy></a><figcaption>The grey line is the jump that missed. With 600 in the script and the same keys, the player lands on the orange step.</figcaption></figure>
+<p>Your player misses a jump. Do not play all of it again. Go back:</p>
+<ol>
+<li>Press <kbd>F6</kbd> while you play. The time stands still, and the script opens next to the game.</li>
+<li>Drag the bar at the bottom back to before the jump. The last minute is there.</li>
+<li>Change a number in the script. The same keys are played again at once, and a green line shows where the player goes now.</li>
+<li>Press <strong>Again</strong> to watch it, or <strong>Go on</strong> to play from that moment.</li>
+</ol>
+<p>The arrow keys go back and forth by one picture, with <kbd>Shift</kbd> by 10. It works with everything in a game: physics, particles, bones,
+levels and chance. The same things happen again exactly, to the last bit.</p>
+<p>It costs little: a copy of 200,000 berries takes 2 ms, twice in each second, and only while you play in the editor.
+Very big games keep less than a minute.</p>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 <h2 id="scene-and-pieces">Scene and pieces</h2>
 <p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>
