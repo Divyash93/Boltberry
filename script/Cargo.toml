@@ -2,6 +2,7 @@
 name = "boltberry-script"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 
 [dependencies]
 cranelift-codegen = "0.139.1"

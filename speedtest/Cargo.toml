@@ -2,6 +2,7 @@
 name = "speedtest"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 
 [dependencies]
 boltberry = { path = "../engine" }

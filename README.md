@@ -3,6 +3,8 @@
 A very fast 2D game engine written in Rust, with its own fast and simple script language.
 It is built so 3D can be added later.
 
+Made by **Divyash**.
+
 ## Run it
 
 Open a terminal in this folder.

@@ -2,6 +2,7 @@
 name = "boltberry-bones"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 description = "Bone animation for Boltberry: plays, makes and saves Osteon 2D characters"
 
 [dependencies]

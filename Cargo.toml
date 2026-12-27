@@ -5,6 +5,7 @@ members = ["bolt", "bones", "catch", "engine", "paths", "script", "speedtest", "
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+authors = ["Divyash"]
 
 [profile.release]
 opt-level = 3
