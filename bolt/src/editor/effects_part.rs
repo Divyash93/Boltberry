@@ -5,7 +5,7 @@ use boltberry_script::{EFFECTS, EffectInfo, Shading};
 
 #[path = "screen_part.rs"]
 mod screen_part;
-pub use screen_part::Dialing;
+pub use screen_part::{Dialing, screen_words};
 
 /// What a new shader file has in it: the picture as it is, with a wave.
 const NEW_SHADER: &str = "// Works out the colour of every pixel. Change a number, save, and look.

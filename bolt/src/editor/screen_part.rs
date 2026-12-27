@@ -159,7 +159,27 @@ fn round(value: f32, [low, high]: [f32; 2]) -> f32 {
     (value * steps).round() / steps
 }
 
+/// Group, name and help of all screen effects, for the search.
+pub fn screen_words() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut all = Vec::new();
+    for group in GROUPS {
+        for item in group.items {
+            match item {
+                Number(_, name, help) => all.push((group.name, *name, *help)),
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
 impl Editor {
+    pub fn open_screen_group(&mut self, name: &'static str) {
+        if !self.open.groups.contains(&name) {
+            self.open.groups.push(name);
+        }
+    }
+
     /// A number of a screen effect as it is now.
     fn screen_value(&self, place: usize) -> f32 {
         let held = self.dialing.iter().flat_map(|d| &d.now).find(|n| n.0 == place);
@@ -251,6 +271,9 @@ impl Editor {
         let name = given.clone().unwrap_or(word);
         let r = f.row(ROW);
         let cross = given.is_some() && self.ui.over(r);
+        if self.ui.flashes(label, r) {
+            self.ui.round(r, LEMON_DEEP, ROUND);
+        }
         let text = self.ui.fit(label, SMALL, NAME - if cross { CROSS + 4.0 } else { 4.0 });
         self.ui.text(&text, r.at.x, r.middle().y, SMALL, DIM, Align::Left);
         let button = Rect::new(r.at.x + NAME - CROSS - 2.0, r.at.y + 3.0, CROSS, r.size.y - 6.0);

@@ -334,6 +334,10 @@ impl Editor {
                 if self.ui.sign_button(r, Some(*sign), name, Style::Plain) {
                     out = Some(line * 2 + i);
                 }
+                if self.ui.flashes(name, r) {
+                    self.ui.framed(r, LEMON_DEEP, LEMON_SOFT);
+                    self.ui.text(name, r.middle().x + 8.0, r.middle().y, SMALL, LEMON, Align::Center);
+                }
             }
         }
         out

@@ -107,6 +107,7 @@ impl Editor {
         }
         // Nothing of the scene is pressed through it.
         self.ui.take_pressed(bed);
+        self.zoom_row(Vec2::new(bed.end().x + 6.0, bed.at.y));
     }
 
     pub(super) fn choose_tool_of_scene(&mut self, tool: Tool) {
@@ -276,7 +277,7 @@ impl Editor {
             Tool::Choose => {}
             Tool::Move => {
                 let held = if let Hold::Berries { only, .. } = self.hold { Some(only) } else { None };
-                for (way, side, color) in [(Vec2::X, Vec2::Y, [240, 104, 92, 255]), (-Vec2::Y, Vec2::X, [104, 196, 116, 255])] {
+                for (way, side, color) in [(Vec2::X, Vec2::Y, ruler::ACROSS), (-Vec2::Y, Vec2::X, ruler::UPWARDS)] {
                     let only = way.abs();
                     let color = if over == Some(Handle::Arrow(only)) || held == Some(only) { LEMON } else { color };
                     let end = middle + way * ARROW;

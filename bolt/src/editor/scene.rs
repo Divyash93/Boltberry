@@ -161,8 +161,8 @@ const COLLIDER: Color = [124, 154, 42, 255];
 
 impl Editor {
     pub fn work_area(&self) -> Rect {
-        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + self.low());
-        Rect { at: Vec2::new(self.side(), TOP), size: size.max(Vec2::splat(40.0)) }
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + self.low()) - ruler::RULER;
+        Rect { at: Vec2::new(self.side(), TOP) + ruler::RULER, size: size.max(Vec2::splat(40.0)) }
     }
 
     pub fn eye(&self) -> Eye {
@@ -259,7 +259,7 @@ impl Editor {
 
     /// Mouse and keys in the scene.
     pub fn use_scene(&mut self, engine: &mut Engine) {
-        if self.ui.focus.is_none() {
+        if self.ui.focus.is_none() && !self.covered {
             self.use_scene_keys(engine);
         }
         let area = self.work_area();
@@ -270,7 +270,7 @@ impl Editor {
         if inside && self.ui.wheel != 0.0 {
             // What is under the mouse stays under the mouse.
             let before = self.eye().world(mouse * s);
-            self.closer = (self.closer * 1.15f32.powf(self.ui.wheel)).clamp(0.1, 20.0);
+            self.closer = (self.closer * 1.15f32.powf(self.ui.wheel)).clamp(0.02, 50.0);
             self.look += before - self.eye().world(mouse * s);
         }
         let eye = self.eye();
@@ -281,6 +281,20 @@ impl Editor {
         let point = self.eye().world(mouse * s);
         if self.painter.on {
             return self.use_painter(engine, inside, point);
+        }
+        if inside && self.broken.is_none() {
+            self.right_click(engine, |e| {
+                e.brush = None;
+                match e.find(point, 0.0) {
+                    Some(i) => {
+                        if !e.selected.contains(&i) {
+                            e.choose(vec![i]);
+                        }
+                        Some(finder::About::Placed)
+                    }
+                    None => Some(finder::About::Place(point)),
+                }
+            });
         }
         let step = match (self.grid > 0.0, self.ui.held.shift) {
             (true, false) => self.grid,
@@ -370,6 +384,10 @@ impl Editor {
         self.draw_handles();
     }
 
+    pub(super) fn choose_all(&mut self) {
+        self.choose((0..self.shown.len()).filter(|i| !self.is_hidden(*i)).collect());
+    }
+
     fn use_scene_keys(&mut self, engine: &mut Engine) {
         if engine.key_pressed(Key::Escape) {
             if self.hold.moves() {
@@ -396,7 +414,7 @@ impl Editor {
         for press in std::mem::take(&mut self.ui.presses) {
             let far = if self.ui.held.shift { 10.0 } else { 1.0 };
             match (press.key, press.letter) {
-                (_, Some('a')) if ctrl => self.choose((0..self.shown.len()).filter(|i| !self.is_hidden(*i)).collect()),
+                (_, Some('a')) if ctrl => self.choose_all(),
                 (_, Some('d')) if ctrl => self.copy_selected(engine),
                 (Some(Key::Delete | Key::Backspace), _) => self.remove_selected(engine),
                 (Some(Key::ArrowLeft), _) => step.x -= far,
@@ -495,20 +513,26 @@ impl Editor {
         let whole = world_size.unwrap_or(game);
         let half = whole * 0.5;
         sprite(engine, screen, Vec2::ZERO, whole, 0.0, program.game.background);
-        if self.grid * eye.zoom > 5.0 * self.ui.scale && squares.is_none() {
-            let color = [255, 255, 255, 9];
-            // Only the lines that can be seen.
-            let far = eye.window * 0.5 / eye.zoom;
-            let (low, high) = ((eye.center - far).max(-half) / self.grid, (eye.center + far).min(half) / self.grid);
-            for i in low.x.ceil() as i32..=high.x.floor() as i32 {
-                let x = i as f32 * self.grid;
-                sprite(engine, grid, Vec2::new(x, 0.0), Vec2::new(line, whole.y), 0.0, color);
-            }
-            for i in low.y.ceil() as i32..=high.y.floor() as i32 {
-                let y = i as f32 * self.grid;
-                sprite(engine, grid, Vec2::new(0.0, y), Vec2::new(whole.x, line), 0.0, color);
+        // Only the lines that can be seen.
+        let far = eye.window * 0.5 / eye.zoom;
+        let (low, high) = (eye.center - far, eye.center + far);
+        if squares.is_none() {
+            let (big, small) = self.grid_steps();
+            for (step, alpha) in [(small, 3), (big, 5)] {
+                let color = [255, 255, 255, alpha];
+                for i in (low.x / step).ceil() as i32..=(high.x / step).floor() as i32 {
+                    sprite(engine, grid, Vec2::new(i as f32 * step, eye.center.y), Vec2::new(line, far.y * 2.0), 0.0, color);
+                }
+                for i in (low.y / step).ceil() as i32..=(high.y / step).floor() as i32 {
+                    sprite(engine, grid, Vec2::new(eye.center.x, i as f32 * step), Vec2::new(far.x * 2.0, line), 0.0, color);
+                }
             }
         }
+        // The two axes go through the middle of the world, in front of everything.
+        let line_of = line * 1.5;
+        let axis = |c: Color| [c[0], c[1], c[2], 150];
+        sprite(engine, marks, Vec2::new(eye.center.x, 0.0), Vec2::new(far.x * 2.0, line_of), 0.0, axis(ruler::ACROSS));
+        sprite(engine, marks, Vec2::new(0.0, eye.center.y), Vec2::new(line_of, far.y * 2.0), 0.0, axis(ruler::UPWARDS));
         if let Some(((size, corner, under), edge)) = squares {
             // The squares of the map that is painted on. They go on outside of the world.
             let far = eye.window * 0.5 / eye.zoom;

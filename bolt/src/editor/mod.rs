@@ -16,6 +16,7 @@ mod draw_page;
 mod drawer;
 mod export;
 mod held;
+mod finder;
 mod home;
 mod list;
 mod panel;
@@ -23,6 +24,7 @@ mod pieces;
 mod ready;
 mod rig;
 mod rig_page;
+mod ruler;
 mod scene;
 mod shader_page;
 mod signs;
@@ -129,6 +131,7 @@ pub struct Editor {
     /// What is looked for on the left side, how high that is, and berries that the scene hides.
     find: String,
     list_high: f32,
+    list_over: Option<String>,
     hidden: HashSet<String>,
     selected: Vec<usize>,
     /// The berry that the right side shows. None is the game itself.
@@ -177,6 +180,13 @@ pub struct Editor {
     /// Only the middle is shown.
     alone: bool,
     unsaved_desk: bool,
+    /// The search for everything, the menu of the right button, and if one of them is in front.
+    finder: finder::Finder,
+    finder_mouse: Vec2,
+    menu: Option<finder::Menu>,
+    covered: bool,
+    /// Where the right button was pressed.
+    right_from: Vec2,
     picker: desk::Picker,
     pointer: Pointer,
     listens: bool,
@@ -244,6 +254,7 @@ impl Editor {
             always: Vec::new(),
             find: String::new(),
             list_high: 0.0,
+            list_over: None,
             hidden: HashSet::new(),
             selected: Vec::new(),
             about: None,
@@ -275,6 +286,11 @@ impl Editor {
             desk: desk::Desk::load(),
             alone: false,
             unsaved_desk: false,
+            finder: Default::default(),
+            finder_mouse: Vec2::ZERO,
+            menu: None,
+            covered: false,
+            right_from: Vec2::ZERO,
             picker: Default::default(),
             pointer: Pointer::Default,
             listens: false,
@@ -857,6 +873,20 @@ impl Editor {
                 self.later(move |e, g| e.undo(g, back));
             }
         }
+        if wide > 820.0 {
+            let r = Rect::new(wide - 188.0, Y, 150.0, HIGH);
+            let over = self.ui.over(r);
+            if over {
+                self.hint = "Finds berries, settings, scripts, files and commands".into();
+            }
+            self.ui.framed(r, DEEP, if over { LIT } else { LINE });
+            self.ui.sign(Sign::Search, r.at.x + 11.0, r.middle().y, true, DIM);
+            self.ui.text("Search", r.at.x + 20.0, r.middle().y, SMALL, DIM, Align::Left);
+            self.ui.text("Ctrl K", r.end().x - 7.0, r.middle().y, SMALL, FAINT, Align::Right);
+            if self.ui.take_pressed(r) {
+                self.later(|e, _| e.open_finder());
+            }
+        }
         let r = Rect::new(wide - 31.0, Y, 24.0, HIGH);
         if self.ui.over(r) {
             self.hint = if self.alone { "Show the sides again (Tab)" } else { "Hide both sides, for more room (Tab)" }.into();
@@ -1013,6 +1043,9 @@ impl Editor {
         let shift = self.ui.held.shift;
         let letters: Vec<char> = engine.presses().iter().filter(|_| ctrl).filter_map(|p| p.letter).collect();
         let pressed = |letter| letters.contains(&letter);
+        if self.covered {
+            return;
+        }
         // While something is being moved, the script must stay as it is.
         if self.page != Page::Home && !self.hold.moves() {
             let (z, y) = (pressed('z'), pressed('y'));
@@ -1129,6 +1162,7 @@ impl Game for Editor {
             {
                 self.set(None, &dialing.name, Some(dialing.text));
             }
+            let kept = self.keep_input(engine);
             self.use_keys(engine);
             for file in engine.dropped().to_vec() {
                 self.take_file(engine, &file);
@@ -1144,7 +1178,11 @@ impl Game for Editor {
                     // The right side first: clicking anywhere else finishes its fields.
                     self.panel();
                     self.berry_list();
+                    if let Some(name) = self.list_over.take().filter(|_| self.broken.is_none()) {
+                        self.right_click(engine, |_| Some(finder::About::Kind(name)));
+                    }
                     self.drawer(engine);
+                    self.rulers();
                     self.tool_row();
                 }
                 Page::Script => self.script_page(),
@@ -1155,6 +1193,9 @@ impl Game for Editor {
             if page != Page::Home {
                 self.top_bar();
                 self.bottom_bar();
+            }
+            if let Some(kept) = kept {
+                self.show_front(engine, kept);
             }
             for act in std::mem::take(&mut self.acts) {
                 act(self, engine);

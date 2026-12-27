@@ -58,6 +58,7 @@ impl Editor {
     }
 
     pub fn berry_list(&mut self) {
+        self.list_over = None;
         let wide = self.side();
         if wide == 0.0 {
             return;
@@ -161,7 +162,7 @@ impl Editor {
         self.list_high = next(8.0).end().y - top;
         self.ui.free();
         if self.ui.sign_button(line(r.end().y - 28.0, 21.0), Some(Sign::Plus), "New berry", Style::Plain) {
-            self.later(|e, g| e.add_berry(g, "Berry", "  picture ball\n  color 120 200 255\n  size 40\n"));
+            self.later(|e, g| e.add_plain_berry(g));
         }
     }
 
@@ -198,6 +199,9 @@ impl Editor {
             }
         } else if count > 0 {
             self.ui.text(&count.to_string(), row.end().x - 8.0, middle, SMALL, FAINT, Align::Right);
+        }
+        if over {
+            self.list_over = Some(kind.name.clone());
         }
         if self.ui.take_pressed(row) {
             let name = kind.name.clone();
