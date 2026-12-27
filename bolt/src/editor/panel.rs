@@ -415,7 +415,7 @@ impl Editor {
             (plain && !is_water && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
             (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Game settings\" to see it", "light", Some(("light", "200"))),
             (lit && world && !is_text && !is_water && !kind.shadow, Sign::Onion, "Shadow", "Lamps can not shine through it. For walls, trees and people", "shadow", Some(("shadow", ""))),
-            (lit && plain && !is_water && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
+            (lit && plain && kind.picture != boltberry_script::Picture::Square && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
             (world && kind.trail.is_none(), Sign::Bolt, "Trail", "A smooth line behind it that fades, like behind a sword or a falling star", "trail", Some(("trail", "0.4"))),
             (kind.stream.is_none(), Sign::Sparks, "Particles", "It leaves smoke, fire or something else behind", "stream", None),
             (!is_water && !part.piece, Sign::Drop, "Water", "A lake with waves. It mirrors what is above it, and who falls into it makes rings", "water", Some(("water", ""))),
