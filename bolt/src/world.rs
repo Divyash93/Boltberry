@@ -2369,6 +2369,32 @@ mod tests {
         }
     }
 
+    /// Run it with: cargo test --release -p bolt -- --ignored --nocapture speed_of_states
+    #[test]
+    #[ignore = "only for measuring"]
+    fn speed_of_states() {
+        let states = "  state wait\n    vx = 0\n    go to walk after 0.4\n  state walk\n    vx = 60\n    every frame\n      x += vx * dt\n    go to back if x > 400\n    go to wait after 1.5\n\
+            \u{20} state back\n    vx = -90\n    every frame\n      x += vx * dt\n    go to walk if x < -400\n  any state\n    go to back if y > 5000\n";
+        let by_hand = "  states wait walk back\n  every frame\n    if state == wait\n      if lasted > 0.4\n        state = walk\n        vx = 60\n    else if state == walk\n      x += vx * dt\n      if x > 400\n        state = back\n        vx = -90\n\
+            \u{20}     else if lasted > 1.5\n        state = wait\n        vx = 0\n    else\n      x += vx * dt\n      if x < -400\n        state = walk\n        vx = 60\n";
+        for (name, lines) in [("states", states), ("by hand", by_hand)] {
+            for many in [1_000, 10_000, 100_000] {
+                let script = format!("game\n  start\n    repeat {many}\n      make A at random(-400, 400), random(-200, 200)\n        wait_more = random(0, 1)\nberry A\n  vx = 0\n  wait_more = 0\n{lines}");
+                let mut t = Test::new(&script);
+                let block = t.world.program.blocks.iter().find(|b| b.happens == Happens::Frame).unwrap();
+                let wide = block.wide;
+                let mut times = Vec::new();
+                for _ in 0..400 {
+                    let start = std::time::Instant::now();
+                    t.step(1.0 / 60.0);
+                    times.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                times.sort_by(f64::total_cmp);
+                println!("{name}: {many:>6} berries, four at once {wide}: {:.3} ms each frame", times[200]);
+            }
+        }
+    }
+
     /// Run it with: cargo test --release -p bolt -- --ignored --nocapture speed_of_a_physics_game
     #[test]
     #[ignore = "only for measuring"]

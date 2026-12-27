@@ -71,6 +71,8 @@ pub enum Sign {
     Opened,
     Folded,
     Pause,
+    /// Two states, and the ways between them.
+    Machine,
     /// An eye that is closed.
     Hidden,
     Pointer,
@@ -91,7 +93,7 @@ pub const ALL: &[Sign] = {
         Shoot, Repeat, Clock, Back, Search, Book, Body, Keep, Jump, Mouse,
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
-        Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Hidden,
+        Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Machine, Hidden,
         Pointer, Move, Size, Front, Sides,
     ]
 };
@@ -324,6 +326,12 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
         Sign::Opened => vec![Line(&[(2.5, 4.5), (6.5, 8.5), (10.5, 4.5)])],
         Sign::Folded => vec![Line(&[(4.5, 2.5), (8.5, 6.5), (4.5, 10.5)])],
         Sign::Pause => vec![Full(&[(3.0, 2.5), (5.2, 2.5), (5.2, 10.5), (3.0, 10.5)]), Full(&[(7.8, 2.5), (10.0, 2.5), (10.0, 10.5), (7.8, 10.5)])],
+        Sign::Machine => vec![
+            circle(3.3, 3.3, 2.0),
+            circle(9.7, 9.7, 2.0),
+            Line(&[(5.8, 3.3), (9.7, 3.3), (9.7, 7.2)]),
+            Line(&[(8.0, 5.6), (9.7, 7.2), (11.4, 5.6)]),
+        ],
         Sign::Hidden => vec![
             Arc(6.5, 2.0, 6.3, 28.0, 152.0),
             Line(&[(6.5, 8.3), (6.5, 10.8)]),

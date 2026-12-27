@@ -74,7 +74,8 @@ const GAME: [(&str, &str, &str); 16] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 30] = [
+const BERRY: [(&str, &str, &str, &str); 31] = [
+    ("States", "States", "state machine animator fsm transition behaviour ai idle run jump", "states"),
     ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
     ("Switch", "Menu", "menu settings toggle checkbox on off ui", "switch"),
     ("Bar", "Menu", "health progress loading ui hud", "bar"),
@@ -263,7 +264,8 @@ impl Editor {
         if let Some(berry) = &kind {
             let part = self.outline.iter().map(|p| &p.1).find(|p| p.name.as_ref() == Some(berry) && !p.effect && !p.level);
             for (label, section, words, setting) in BERRY {
-                let has = setting.is_empty() && label != "Value" || part.is_some_and(|p| p.setting(setting).is_some());
+                let machine = self.program().kinds.iter().any(|k| k.name == *berry && k.machine);
+                let has = setting == "states" && machine || setting.is_empty() && label != "Value" || part.is_some_and(|p| p.setting(setting).is_some());
                 let what = if has { format!("Setting of {berry}") } else { format!("Add to {berry}") };
                 add(if has { Sign::Settings } else { Sign::Plus }, label, &what, words, Box::new(move |e, _| e.jump_to(section, label, !has)));
             }

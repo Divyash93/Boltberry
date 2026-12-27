@@ -115,6 +115,7 @@ impl Editor {
         self.ask_why(engine, dt);
         self.draw_ways();
         self.draw_why(engine);
+        self.held_states(engine);
         if self.held.script {
             self.held_script();
         }

@@ -15,13 +15,13 @@ const WAIT: f32 = 0.12;
 
 pub(super) struct Why {
     pub open: bool,
-    berry: Option<Berry>,
+    pub berry: Option<Berry>,
     /// The kind and place of the berry, to find it again after a change of the script.
     known: Option<(String, Vec2)>,
     /// For which moment and version of the game the answer is.
     asked: Option<(u64, u32, Option<Berry>)>,
     wait: f32,
-    answer: Option<(Watch, f32)>,
+    pub answer: Option<(Watch, f32)>,
 }
 
 impl Default for Why {

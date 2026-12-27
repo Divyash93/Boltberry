@@ -348,6 +348,15 @@ impl Editor {
         self.water_part(f, part, kind);
         self.berry_eye_part(f, part, kind);
         self.screen_place_part(f, part, kind);
+        if kind.machine && self.section(f, Sign::Machine, "States", true, &kind.states.len().to_string()) {
+            let r = f.row(ROW);
+            if self.ui.over(r) {
+                self.hint = kind.states.join(", ");
+            }
+            if self.ui.sign_button(r, Some(Sign::Machine), "Show its states", Style::Plain) {
+                self.open_states();
+            }
+        }
         let values = part.values.len() + part.words.len() + self.given_values(part).len();
         if (values > 0 || self.wants("values")) && self.section(f, Sign::Values, "Values", true, &values.to_string()) {
             self.values_part(f, Some(&name), part);
@@ -449,7 +458,8 @@ impl Editor {
             (no_tool, Sign::Click, "Text field", "The player writes words into it, like a name", "field", None),
             (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
         ];
-        let more: [More; 8] = [
+        let more: [More; 9] = [
+            (!kind.machine && !part.piece && !is_text, Sign::Machine, "States", "What it can do, like stand, walk and jump, one at a time, and when it changes", "states", None),
             (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
             (still && free && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
             (still && free && !is_water && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
@@ -484,7 +494,9 @@ impl Editor {
                 if matches!(line, "stream" | "shader") {
                     self.open.list = Some(line);
                 }
-                if matches!(line, "slider" | "switch" | "bar" | "field") {
+                if line == "states" {
+                    self.add_states(&name);
+                } else if matches!(line, "slider" | "switch" | "bar" | "field") {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.control(&berry, line));
                 } else if line == "water" {

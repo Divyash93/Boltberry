@@ -12,12 +12,14 @@ pub enum Tab {
     Files,
     Mistakes,
     Moves,
+    States,
 }
 
-pub const TABS: [(Tab, Sign, &str, &str); 3] = [
+pub const TABS: [(Tab, Sign, &str, &str); 4] = [
     (Tab::Files, Sign::Folder, "Files", "Pictures, sounds and characters of this game. Drag them into the scene"),
     (Tab::Mistakes, Sign::Bolt, "Mistakes", "What is wrong in the script, and why the game stopped"),
     (Tab::Moves, Sign::Video, "Animation", "The animations of the chosen berry"),
+    (Tab::States, Sign::Machine, "States", "What the chosen berry can do, like stand, walk and jump, and when it changes"),
 ];
 
 /// A file on its way into the scene.
@@ -72,6 +74,9 @@ impl Editor {
             if self.ui.sign_button(r, Some(sign), &name, if now == Some(tab) { Style::On } else { Style::Ghost }) {
                 self.mistake_seen = true;
                 self.desk.tab = (now != Some(tab)).then_some(tab);
+                if self.desk.tab == Some(Tab::States) {
+                    self.open_states();
+                }
                 self.alone = false;
                 self.desk.save();
             }
@@ -99,6 +104,7 @@ impl Editor {
                 Some(Tab::Files) => self.files_part(inside),
                 Some(Tab::Mistakes) => self.mistakes_part(inside),
                 Some(Tab::Moves) => self.moves_part(inside),
+                Some(Tab::States) => self.states_part(inside),
                 None => {}
             }
         }

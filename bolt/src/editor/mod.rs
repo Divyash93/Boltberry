@@ -19,6 +19,7 @@ mod held;
 mod finder;
 mod home;
 mod list;
+mod machine;
 mod panel;
 mod pieces;
 mod ready;
@@ -192,6 +193,8 @@ pub struct Editor {
     listens: bool,
     /// The last sound that was listened to.
     heard: String,
+    /// The states of the chosen berry.
+    machine: machine::Machine,
     /// What is looked for in the files, a file that the mouse holds, and files that are being
     /// chosen in a window.
     find_file: String,
@@ -295,6 +298,7 @@ impl Editor {
             pointer: Pointer::Default,
             listens: false,
             heard: String::new(),
+            machine: machine::Machine::default(),
             find_file: String::new(),
             carry: None,
             picks: None,

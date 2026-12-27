@@ -784,6 +784,44 @@ What the player chose is kept when the game is closed.
 | `states idle run jump` | Names for what a berry is doing: `state = run`, `if state == jump`. `lasted` is how many seconds it is in this state |
 | `play coin here` | The sound comes from the place of the berry: from the left or right, and quieter far away |
 
+### State machines
+
+A berry is in one state at a time. Each state says what happens in it, and when it goes on to another one:
+
+    berry Hero
+      physics
+
+      state idle
+        vx = 0
+        go to run if key left or key right
+        go to jump if pressed space
+
+      state run
+        every frame
+          vx = (key right - key left) * 260
+        go to idle if not key left and not key right
+        go to jump if pressed space
+
+      state jump
+        vy = 620
+        play jump
+        go to idle after 0.2 if ground
+
+| Write | What it does |
+|---|---|
+| `state run` | Lines under it happen once, when it begins. The first state of a berry is the one it starts in |
+| `go to run if key right` | A way to another state. The first one in the script that is open is taken, still in the same frame |
+| `go to idle after 0.5` | Goes there after half a second. `after 0.5 if ground` needs both |
+| `every frame`, `touch Coin`, `end` | In a state: only while it is in it, and once when it ends |
+| `any state` | Ways that work from every state, like `go to dead if health < 1` |
+
+`go to hurt` also works in every other line of the berry, for example under `touch Enemy`. With `animate "run"` in a state, each
+one has its own animation. Pieces can have states too, and a berry can add its own to them.
+
+In the editor, the tab **States** at the bottom shows them as boxes and arrows: pull from one state to another to make a way. In a
+held game (F6), click a berry to see in which state it was at that moment, and which way it took. States become the same
+machine code as all other lines.
+
 ### Endless worlds
 
     game

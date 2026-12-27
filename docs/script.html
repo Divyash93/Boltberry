@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html" aria-current=page>Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#state-machines">State machines</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a></nav></aside><main>
 <h1>Script commands</h1>
 <p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
 belong together start further to the right.</p>
@@ -451,6 +451,34 @@ belong together start further to the right.</p>
 <tr><td><code>states idle run jump</code></td><td>Names for what a berry is doing: <code>state = run</code>, <code>if state == jump</code>. <code>lasted</code> is how many seconds it is in this state</td></tr>
 <tr><td><code>play coin here</code></td><td>The sound comes from the place of the berry: from the left or right, and quieter far away</td></tr>
 </tbody></table></div>
+<h2 id="state-machines">State machines</h2><p>A berry is in one state at a time. Each state says what happens in it, and when it goes on to another one:</p>
+<pre><code><span class="k">berry</span> <span class="n">Hero</span>
+  <span class="k">physics</span>
+
+  state idle
+    vx = <span class="d">0</span>
+    <span class="k">go</span> <span class="k">to</span> run <span class="k">if</span> <span class="k">key</span> <span class="k">left</span> <span class="k">or</span> <span class="k">key</span> <span class="k">right</span>
+    <span class="k">go</span> <span class="k">to</span> jump <span class="k">if</span> <span class="k">pressed</span> space
+
+  state run
+    <span class="k">every</span> <span class="k">frame</span>
+      vx = (<span class="k">key</span> <span class="k">right</span> - <span class="k">key</span> <span class="k">left</span>) * <span class="d">260</span>
+    <span class="k">go</span> <span class="k">to</span> idle <span class="k">if</span> <span class="k">not</span> <span class="k">key</span> <span class="k">left</span> <span class="k">and</span> <span class="k">not</span> <span class="k">key</span> <span class="k">right</span>
+    <span class="k">go</span> <span class="k">to</span> jump <span class="k">if</span> <span class="k">pressed</span> space
+
+  state jump
+    vy = <span class="d">620</span>
+    <span class="k">play</span> jump
+    <span class="k">go</span> <span class="k">to</span> idle after <span class="d">0.2</span> <span class="k">if</span> ground</code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>state run</code></td><td>Lines under it happen once, when it begins. The first state of a berry is the one it starts in</td></tr>
+<tr><td><code>go to run if key right</code></td><td>A way to another state. The first one in the script that is open is taken, still in the same frame</td></tr>
+<tr><td><code>go to idle after 0.5</code></td><td>Goes there after half a second. <code>after 0.5 if ground</code> needs both</td></tr>
+<tr><td><code>every frame</code>, <code>touch Coin</code>, <code>end</code></td><td>In a state: only while it is in it, and once when it ends</td></tr>
+<tr><td><code>any state</code></td><td>Ways that work from every state, like <code>go to dead if health &lt; 1</code></td></tr>
+</tbody></table></div>
+<p><code>go to hurt</code> also works in every other line of the berry, for example under <code>touch Enemy</code>. With <code>animate "run"</code> in a state, each one has its own animation. Pieces can have states too, and a berry can add its own to them.</p>
+<p>In the editor, the tab <strong>States</strong> at the bottom shows them as boxes and arrows: pull from one state to another to make a way. In a held game (F6), click a berry to see in which state it was at that moment, and which way it took. States become the same machine code as all other lines.</p>
 <h2 id="endless-worlds">Endless worlds</h2><pre><code><span class="k">game</span>
   <span class="k">camera</span> <span class="n">Player</span>
   <span class="k">every</span> <span class="k">area</span> <span class="d">800</span> <span class="d">600</span>
