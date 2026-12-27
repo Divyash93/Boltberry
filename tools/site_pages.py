@@ -179,7 +179,6 @@ press Create.</p>
 
 {h2(side[3])}
 {picture("editor", "The editor with the game Catch")}
-<p class="note">This is the newest editor. Version 0.1.0, the download, looks different and does not have all of this yet. Build Boltberry yourself, or wait for the next version.</p>
 <ul>
 <li><strong>Left:</strong> Game settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
@@ -322,7 +321,6 @@ Very big games keep less than a minute.</p>
 </ol>
 <p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
 Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 {h2("Standing, corners, fonts and keys")}
 {picture("small", "Yellow players in front of and behind trees, a title with rainbow colours, and a box with clean corners", "Who is lower is in front. The title has a shader, and the box keeps its corners.")}
@@ -334,7 +332,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 <li><strong>Keys</strong>: give them a name in Game settings. With <code>ask key jump</code> the player chooses another one, and it is still there next time.
 <code>rumble</code> shakes the gamepad.</li>
 </ul>
-<p class="note">Version 0.1.0, the download, does not have this yet. Rumble has not been tried with a real gamepad yet.</p>
+<p class="note">Rumble has not been tried with a real gamepad yet.</p>
 {more("Berries and looks")}{more("Keys that the player can change", "Keys")}
 
 {h2("Shadows, relief, water and trails")}
@@ -347,7 +345,6 @@ Nothing is written down while you play, so your game does not get slower. The la
 <li><strong>Trail</strong>: a smooth line behind it, like behind a sword.</li>
 </ul>
 <p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("Shadows, relief, water and trails")}
 
 {h2("State machines")}
@@ -359,7 +356,6 @@ extra file for it. It is written in the script, and the editor draws it as boxes
 <li>Pull from one state to another to make a way. Click its words to say when it is open.</li>
 <li>Press F6 in a running game and click a berry. You see in which state it is and which way it took. Go back in time, and the picture goes back too.</li>
 </ul>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("State machines")}
 
 {h2("Lists")}
@@ -371,7 +367,6 @@ extra file for it. It is written in the script, and the editor draws it as boxes
 <li>One click saves it, so high scores are still there tomorrow.</li>
 <li>F3 shows what is in every list while the game runs, and going back in time brings the old values back.</li>
 </ul>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("Lists")}
 
 {h2("Menus and dialogs")}
@@ -384,7 +379,6 @@ are, and what happens then. The box, the letters that come one by one and the an
 <li>On the right, write which value it changes, like <code>volume</code>.</li>
 <li>A text can have several lines, or come letter by letter: <strong>Line length</strong> and <strong>Letter by letter</strong>.</li>
 </ul>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("Sliders, switches, bars and text fields", "Sliders and text fields")}{more("Characters that talk", "Dialogs")}
 
 {h2("Aseprite and Tiled")}
@@ -396,7 +390,7 @@ running game changes.</p>
 <li>A layer in Tiled is the berry with the same name, so <code>berry Ground</code> with <code>solid</code> makes all its tiles walls.</li>
 <li>An object with the name of a berry is made at its place, with its own values.</li>
 </ul>
-<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version. It was tested with files made for it, so tell us if a file of yours does not work.</p>
+<p class="note">This was tested with files made for it, so tell us if a file of yours does not work.</p>
 {more("Aseprite and Tiled")}
 
 {h2(side[0])}

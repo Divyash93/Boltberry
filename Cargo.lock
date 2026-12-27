@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "bolt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "boltberry",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "boltberry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "cpal",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "boltberry-bones"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -251,11 +251,11 @@ dependencies = [
 
 [[package]]
 name = "boltberry-paths"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "boltberry-script"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "boltberry-video"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows",
 ]
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "catch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "boltberry",
 ]
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "speedtest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "boltberry",
 ]
