@@ -74,7 +74,14 @@ const GAME: [(&str, &str, &str); 16] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 23] = [
+const BERRY: [(&str, &str, &str, &str); 30] = [
+    ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
+    ("Switch", "Menu", "menu settings toggle checkbox on off ui", "switch"),
+    ("Bar", "Menu", "health progress loading ui hud", "bar"),
+    ("Text field", "Menu", "input write type name textbox ui", "field"),
+    ("Round corners", "Menu", "panel button rounded box radius ui", "round"),
+    ("Line length", "Menu", "wrap long text paragraph lines", "wide"),
+    ("Letter by letter", "Menu", "typewriter text speed", "letters"),
     ("Size", "Looks", "big small scale width height", ""),
     ("Color", "Looks", "colour tint paint see-through", ""),
     ("Layer", "Looks", "front back behind order depth", ""),
@@ -229,7 +236,7 @@ impl Editor {
     fn entries(&self, wanted: &str) -> Vec<Entry> {
         let mut all: Vec<Entry> = Vec::new();
         let mut add = |sign, name: &str, what: &str, words, act: Act| all.push(Entry { sign, name: name.into(), what: what.into(), words, act });
-        for kind in &self.program().kinds {
+        for kind in self.program().kinds.iter().filter(|k| !k.built_in) {
             let name = kind.name.clone();
             add(Sign::Drop, &kind.name, "Berry", "", Box::new(move |e, _| e.show_kind(name)));
         }
@@ -239,6 +246,10 @@ impl Editor {
                 (e.page, e.brush) = (Page::Scene, None);
                 e.show_piece(name);
             }));
+        }
+        for dialog in &self.program().dialogs {
+            let name = dialog.clone();
+            add(Sign::Book, dialog, "Dialog", "talk say", Box::new(move |e, _| e.show_dialog(&name)));
         }
         for level in &self.program().levels {
             let name = level.clone();
@@ -320,6 +331,7 @@ impl Editor {
             (Sign::Redo, "Do it again", "Ctrl+Y", "redo", Box::new(|e, g| e.undo(g, false))),
             (Sign::Plus, "New berry", "Command", "add object sprite", Box::new(|e, g| e.add_plain_berry(g))),
             (Sign::Plus, "New level", "Command", "add scene", Box::new(|e, _| e.new_level())),
+            (Sign::Plus, "New dialog", "Command", "talk say conversation characters story npc choose answers", Box::new(|e, _| e.new_dialog())),
             (Sign::Plus, "New piece", "Command", "add component share", Box::new(|e, g| {
                 e.page = Page::Scene;
                 e.new_piece(g);

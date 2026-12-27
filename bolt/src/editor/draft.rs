@@ -215,9 +215,56 @@ impl Draft {
         })
     }
 
+    /// The same for words.
+    pub fn words(&mut self, part: Option<&str>, name: &str, to: &str) -> Done {
+        let (path, part) = self.part(part)?;
+        self.with(&path, |text| part.set_words(text, name, to))
+    }
+
+    /// `name`, `name = 5` or `name = "Anna"`.
+    pub fn typed_value(&mut self, part: Option<&str>, typed: &str) -> Done {
+        let (name, to) = typed.split_once('=').map_or((typed, None), |(n, to)| (n, Some(to.trim())));
+        let name = name.trim();
+        self.new_value(part, name)?;
+        match to {
+            None | Some("") => Ok(()),
+            Some(to) => match to.parse() {
+                Ok(n) => self.value(part, name, Some(n)),
+                Err(_) => self.words(part, name, &to.replace('"', "")),
+            },
+        }
+    }
+
+    /// A slider and so on also gets a value of its own, which can be changed to another one.
+    pub fn control(&mut self, berry: &str, setting: &str) -> Done {
+        for other in ["text", "picture", "bones", "video", "frames", "corners", "skin", "slider", "switch", "bar", "field", "font"] {
+            self.setting(Some(berry), other, None)?;
+        }
+        if setting != "bar" {
+            self.setting(Some(berry), "label", None)?;
+        }
+        let name = if setting == "field" { "words" } else { "value" };
+        let part = self.part(Some(berry))?.1;
+        if !part.values.iter().map(|v| &v.0).chain(part.words.iter().map(|w| &w.0)).any(|n| n == name) {
+            if setting == "field" { self.words(Some(berry), name, "")? } else { self.value(Some(berry), name, Some(1.0))? }
+        }
+        let line = match setting {
+            "slider" | "bar" => "value 0 to 1",
+            "field" => "words \"Write here\"",
+            _ => "value",
+        };
+        self.setting(Some(berry), setting, Some(line))
+    }
+
+    pub fn new_dialog(&mut self, name: &str) -> Done {
+        check_name(name)?;
+        self.check_free(name)?;
+        self.add_part(name, format!("dialog {name}\n  say \"Hello! Do you like berries?\" by \"Anna\"\n  choose\n    \"Yes\"\n      say \"Me too!\" by \"Anna\"\n    \"No\"\n      say \"Oh.\" by \"Anna\"\n"))
+    }
+
     pub fn new_value(&mut self, part: Option<&str>, name: &str) -> Done {
         check_name(name)?;
-        if self.part(part)?.1.values.iter().any(|v| v.0 == name) {
+        if self.part(part).is_ok_and(|p| p.1.values.iter().map(|v| &v.0).chain(p.1.words.iter().map(|w| &w.0)).any(|n| n == name)) {
             return Err(format!("\"{name}\" is already there"));
         }
         self.value(part, name, Some(0.0))
@@ -449,6 +496,11 @@ impl Draft {
         self.change_scene(|scene, text| scene.set(text, i, name, to))
     }
 
+    /// The same for words.
+    pub fn own_words(&mut self, i: usize, name: &str, to: &str) -> Done {
+        self.change_scene(|scene, text| scene.set_words(text, i, name, to))
+    }
+
     pub fn music(&mut self, file: Option<&str>) -> Done {
         self.change_scene(|scene, text| scene.set_music(text, file))
     }
@@ -673,6 +725,37 @@ mod tests {
         assert!(!d.texts[&path].contains("corners") && !d.texts[&path].contains("shoot"));
         d.picture("A", "ball").unwrap();
         assert!(Files::new(&path, &d.texts).load(&mut Album::default()).is_ok(), "{}", d.texts[&path]);
+    }
+
+    #[test]
+    fn menus_words_and_dialogs_can_be_made() {
+        let mut t = Test::new("menus");
+        for (i, control) in ["slider", "switch", "bar", "field"].into_iter().enumerate() {
+            let name = format!("Tool{i}");
+            t.d.new_berry(&name, "  size 20\n  picture square\n  label \"A\"\n").unwrap();
+            t.d.control(&name, control).unwrap();
+            t.check();
+        }
+        // One can become another one, and keeps its value.
+        t.d.control("Tool0", "field").unwrap();
+        t.d.control("Tool0", "slider").unwrap();
+        t.check();
+        t.d.typed_value(Some("Tool0"), "town = \"Rome\"").unwrap();
+        t.d.typed_value(Some("Tool0"), "far = 2.5").unwrap();
+        assert!(t.d.typed_value(Some("Tool0"), "town").is_err());
+        t.d.words(Some("Tool0"), "town", "New York").unwrap();
+        let part = t.d.part(Some("Tool0")).unwrap().1;
+        assert!(part.words.contains(&("town".into(), "New York".into())) && part.values.contains(&("far".into(), 2.5)));
+        t.d.place("Tool0", 5.0, 5.0).unwrap();
+        let last = t.d.scene_of(None).unwrap().1.placed.len() - 1;
+        t.d.own_words(last, "town", "Paris").unwrap();
+        assert_eq!(t.d.scene_of(None).unwrap().1.placed[last].words, [("town".into(), "Paris".into())]);
+        t.d.new_dialog("Meeting").unwrap();
+        t.check();
+        // Everything else still finds its parts.
+        t.d.put(Some("Tool1"), "layer", Some("3")).unwrap();
+        t.d.remove_value(Some("Tool0"), "town").unwrap();
+        assert!(t.d.part(Some("Tool0")).unwrap().1.words.iter().all(|w| w.0 != "town"));
     }
 
     #[test]

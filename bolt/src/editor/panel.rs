@@ -7,6 +7,8 @@ use boltberry_script::{Align as Side, Body, KindInfo};
 
 #[path = "effects_part.rs"]
 pub(super) mod effects_part;
+#[path = "menu_part.rs"]
+mod menu_part;
 
 pub(super) const ROW: f32 = 19.0;
 const LABEL: f32 = 60.0;
@@ -199,7 +201,8 @@ impl Editor {
                 *c >= ANGLE && !name.contains(' ') && !physics
             });
             for (column, (name, _)) in own {
-                let given = set.iter().any(|v| v.0 == *name);
+                let mut own_words = self.scene.placed[i].words.iter();
+                let given = set.iter().any(|v| v.0 == *name) || own_words.any(|w| w.0 == *name);
                 let (r, back) = f.with_cross(&mut self.ui, name, given);
                 if back {
                     let name = name.clone();
@@ -207,6 +210,20 @@ impl Editor {
                         let message = format!("{name} is like in all others again");
                         e.apply(g, "", &message, false, |d| d.own_value(i, &name, None));
                     });
+                }
+                if kind.is_text(column) {
+                    let now = boltberry_script::words_of(values[column]);
+                    if let Some(typed) = self.ui.field(&format!("this {name}"), r, &now, false)
+                        && typed.done
+                        && *typed.text != *now
+                    {
+                        let (name, new) = (name.clone(), typed.text.replace('"', ""));
+                        self.later(move |e, g| {
+                            let message = format!("Only this one: {name} = \"{new}\"");
+                            e.apply(g, "", &message, false, |d| d.own_words(i, &name, &new));
+                        });
+                    }
+                    continue;
                 }
                 let step = if column == ANGLE { 5.0 } else { step_of(values[column]) };
                 if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], step, !given) {
@@ -326,11 +343,12 @@ impl Editor {
             self.pieces_part(f, part);
         }
         self.looks_part(f, part, kind);
+        self.menu_part(f, part, kind);
         self.body_part(f, part, kind);
         self.water_part(f, part, kind);
         self.berry_eye_part(f, part, kind);
         self.screen_place_part(f, part, kind);
-        let values = part.values.len() + self.given_values(part).len();
+        let values = part.values.len() + part.words.len() + self.given_values(part).len();
         if (values > 0 || self.wants("values")) && self.section(f, Sign::Values, "Values", true, &values.to_string()) {
             self.values_part(f, Some(&name), part);
         }
@@ -408,11 +426,13 @@ impl Editor {
         let is_water = kind.water.is_some();
         let lit = !kind.fixed && !kind.clear;
         let world = kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
-        let looks: [More; 11] = [
+        let looks: [More; 13] = [
             (!is_text && !part.piece && part.setting("label").is_none(), Sign::File, "Label", "Words on it, like on a button", "label", Some(("label", "\"Label\""))),
             (matches!(kind.picture, boltberry_script::Picture::File(_)) && kind.frames.is_none(), Sign::Video, "Animation", "Its picture has frames side by side", "frames", None),
             (grounded && !is_water && kind.stands.is_none(), Sign::Front, "Stands", "Whoever is lower on the screen is in front. For games seen from above, like a player behind a tree", "stands", Some(("stands", ""))),
             (plain && !is_water && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
+            (is_text && kind.wide.is_none(), Sign::File, "Line length", "Longer words go on in the next line", "wide", Some(("wide", "300"))),
+            (is_text && kind.letters.is_none(), Sign::Clock, "Letter by letter", "The words come as if somebody writes them", "letters", Some(("letters", "30"))),
             (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Game settings\" to see it", "light", Some(("light", "200"))),
             (lit && world && !is_text && !is_water && !kind.shadow, Sign::Onion, "Shadow", "Lamps can not shine through it. For walls, trees and people", "shadow", Some(("shadow", ""))),
             (lit && plain && kind.picture != boltberry_script::Picture::Square && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
@@ -420,6 +440,14 @@ impl Editor {
             (kind.stream.is_none(), Sign::Sparks, "Particles", "It leaves smoke, fire or something else behind", "stream", None),
             (!is_water && !part.piece, Sign::Drop, "Water", "A lake with waves. It mirrors what is above it, and who falls into it makes rings", "water", Some(("water", ""))),
             (!is_water && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
+        ];
+        let no_tool = kind.tool.is_none() && !is_text && !is_water && !bones && !part.piece;
+        let menus: [More; 5] = [
+            (no_tool, Sign::Click, "Slider", "The player changes a value with it, by mouse, arrow keys or gamepad", "slider", None),
+            (no_tool, Sign::Click, "Switch", "Turns a value on and off: 1 and 0", "switch", None),
+            (no_tool, Sign::Click, "Bar", "Shows how big a value is, like health", "bar", None),
+            (no_tool, Sign::Click, "Text field", "The player writes words into it, like a name", "field", None),
+            (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
         ];
         let more: [More; 8] = [
             (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
@@ -431,7 +459,7 @@ impl Editor {
             (part.values.is_empty(), Sign::Values, "Value", "A number of its own, like speed or lives", "values", None),
             (part.uses().is_empty() && (!part.piece || self.pieces.len() > 1), Sign::Piece, "Piece", "Something that many berries share", "pieces", None),
         ];
-        for (title, all) in [("Looks", &looks[..]), ("Settings", &more[..])] {
+        for (title, all) in [("Looks", &looks[..]), ("For menus", &menus[..]), ("Settings", &more[..])] {
             let all: Vec<&More> = all.iter().filter(|m| m.0).collect();
             if all.is_empty() {
                 continue;
@@ -446,6 +474,7 @@ impl Editor {
                     "label" | "frames" | "stands" | "corners" => "Looks",
                     "light" | "stream" | "shader" | "shadow" | "relief" | "trail" => "Light and effects",
                     "water" => "Water",
+                    "slider" | "switch" | "bar" | "field" | "round" | "wide" | "letters" => "Menu",
                     "values" => "Values",
                     "pieces" => "Pieces",
                     _ => "On the screen",
@@ -455,7 +484,10 @@ impl Editor {
                 if matches!(line, "stream" | "shader") {
                     self.open.list = Some(line);
                 }
-                if line == "water" {
+                if matches!(line, "slider" | "switch" | "bar" | "field") {
+                    let berry = name.clone();
+                    self.change("", format!("{name}: {help}"), move |d| d.control(&berry, line));
+                } else if line == "water" {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.water(&berry));
                 } else if let Some((setting, to)) = setting {
@@ -1078,6 +1110,20 @@ impl Editor {
                 self.change("", format!("{name} is gone"), move |d| d.remove_value(berry.as_deref(), &name));
             }
         }
+        for (name, words) in &part.words {
+            let (r, away) = f.with_cross(&mut self.ui, name, true);
+            if let Some(typed) = self.ui.field(&format!("{of} words {name}"), r, words, false)
+                && typed.done
+                && typed.text != *words
+            {
+                let (berry, name, new) = (berry.clone(), name.clone(), typed.text.replace('"', ""));
+                self.change("", format!("{name} = \"{new}\""), move |d| d.words(berry.as_deref(), &name, &new));
+            }
+            if away {
+                let (berry, name) = (berry.clone(), name.clone());
+                self.change("", format!("{name} is gone"), move |d| d.remove_value(berry.as_deref(), &name));
+            }
+        }
         // What comes from a piece is dim. Changing it here changes only this berry.
         for (name, value) in self.given_values(part) {
             let r = f.named(&mut self.ui, &name);
@@ -1092,6 +1138,9 @@ impl Editor {
         }
         let r = f.row(ROW);
         let (field, button) = with_button(r, 24.0);
+        if self.ui.over(field) {
+            self.hint = "A name, or with what is in it: speed = 5, or town = \"Rome\"".into();
+        }
         let value = self.new_value.clone();
         let mut add = false;
         if let Some(typed) = self.ui.field(&format!("{of} new value"), field, &value, false) {
@@ -1102,8 +1151,9 @@ impl Editor {
         }
         if self.ui.sign_button(button, Some(Sign::Plus), "", Style::Plain) || add {
             let name = self.new_value.trim().to_string();
+            let message = if name.contains('=') { name.clone() } else { format!("{name} = 0") };
             self.later(move |e, g| {
-                if e.apply(g, "", &format!("{name} = 0"), true, |d| d.new_value(berry.as_deref(), &name)) {
+                if e.apply(g, "", &message, true, |d| d.typed_value(berry.as_deref(), &name)) {
                     e.new_value.clear();
                 }
             });

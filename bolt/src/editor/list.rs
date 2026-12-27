@@ -127,7 +127,7 @@ impl Editor {
         let kinds = self.program().kinds.clone();
         let mut counts = vec![0; kinds.len()];
         self.shown.iter().for_each(|b| counts[b.kind] += 1);
-        let groups: Vec<Vec<usize>> = GROUPS.iter().map(|g| (0..kinds.len()).filter(|i| group_of(&kinds[*i]) == g.0 && fits(&kinds[*i].name, &find)).collect()).collect();
+        let groups: Vec<Vec<usize>> = GROUPS.iter().map(|g| (0..kinds.len()).filter(|i| !kinds[*i].built_in && group_of(&kinds[*i]) == g.0 && fits(&kinds[*i].name, &find)).collect()).collect();
         let one = groups.iter().filter(|g| !g.is_empty()).count() < 2;
         for ((_, name), all) in GROUPS.iter().zip(groups) {
             if all.is_empty() {
@@ -157,6 +157,20 @@ impl Editor {
                     e.message.clear();
                     e.show_piece(name);
                 });
+            }
+        }
+        let dialogs: Vec<String> = self.program().dialogs.iter().filter(|n| fits(n, &find)).cloned().collect();
+        let (open, new) = self.list_head(next(HIGH), "Dialogs", dialogs.len(), Some("A new dialog: characters that talk, and answers for the player"));
+        if new {
+            self.new_dialog();
+        }
+        for name in dialogs.into_iter().filter(|_| open) {
+            let r = next(HIGH);
+            if self.ui.over(r) {
+                self.hint = format!("Opens its script. It starts with: talk {name}");
+            }
+            if self.ui.row(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), Some(Sign::Book), &name, false) {
+                self.later(move |e, _| e.show_dialog(&name));
             }
         }
         self.list_high = next(8.0).end().y - top;

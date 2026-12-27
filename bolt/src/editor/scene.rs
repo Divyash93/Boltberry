@@ -36,6 +36,11 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
                 values[column] = *value;
             }
         }
+        for (name, words) in &p.words {
+            if let Some(column) = columns.iter().position(|c| c.0 == *name) {
+                values[column] = boltberry_script::number_of(words);
+            }
+        }
         rows[kind] += 1;
         Some(Shown { kind, row: rows[kind] - 1, values })
     };
