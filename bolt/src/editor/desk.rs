@@ -137,6 +137,15 @@ impl Picker {
 }
 
 impl Editor {
+    /// How wide the left and the right side are. 0 while they are hidden.
+    pub(super) fn side(&self) -> f32 {
+        if self.alone { 0.0 } else { self.desk.side }
+    }
+
+    pub(super) fn wide(&self) -> f32 {
+        if self.alone { 0.0 } else { self.desk.wide }
+    }
+
     /// The first line of a part of the right side. A click folds it. The answer says if it is
     /// open. `state` says in a few words what is in it.
     pub(super) fn section(&mut self, f: &mut Flow, sign: Sign, name: &str, open: bool, state: &str) -> bool {

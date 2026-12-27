@@ -557,7 +557,7 @@ impl Editor {
         }
         let size = self.ui.size;
         let high = if self.draw.file.is_some() && self.draw.form.is_none() { timeline::HIGH } else { 0.0 };
-        let middle = Rect::new(SIDE, TOP, (size.x - SIDE - PANEL_WIDE).max(40.0), (size.y - TOP - BAR - high).max(40.0));
+        let middle = Rect::new(self.side(), TOP, (size.x - self.side() - self.wide()).max(40.0), (size.y - TOP - BAR - high).max(40.0));
         // The sides first: clicking anywhere else finishes their fields.
         self.draw_panel();
         self.draw_tools();
@@ -750,21 +750,12 @@ impl Editor {
 
     /// The left side: tools and colours.
     fn draw_tools(&mut self) {
-        let side = Rect::new(0.0, TOP, SIDE, self.ui.size.y - TOP - BAR);
+        let side = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(side, PANEL);
-        self.ui.rect(Rect::new(SIDE - 1.0, TOP, 1.0, side.size.y), LINE);
+        self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, side.size.y), LINE);
         let down = self.ui.scroll("draw tools", side, 440.0);
         self.ui.only_in(side);
-        let mut f = Flow { x: 11.0, y: TOP + 8.0 - down, wide: SIDE - 23.0 };
-        let r = f.row(ROW);
-        if self.ui.over(r) {
-            self.hint = "Back to the scene (Esc)".into();
-        }
-        if self.ui.sign_button(r, Some(Sign::Back), "Back", Style::Plain) {
-            self.page = Page::Scene;
-        }
-        f.y += 4.0;
-
+        let mut f = Flow { x: 11.0, y: TOP + 8.0 - down, wide: self.side() - 23.0 };
         let r = [f.row(21.0), f.row(21.0)];
         for (i, (tool, sign, _, help)) in TOOLS.into_iter().enumerate() {
             let r = r[i / 4].column(i % 4, 4);
@@ -807,7 +798,7 @@ impl Editor {
             }
         }
 
-        f.title(&mut self.ui, Sign::Drop, "Colour");
+        f.title(&mut self.ui, Sign::Drop, "Color");
         let now = self.draw.color;
         let r = f.row(16.0);
         self.ui.framed(r, DEEP, LINE);
@@ -865,10 +856,10 @@ impl Editor {
     /// The right side: preview, picture, frames and clips.
     fn draw_panel(&mut self) {
         let size = self.ui.size;
-        let side = Rect::new(size.x - PANEL_WIDE, TOP, PANEL_WIDE, size.y - TOP - BAR);
+        let side = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(side, PANEL);
         self.ui.rect(Rect::new(side.at.x, TOP, 1.0, side.size.y), LINE);
-        let (x, wide) = (side.at.x + 12.0, PANEL_WIDE - 24.0);
+        let (x, wide) = (side.at.x + 12.0, self.wide() - 24.0);
         if self.draw.form.is_some() || self.draw.file.is_none() {
             self.ui.only_in(side);
             self.form_part(&mut Flow { x, y: side.at.y + 9.0, wide });

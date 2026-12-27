@@ -157,176 +157,12 @@ impl Hold {
     }
 }
 
-/// How high the line with the levels is.
-const TABS: f32 = 26.0;
 const COLLIDER: Color = [124, 154, 42, 255];
 
 impl Editor {
     pub fn work_area(&self) -> Rect {
-        let tabs = if self.levels().is_empty() { 0.0 } else { TABS };
-        let size = self.ui.size - Vec2::new(SIDE + PANEL_WIDE, TOP + BAR + tabs);
-        Rect { at: Vec2::new(SIDE, TOP + tabs), size: size.max(Vec2::splat(40.0)) }
-    }
-
-    fn levels(&self) -> &[String] {
-        &self.program().levels
-    }
-
-    /// Shows another level, or without one what the game's `start` places.
-    pub fn choose_level(&mut self, level: Option<String>) {
-        if self.level != level {
-            self.ui.leave_field();
-            (self.level, self.selected, self.hold) = (level, Vec::new(), Hold::Nothing);
-            self.painter.map = 0;
-            self.message.clear();
-            self.refresh();
-        }
-        self.tab_shows = false;
-    }
-
-    /// Changes something about a level, and then shows the one with this name.
-    fn change_level(&mut self, message: String, show: String, make: impl FnOnce(&mut Draft) -> Result<(), String> + 'static) {
-        self.later(move |e, g| {
-            if e.apply(g, "", &message, true, make) {
-                e.choose_level(Some(show));
-                e.message = message;
-            }
-        });
-    }
-
-    /// The line above the scene: one tab for each level.
-    pub fn level_tabs(&mut self) {
-        let (levels, area) = (self.levels().to_vec(), self.work_area());
-        let new = |e: &mut Editor| {
-            let draft = Draft { place: e.play.place.clone(), texts: e.book.texts.clone(), level: None };
-            let name = draft.free_level();
-            let made = name.clone();
-            e.change_level(format!("{name} is new. Only berries that you place here belong to it"), name, move |d| d.new_level(&made));
-        };
-        let hint = "A level has its own berries. All others go away when it begins";
-        if levels.is_empty() {
-            let r = Rect::new(area.at.x + 170.0, area.at.y + 9.0, 58.0, 19.0);
-            if self.ui.over(r) {
-                self.hint = hint.into();
-            }
-            if self.broken.is_none() && self.ui.sign_button(r, Some(Sign::Plus), "Level", Style::Ghost) {
-                new(self);
-            }
-            return;
-        }
-        let strip = Rect::new(area.at.x, area.at.y - TABS, area.size.x, TABS);
-        self.ui.rect(strip, PANEL);
-        self.ui.rect(Rect::new(strip.at.x, strip.end().y - 1.0, strip.size.x, 1.0), LINE);
-        let y = strip.at.y + 3.0;
-
-        // What can be done with the chosen one.
-        let mut right = strip.end().x - 6.0;
-        if let Some(level) = self.level.clone() {
-            let mut next = |w: f32| {
-                right -= w + 2.0;
-                Rect::new(right, y, w, 19.0)
-            };
-            let places = [next(22.0), next(22.0), next(22.0), next(22.0)];
-            let field = next(100.0);
-            right -= 6.0;
-            let copy = {
-                let mut n = 2;
-                let base = level.trim_end_matches(char::is_numeric);
-                let base = if base.is_empty() { "Level" } else { base };
-                let kinds = &self.program().kinds;
-                while levels.contains(&format!("{base}{n}")) || kinds.iter().any(|k| k.name == format!("{base}{n}")) {
-                    n += 1;
-                }
-                format!("{base}{n}")
-            };
-            for (r, sign, word, help) in [
-                (places[0], Some(Sign::Trash), "", "Delete this level. Ctrl+Z brings it back"),
-                (places[1], Some(Sign::Copy), "", "A copy of this level"),
-                (places[2], None, ">", "Play this level later"),
-                (places[3], None, "<", "Play this level earlier"),
-            ] {
-                if self.ui.over(r) {
-                    self.hint = help.into();
-                }
-                if !self.ui.sign_button(r, sign, word, Style::Ghost) {
-                    continue;
-                }
-                let name = level.clone();
-                match (sign, word) {
-                    (Some(Sign::Trash), _) => {
-                        self.change("", format!("{name} is gone. Ctrl+Z brings it back"), move |d| d.remove_level(&name));
-                    }
-                    (Some(_), _) => {
-                        let new = copy.clone();
-                        let message = format!("{copy} is a copy of {name}");
-                        self.change_level(message, copy.clone(), move |d| d.copy_level(&name, &new));
-                    }
-                    (None, _) => {
-                        let back = word == "<";
-                        let message = format!("{name} comes {} now", if back { "earlier" } else { "later" });
-                        self.change_level(message, name.clone(), move |d| d.move_level(&name, back));
-                    }
-                }
-            }
-            if self.ui.over(field) {
-                self.hint = "The name of this level, for: go to Name".into();
-            }
-            if let Some(typed) = self.ui.field(&format!("level {level}"), field, &level, false)
-                && typed.done
-                && typed.text.trim() != level
-            {
-                let (old, name) = (level.clone(), typed.text.trim().to_string());
-                let message = format!("{old} is called {name} now, in all scripts");
-                let to = name.clone();
-                self.change_level(message, name, move |d| d.rename_level(&old, &to));
-            }
-        }
-
-        // The tabs. With many levels they can be moved with the wheel.
-        let tabs = Rect::new(strip.at.x + 6.0, strip.at.y, right - strip.at.x - 6.0, TABS - 1.0);
-        let names = [None].into_iter().chain(levels.into_iter().map(Some));
-        let mut x = 0.0;
-        let places: Vec<(Option<String>, String, f32, f32)> = names
-            .map(|level| {
-                let text = self.ui.fit(level.as_deref().unwrap_or("Every level"), SMALL, 110.0);
-                let wide = self.ui.width(&text, SMALL) + 18.0;
-                x += wide + 2.0;
-                (level, text, x - wide - 2.0, wide)
-            })
-            .collect();
-        let most = (x + 24.0 - tabs.size.x).max(0.0);
-        if tabs.has(self.ui.mouse) {
-            self.tab_from -= self.ui.wheel * 60.0;
-        }
-        if !std::mem::replace(&mut self.tab_shows, true)
-            && let Some((_, _, x, wide)) = places.iter().find(|p| p.0 == self.level)
-        {
-            // Never outside of the line after it was chosen in another way.
-            self.tab_from = self.tab_from.clamp((x + wide + 24.0 - tabs.size.x).min(*x), *x);
-        }
-        self.tab_from = self.tab_from.clamp(0.0, most);
-        self.ui.only_in(tabs);
-        for (level, text, x, wide) in places {
-            let r = Rect::new(tabs.at.x + x - self.tab_from, y, wide, 19.0);
-            if self.ui.over(r) {
-                self.hint = match &level {
-                    None => "Berries that are placed here stay in all levels, like the score".into(),
-                    Some(name) => format!("Play begins in {name} when it is chosen here"),
-                };
-            }
-            let style = if self.level == level { Style::On } else { Style::Ghost };
-            if self.ui.button(r, &text, style) {
-                self.later(move |e, _| e.choose_level(level));
-            }
-        }
-        let r = Rect::new(tabs.at.x + x - self.tab_from, y, 22.0, 19.0);
-        if self.ui.over(r) {
-            self.hint = "New level".into();
-        }
-        if self.ui.sign_button(r, Some(Sign::Plus), "", Style::Ghost) {
-            new(self);
-        }
-        self.ui.free();
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR);
+        Rect { at: Vec2::new(self.side(), TOP), size: size.max(Vec2::splat(40.0)) }
     }
 
     pub fn eye(&self) -> Eye {
@@ -363,7 +199,7 @@ impl Editor {
         let layer = |i: usize| self.program().kinds[self.shown[i].kind].layer;
         // Of two on the same layer, the later one is in front.
         (0..self.shown.len())
-            .filter(|i| self.area(*i).has(point, grow))
+            .filter(|i| !self.is_hidden(*i) && self.area(*i).has(point, grow))
             .max_by(|a, b| layer(*a).total_cmp(&layer(*b)).then(a.cmp(b)))
     }
 
@@ -523,7 +359,7 @@ impl Editor {
                             let middle = self.area(*i).middle;
                             middle.cmpge(low).all() && middle.cmple(high).all()
                         };
-                        let mut all: Vec<usize> = (0..self.shown.len()).filter(has).collect();
+                        let mut all: Vec<usize> = (0..self.shown.len()).filter(|i| !self.is_hidden(*i)).filter(has).collect();
                         all.extend(&self.selected);
                         self.choose(all);
                     }
@@ -560,7 +396,7 @@ impl Editor {
         for press in std::mem::take(&mut self.ui.presses) {
             let far = if self.ui.held.shift { 10.0 } else { 1.0 };
             match (press.key, press.letter) {
-                (_, Some('a')) if ctrl => self.choose((0..self.shown.len()).collect()),
+                (_, Some('a')) if ctrl => self.choose((0..self.shown.len()).filter(|i| !self.is_hidden(*i)).collect()),
                 (_, Some('d')) if ctrl => self.copy_selected(engine),
                 (Some(Key::Delete | Key::Backspace), _) => self.remove_selected(engine),
                 (Some(Key::ArrowLeft), _) => step.x -= far,
@@ -580,99 +416,6 @@ impl Editor {
         }
     }
 
-    /// The left side: every kind of berry, and new ones.
-    pub fn berry_list(&mut self) {
-        const ROW: f32 = 24.0;
-        let r = Rect::new(0.0, TOP, SIDE, self.ui.size.y - TOP - BAR);
-        self.ui.rect(r, PANEL);
-        self.ui.rect(Rect::new(SIDE - 1.0, TOP, 1.0, r.size.y), LINE);
-        let game = Rect::new(7.0, TOP + 7.0, SIDE - 15.0, 22.0);
-        if self.ui.row(game, Some(Sign::Settings), "Game settings", self.about.is_none() && !self.painter.on) {
-            self.later(|e, _| {
-                (e.about, e.brush, e.selected, e.asking) = (None, None, Vec::new(), None);
-                e.painter.on = false;
-            });
-        }
-        self.ui.strong("Berries", 15.0, TOP + 44.0, SMALL, DIM, Align::Left);
-        let list = Rect::new(0.0, TOP + 55.0, SIDE - 1.0, r.size.y - 55.0 - 34.0);
-        let kinds = self.program().kinds.clone();
-        let pieces: Vec<String> = self.pieces.iter().map(|p| p.name.clone()).collect();
-        let more = if pieces.is_empty() { 0.0 } else { 26.0 + pieces.len() as f32 * ROW };
-        let down = self.ui.scroll("berries", list, kinds.len() as f32 * ROW + more);
-        self.ui.only_in(list);
-        for (i, kind) in kinds.iter().enumerate() {
-            let row = Rect::new(7.0, list.at.y + i as f32 * ROW - down, SIDE - 15.0, ROW - 2.0);
-            let brush = self.brush.as_ref() == Some(&kind.name);
-            let about = self.about.as_ref() == Some(&kind.name) && !self.painter.on;
-            if brush {
-                self.ui.round(row, LEMON, ROUND);
-            } else if about || self.ui.over(row) {
-                self.ui.round(row, if about { LEMON_DEEP } else { BUTTON }, ROUND);
-            }
-            let middle = row.middle().y;
-            match self.icon(i) {
-                Some(icon) => self.ui.icon(Rect::new(13.0, middle - 8.0, 16.0, 16.0), icon, kind.color),
-                None if kind.text.is_none() => self.ui.sign(Sign::Bones, 21.0, middle, false, if brush { INK } else { TEXT }),
-                None => self.ui.text("Aa", 21.0, middle, SMALL, if brush { INK } else { kind.color }, Align::Center),
-            }
-            let name = self.ui.fit(&kind.name, SMALL, SIDE - 78.0);
-            let color = if brush { INK } else if about { LEMON } else { TEXT };
-            self.ui.text(&name, 35.0, middle, SMALL, color, Align::Left);
-            let count = self.shown.iter().filter(|b| b.kind == i).count();
-            if count > 0 {
-                let color = if brush { INK } else { FAINT };
-                self.ui.text(&count.to_string(), SIDE - 16.0, middle, SMALL, color, Align::Right);
-            }
-            if self.ui.pressed(row) {
-                let name = kind.name.clone();
-                self.ui.leave_field();
-                self.later(move |e, _| {
-                    e.message.clear();
-                    // Clicking the chosen one again puts it back.
-                    let again = e.brush.as_ref() == Some(&name);
-                    if e.about.as_ref() != Some(&name) {
-                        e.asking = None;
-                    }
-                    (e.about, e.selected) = (Some(name.clone()), Vec::new());
-                    e.brush = (!again).then_some(name);
-                    if !again {
-                        e.hold = Hold::New;
-                    }
-                    e.painter.on = false;
-                });
-            }
-        }
-        // Pieces stand under the berries. They can not be placed.
-        let under = list.at.y + kinds.len() as f32 * ROW - down;
-        if !pieces.is_empty() {
-            self.ui.strong("Pieces", 15.0, under + 14.0, SMALL, DIM, Align::Left);
-        }
-        for (i, name) in pieces.into_iter().enumerate() {
-            let row = Rect::new(7.0, under + 26.0 + i as f32 * ROW, SIDE - 15.0, ROW - 2.0);
-            let on = self.about.as_ref() == Some(&name) && !self.painter.on;
-            if self.ui.over(row) {
-                self.hint = "Berries that use this piece get everything it has".into();
-            }
-            if self.ui.row(row, Some(Sign::Piece), &name, on) {
-                self.later(move |e, _| {
-                    e.message.clear();
-                    e.show_piece(name);
-                });
-            }
-        }
-        self.ui.free();
-        let new = Rect::new(7.0, r.end().y - 28.0, SIDE - 15.0, 21.0);
-        if self.ui.sign_button(new.column(0, 2), Some(Sign::Plus), "Berry", Style::Plain) {
-            self.later(|e, g| e.add_berry(g, "Berry", "  picture ball\n  color 120 200 255\n  size 40\n"));
-        }
-        if self.ui.over(new.column(1, 2)) {
-            self.hint = "A new piece: something that many berries share".into();
-        }
-        if self.ui.sign_button(new.column(1, 2), Some(Sign::Plus), "Piece", Style::Plain) {
-            self.later(|e, g| e.new_piece(g));
-        }
-    }
-
     /// Draws the world. `visible` is false when another page covers it.
     pub fn draw_scene(&mut self, engine: &mut Engine, visible: bool) {
         self.play.show_shaders(engine, visible, self.clock);
@@ -684,6 +427,7 @@ impl Editor {
         engine.background = [0.0048, 0.0052, 0.0048];
         let squares = self.painter_squares(eye).zip(Some(self.painter_edge()));
         let sizes: Vec<Vec2> = (0..self.program().kinds.len()).map(|k| self.size_now(k)).collect();
+        let hidden: Vec<bool> = self.program().kinds.iter().map(|k| self.hidden.contains(&k.name)).collect();
         let world = self.play.world.as_mut().unwrap();
         for table in world.kinds() {
             engine.berries.table_mut(*table).clear();
@@ -697,7 +441,7 @@ impl Editor {
         // How many letters belong to texts of the game's start.
         let mut faint_letters = Vec::new();
         if visible {
-            for berry in &self.always {
+            for berry in self.always.iter().filter(|b| !hidden[b.kind]) {
                 let color = world.program().kinds[berry.kind].color;
                 let table = engine.berries.table_mut(world.kinds()[berry.kind]);
                 let row = table.add_values(&berry.values);
@@ -707,7 +451,7 @@ impl Editor {
                 world.write(&mut engine.berries, &mut engine.letters, [eye.view(); 2]);
                 faint_letters.extend(world.letters().iter().flatten().map(|t| (*t, engine.berries.table(*t).len())));
             }
-            for berry in &self.shown {
+            for berry in self.shown.iter().filter(|b| !hidden[b.kind]) {
                 let table = engine.berries.table_mut(world.kinds()[berry.kind]);
                 let row = table.add_values(&berry.values);
                 let bigger = sizes[berry.kind];
@@ -794,7 +538,7 @@ impl Editor {
         // What the chosen berries touch with, or without a chosen one all of the kind on the right.
         let about = self.about.as_ref().and_then(|n| program.kinds.iter().position(|k| k.name == *n));
         let chosen: Vec<&Shown> = if self.selected.is_empty() {
-            self.shown.iter().filter(|b| Some(b.kind) == about).take(300).collect()
+            self.shown.iter().filter(|b| Some(b.kind) == about && !hidden[b.kind]).take(300).collect()
         } else {
             self.selected.iter().map(|i| &self.shown[*i]).collect()
         };

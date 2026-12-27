@@ -16,6 +16,7 @@ mod draw_page;
 mod export;
 mod held;
 mod home;
+mod list;
 mod panel;
 mod pieces;
 mod ready;
@@ -42,7 +43,7 @@ pub use home::show_folder;
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tiles::Painter;
@@ -50,8 +51,6 @@ use ui::*;
 
 // Sizes in points, before Windows makes them bigger.
 const TOP: f32 = 32.0;
-const SIDE: f32 = 150.0;
-const PANEL_WIDE: f32 = 236.0;
 const BAR: f32 = 21.0;
 const GAP: f32 = 10.0;
 
@@ -126,9 +125,10 @@ pub struct Editor {
     level_at: usize,
     /// On the page of a level: what the game's `start` places. It can only be seen.
     always: Vec<Shown>,
-    /// How far the tabs of the levels are moved, and if the chosen one was brought into view.
-    tab_from: f32,
-    tab_shows: bool,
+    /// What is looked for on the left side, how high that is, and berries that the scene hides.
+    find: String,
+    list_high: f32,
+    hidden: HashSet<String>,
     selected: Vec<usize>,
     /// The berry that the right side shows. None is the game itself.
     about: Option<String>,
@@ -173,6 +173,8 @@ pub struct Editor {
     /// Lines on the right side that were added and that the script does not say yet.
     wanted: Vec<&'static str>,
     desk: desk::Desk,
+    /// Only the middle is shown.
+    alone: bool,
     picker: desk::Picker,
     pointer: Pointer,
     listens: bool,
@@ -228,8 +230,9 @@ impl Editor {
             level: None,
             level_at: 0,
             always: Vec::new(),
-            tab_from: 0.0,
-            tab_shows: false,
+            find: String::new(),
+            list_high: 0.0,
+            hidden: HashSet::new(),
             selected: Vec::new(),
             about: None,
             brush: None,
@@ -258,6 +261,7 @@ impl Editor {
             panel_of: None,
             wanted: Vec::new(),
             desk: desk::Desk::load(),
+            alone: false,
             picker: Default::default(),
             pointer: Pointer::Default,
             listens: false,
@@ -309,6 +313,8 @@ impl Editor {
         self.play.place = place;
         (self.selected, self.about, self.brush) = (Vec::new(), None, None);
         (self.look, self.closer) = (Vec2::ZERO, 1.0);
+        self.find.clear();
+        self.hidden.clear();
         (self.code, self.thumbs) = (Code::default(), HashMap::new());
         self.painter = Painter::default();
         self.message.clear();
@@ -401,7 +407,6 @@ impl Editor {
                     self.hold = Hold::Nothing;
                 }
             }
-            self.tab_shows = false;
         }
         let level = self.level.clone();
         let draft = Draft { place: self.play.place.clone(), texts: std::mem::take(&mut self.book.texts), level };
@@ -896,14 +901,14 @@ impl Editor {
         let size = self.ui.size;
         let high = size.y - TOP - BAR;
         // The files.
-        let side = Rect::new(0.0, TOP, SIDE, high);
+        let side = Rect::new(0.0, TOP, self.side(), high);
         self.ui.rect(side, PANEL);
-        self.ui.rect(Rect::new(SIDE - 1.0, TOP, 1.0, high), LINE);
+        self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, high), LINE);
         let files: Vec<PathBuf> = self.book.texts.keys().cloned().collect();
         let down = self.ui.scroll("files", side, files.len() as f32 * 23.0 + 14.0);
         self.ui.only_in(side);
         for (i, path) in files.iter().enumerate() {
-            let r = Rect::new(7.0, TOP + 7.0 + i as f32 * 23.0 - down, SIDE - 15.0, 21.0);
+            let r = Rect::new(7.0, TOP + 7.0 + i as f32 * 23.0 - down, self.side() - 15.0, 21.0);
             let bad = self.broken.as_ref().and_then(|b| b.place.as_ref()).is_some_and(|p| p.0 == *path);
             let on = self.code.path.as_ref() == Some(path);
             let name = self.name_of(path);
@@ -915,7 +920,7 @@ impl Editor {
         self.ui.free();
 
         // Lines to put in.
-        let wide = SIDE;
+        let wide = self.side();
         let right = Rect::new(size.x - wide, TOP, wide, high);
         self.ui.rect(right, PANEL);
         self.ui.rect(Rect::new(right.at.x, TOP, 1.0, high), LINE);
@@ -934,7 +939,7 @@ impl Editor {
         }
         self.ui.free();
 
-        self.code_area(Rect::new(SIDE, TOP, size.x - SIDE - wide, high));
+        self.code_area(Rect::new(self.side(), TOP, size.x - self.side() - wide, high));
     }
 
     /// The open script, to write in it.
@@ -1107,7 +1112,6 @@ impl Game for Editor {
                     // The right side first: clicking anywhere else finishes its fields.
                     self.panel();
                     self.berry_list();
-                    self.level_tabs();
                     self.tool_row();
                     self.mistake_box(self.work_area());
                 }

@@ -305,8 +305,8 @@ impl Editor {
 
     fn rig_area(&self, moves: bool) -> Rect {
         let low = if moves { TIMES } else { 0.0 };
-        let size = self.ui.size - Vec2::new(SIDE + PANEL_WIDE, TOP + BAR + low);
-        Rect { at: Vec2::new(SIDE, TOP), size: size.max(Vec2::splat(40.0)) }
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + low);
+        Rect { at: Vec2::new(self.side(), TOP), size: size.max(Vec2::splat(40.0)) }
     }
 
     pub(super) fn rig_eye(&self) -> Option<Eye> {
@@ -346,9 +346,9 @@ impl Editor {
 
     fn rig_list(&mut self) {
         let Some(page) = &self.rig else { return };
-        let r = Rect::new(0.0, TOP, SIDE, self.ui.size.y - TOP - BAR);
+        let r = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
-        self.ui.rect(Rect::new(SIDE - 1.0, TOP, 1.0, r.size.y), LINE);
+        self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, r.size.y), LINE);
         let p = &page.rig.project;
         // Every bone under its parent, and how deep.
         let names = p.bone_names();
@@ -363,7 +363,7 @@ impl Editor {
         slots.reverse();
         let chosen = page.chosen.clone();
         let adds = page.adds;
-        let list = Rect::new(0.0, TOP + 4.0, SIDE - 1.0, r.size.y - 38.0);
+        let list = Rect::new(0.0, TOP + 4.0, self.side() - 1.0, r.size.y - 38.0);
         let down = self.ui.scroll("rig list", list, (bones.len() + slots.len()) as f32 * LINE_HIGH + 60.0);
         self.ui.only_in(list);
         let mut y = list.at.y + 9.0 - down;
@@ -381,14 +381,14 @@ impl Editor {
                 y += 25.0;
                 continue;
             };
-            let row = Rect::new(7.0, y, SIDE - 15.0, LINE_HIGH - 1.0);
+            let row = Rect::new(7.0, y, self.side() - 15.0, LINE_HIGH - 1.0);
             y += LINE_HIGH;
             let on = chosen.as_ref() == Some(&one);
             if on || self.ui.over(row) {
                 self.ui.round(row, if on { LEMON_DEEP } else { BUTTON }, ROUND);
             }
             let x = 15.0 + deep.min(6) as f32 * 8.0;
-            let text = self.ui.fit(&name, SMALL, SIDE - 14.0 - x);
+            let text = self.ui.fit(&name, SMALL, self.side() - 14.0 - x);
             self.ui.text(&text, x, row.middle().y, SMALL, if on { LEMON } else { TEXT }, Align::Left);
             if self.ui.pressed(row) {
                 self.ui.leave_field();
@@ -401,7 +401,7 @@ impl Editor {
             }
         }
         self.ui.free();
-        let button = Rect::new(7.0, r.end().y - 27.0, SIDE - 15.0, ROW);
+        let button = Rect::new(7.0, r.end().y - 27.0, self.side() - 15.0, ROW);
         if self.ui.over(button) {
             self.hint = "Then drag in the picture, from where the bone begins to where it ends".into();
         }
@@ -419,14 +419,14 @@ impl Editor {
 
     fn rig_panel(&mut self) {
         let size = self.ui.size;
-        let r = Rect::new(size.x - PANEL_WIDE, TOP, PANEL_WIDE, size.y - TOP - BAR);
+        let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
         let Some(page) = &self.rig else { return };
         let (chosen, moves) = (page.chosen.clone(), page.moves);
         let down = self.ui.scroll("rig panel", r, page.high);
         self.ui.only_in(r);
-        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: PANEL_WIDE - 24.0 };
+        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: self.wide() - 24.0 };
         let top = f.y;
         if moves {
             self.animation_part(&mut f);
@@ -739,7 +739,7 @@ impl Editor {
     /// The timeline.
     fn rig_times(&mut self) {
         let Some(page) = &self.rig else { return };
-        let r = Rect::new(SIDE, self.ui.size.y - BAR - TIMES, self.ui.size.x - SIDE - PANEL_WIDE, TIMES);
+        let r = Rect::new(self.side(), self.ui.size.y - BAR - TIMES, self.ui.size.x - self.side() - self.wide(), TIMES);
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, r.size.x, 1.0), LINE);
         let Some(animation) = page.animation.clone() else {

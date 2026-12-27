@@ -134,12 +134,12 @@ fn step_of(value: f32) -> f32 {
 impl Editor {
     pub(super) fn panel(&mut self) {
         let size = self.ui.size;
-        let r = Rect::new(size.x - PANEL_WIDE, TOP, PANEL_WIDE, size.y - TOP - BAR);
+        let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
         let down = self.ui.scroll("panel", r, self.panel_high);
         self.ui.only_in(r);
-        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: PANEL_WIDE - 24.0 };
+        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: self.wide() - 24.0 };
         let top = f.y;
         if self.panel_of != self.about {
             // What was open belongs to another berry.
@@ -1004,6 +1004,7 @@ impl Editor {
     fn game_part(&mut self, f: &mut Flow, part: Option<(PathBuf, Part)>) {
         let game = self.program().game.clone();
         f.head(&mut self.ui, "Game settings", TEXT);
+        self.level_part(f);
         let r = f.named(&mut self.ui, "Title");
         if let Some(typed) = self.ui.field("game title", r, &game.title, false)
             && typed.text != game.title

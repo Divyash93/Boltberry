@@ -335,8 +335,8 @@ impl Editor {
     }
 
     fn creator_area(&self) -> Rect {
-        let size = self.ui.size - Vec2::new(SIDE + PANEL_WIDE, TOP + BAR);
-        Rect { at: Vec2::new(SIDE, TOP), size: size.max(Vec2::splat(40.0)) }
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR);
+        Rect { at: Vec2::new(self.side(), TOP), size: size.max(Vec2::splat(40.0)) }
     }
 
     pub(super) fn shader_page(&mut self, engine: &Engine) {
@@ -412,9 +412,9 @@ impl Editor {
 
     /// The list on the left: examples, and all blocks.
     fn block_list(&mut self) {
-        let side = Rect::new(0.0, TOP, SIDE, self.ui.size.y - TOP - BAR);
+        let side = Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR);
         self.ui.rect(side, PANEL);
-        self.ui.rect(Rect::new(SIDE - 1.0, TOP, 1.0, side.size.y), LINE);
+        self.ui.rect(Rect::new(self.side() - 1.0, TOP, 1.0, side.size.y), LINE);
         let count = EXAMPLES.len() + GROUPS.iter().map(|g| g.1.len()).sum::<usize>();
         let high = count as f32 * 20.0 + (GROUPS.len() + 1) as f32 * 26.0 + 12.0;
         let down = self.ui.scroll("blocks", side, high);
@@ -427,7 +427,7 @@ impl Editor {
         };
         head(&mut self.ui, &mut y, "Examples");
         for (name, sign, words) in EXAMPLES {
-            let r = Rect::new(7.0, y, SIDE - 15.0, 19.0);
+            let r = Rect::new(7.0, y, self.side() - 15.0, 19.0);
             y += 20.0;
             if self.ui.over(r) {
                 self.hint = "Takes the place of all your blocks. Ctrl+Z brings them back".into();
@@ -443,7 +443,7 @@ impl Editor {
         for (group, blocks) in &GROUPS {
             head(&mut self.ui, &mut y, group);
             for block in blocks.iter() {
-                let r = Rect::new(7.0, y, SIDE - 15.0, 19.0);
+                let r = Rect::new(7.0, y, self.side() - 15.0, 19.0);
                 y += 20.0;
                 if self.ui.over(r) {
                     self.hint = format!("{}. Click, or drag it to its place", block.help);
@@ -734,11 +734,11 @@ impl Editor {
     /// The right side: how it looks, and more about the chosen block.
     fn shader_side(&mut self) {
         let size = self.ui.size;
-        let r = Rect::new(size.x - PANEL_WIDE, TOP, PANEL_WIDE, size.y - TOP - BAR);
+        let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
         self.ui.only_in(r);
-        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0, wide: PANEL_WIDE - 24.0 };
+        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0, wide: self.wide() - 24.0 };
         let head = f.row(ROW);
         let name = self.ui.fit(&self.creator.name(), 12.0, f.wide - 64.0);
         self.ui.strong(&name, f.x, head.middle().y, 12.0, TEXT, Align::Left);
