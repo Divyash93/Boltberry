@@ -61,6 +61,7 @@ const KNOWN: &[&str] = &[
     "bloom", "threshold", "softness", "temperature", "vibrance", "saturation", "sharpen", "noise", "still", "roundness", "blur",
     "red", "green", "blue",
     "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "rope", "rod", "hinge", "strength", "last",
+    "stands", "font", "corners", "keys", "ask", "reset", "rumble",
 ];
 
 /// The parts of a line with their colours. Places are bytes.

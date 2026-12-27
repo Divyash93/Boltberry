@@ -188,6 +188,7 @@ pub enum Media {
     Sound,
     Bones,
     Video,
+    Font,
 }
 
 pub fn kind_of(name: &str) -> Media {
@@ -195,6 +196,7 @@ pub fn kind_of(name: &str) -> Media {
         "png" => Media::Picture,
         "wav" | "mp3" | "ogg" => Media::Sound,
         "ost" | "osteon" | "json" => Media::Bones,
+        "ttf" | "otf" => Media::Font,
         _ => Media::Video,
     }
 }
@@ -206,7 +208,7 @@ fn ending(name: &str) -> String {
 /// A file that a game can use.
 fn is_media(path: &Path) -> bool {
     match ending(&path.to_string_lossy()).as_str() {
-        "png" | "wav" | "mp3" | "ogg" | "wgsl" | "ost" | "osteon" | "mp4" | "m4v" | "mov" | "wmv" | "avi" => true,
+        "png" | "wav" | "mp3" | "ogg" | "wgsl" | "ttf" | "otf" | "ost" | "osteon" | "mp4" | "m4v" | "mov" | "wmv" | "avi" => true,
         // Many programs write such files. Those with bones begin like this.
         "json" => {
             let mut start = Vec::new();
@@ -240,7 +242,7 @@ pub fn copy_file(from: &Path, folder: &Path) -> Result<String, String> {
     let name = from.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
     let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
     if !from.is_file() || !is_media(from) {
-        return Err(format!("I can only use .png pictures, .wav, .mp3 or .ogg sounds, .mp4 videos, .ost characters and .wgsl shaders, not {name}"));
+        return Err(format!("I can only use .png pictures, .wav, .mp3 or .ogg sounds, .mp4 videos, .ost characters, .ttf fonts and .wgsl shaders, not {name}"));
     }
     if kind_of(&name) == Media::Bones {
         return copy_character(from, folder, stem, &name);

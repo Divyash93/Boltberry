@@ -54,11 +54,13 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 14] = [
+const GAME: [(&str, &str, &str); 16] = [
     ("Title", "", "name of the game"),
     ("Screen", "", "size window resolution width height"),
     ("Pictures", "", "smooth sharp pixel art filter"),
     ("Back color", "", "background colour sky"),
+    ("Font", "", "letters text ttf otf"),
+    ("Keys", "Keys", "controls input binding remap keyboard gamepad buttons"),
     ("Gravity", "World and camera", "fall physics"),
     ("Camera", "World and camera", "follow player view"),
     ("Speed", "World and camera", "camera follow"),
@@ -72,11 +74,13 @@ const GAME: [(&str, &str, &str); 14] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 17] = [
+const BERRY: [(&str, &str, &str, &str); 19] = [
     ("Size", "Looks", "big small scale width height", ""),
     ("Color", "Looks", "colour tint paint see-through", ""),
     ("Layer", "Looks", "front back behind order depth", ""),
     ("Physics", "Physics", "body solid platform falls collision collider bounce friction weight gravity box circle", ""),
+    ("Stands", "Looks", "y-sort order in front behind above top-down draw", "stands"),
+    ("Corners", "Looks", "9-slice nine patch stretch box button", "corners"),
     ("Label", "Looks", "words text button", "label"),
     ("Animation", "Looks", "frames clip sprite sheet", "frames"),
     ("Light", "Light and effects", "shine glow lamp", "light"),

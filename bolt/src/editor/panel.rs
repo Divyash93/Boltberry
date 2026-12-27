@@ -401,18 +401,23 @@ impl Editor {
         // What it is, when there is room for it, and what is written into the script.
         type More = (bool, Sign, &'static str, &'static str, &'static str, Option<(&'static str, &'static str)>);
         let still = kind.body == Body::None;
-        let looks: [More; 5] = [
+        let plain = !is_text && !bones && !matches!(kind.picture, boltberry_script::Picture::Video(_));
+        let grounded = !kind.fixed && !kind.clear && kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
+        let free = kind.stands.is_none();
+        let looks: [More; 7] = [
             (!is_text && !part.piece && part.setting("label").is_none(), Sign::File, "Label", "Words on it, like on a button", "label", Some(("label", "\"Label\""))),
             (matches!(kind.picture, boltberry_script::Picture::File(_)) && kind.frames.is_none(), Sign::Video, "Animation", "Its picture has frames side by side", "frames", None),
+            (grounded && kind.stands.is_none(), Sign::Front, "Stands", "Whoever is lower on the screen is in front. For games seen from above, like a player behind a tree", "stands", Some(("stands", ""))),
+            (plain && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
             (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Game settings\" to see it", "light", Some(("light", "200"))),
             (kind.stream.is_none(), Sign::Sparks, "Trail", "It leaves smoke, fire or something else behind", "stream", None),
-            (!is_text && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
+            (kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
         ];
         let more: [More; 8] = [
-            (!kind.fixed, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
-            (still && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
-            (still && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
-            (!kind.clear, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
+            (!kind.fixed && free, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
+            (still && free && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
+            (still && free && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
+            (!kind.clear && free, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
             (!kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked", "place", Some(("choice", ""))),
             (!kind.always, Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1", "place", Some(("always", ""))),
             (part.values.is_empty(), Sign::Values, "Value", "A number of its own, like speed or lives", "values", None),
@@ -430,7 +435,7 @@ impl Editor {
                 self.adding = false;
                 self.wanted.push(line);
                 let section = match line {
-                    "label" | "frames" => "Looks",
+                    "label" | "frames" | "stands" | "corners" => "Looks",
                     "light" | "stream" | "shader" => "Light and effects",
                     "values" => "Values",
                     "pieces" => "Pieces",
@@ -638,7 +643,11 @@ impl Editor {
                 self.hint = "Words on this berry, like on a button. { } shows a value, like {score}".into();
             }
             if back {
-                self.set(Some(&name), "label", None);
+                let berry = name.clone();
+                self.change("", format!("{name}: no label"), move |d| {
+                    d.put(Some(&berry), "label", None)?;
+                    d.put(Some(&berry), "font", None)
+                });
             }
             if let Some(typed) = self.ui.field(&of("label"), r, &words, false)
                 && typed.text != words
@@ -665,6 +674,9 @@ impl Editor {
             if let Some(i) = self.ui.choices(r, &words, sides.iter().position(|s| *s == align), |_| {}) {
                 self.set(Some(&name), "align", (sides[i] != Side::Center).then(|| words[i].into()));
             }
+        }
+        if is_text || part.setting("label").is_some() {
+            self.font_choice(f, Some(part), Some(&name));
         }
 
         // Size.
@@ -704,6 +716,87 @@ impl Editor {
         self.explained(f, "What is in front. A berry with a higher number is drawn over the others", |e, f| {
             e.one_number(f, Some(part), "Layer", "layer", kind.layer, 1.0, [f32::MIN, f32::MAX]);
         });
+        if let Some(foot) = kind.foot() {
+            self.explained(f, "Whoever is lower on the screen is in front. The number says how far its feet are below its middle", |e, f| {
+                e.one_number(f, Some(part), "Stands", "stands", foot, 1.0, [-1e5, 1e5]);
+            });
+        }
+        if let Some(corners) = kind.corners_stay {
+            self.corners_line(f, part, corners);
+        }
+    }
+
+    /// The corners of a stretched picture: how big they are in the picture, and in the game.
+    fn corners_line(&mut self, f: &mut Flow, part: &Part, [a, b, c, d]: [f32; 4]) {
+        let berry = part.name.clone();
+        let (r, away) = f.with_cross(&mut self.ui, "Corners", part.setting("corners").is_some());
+        if self.ui.over(r) {
+            self.hint = "They keep their size when the picture is stretched: how many pixels of the picture they are, and how big they are shown".into();
+        }
+        if away {
+            return self.set(berry.as_deref(), "corners", None);
+        }
+        // Those that are not square can only be changed in the script.
+        if a != b || c != d {
+            let text = part.setting("corners").unwrap_or("").to_string();
+            return self.ui.text(&text, r.at.x + 6.0, r.middle().y, SMALL, TEXT, Align::Left);
+        }
+        for (i, value) in [a, c].into_iter().enumerate() {
+            let id = format!("{} corners {i}", berry.as_deref().unwrap_or(""));
+            if let Some(new) = self.ui.number(&id, r.column(i, 2), value, 1.0, false) {
+                let mut both = [a, c];
+                // The same size in both, until the second one is changed.
+                if i == 0 && a == c {
+                    both[1] = new.max(0.0);
+                }
+                both[i] = new.max(0.0);
+                let [from, to] = both.map(number_text);
+                self.set(berry.as_deref(), "corners", Some(if from == to { from } else { format!("{from} to {to}") }));
+            }
+        }
+    }
+
+    /// Keys with a name, which the player can change while playing.
+    fn keys_part(&mut self, f: &mut Flow) {
+        let actions = self.program().actions.clone();
+        if !self.section(f, Sign::Keys, "Keys", !actions.is_empty(), &actions.len().to_string()) {
+            return;
+        }
+        if actions.is_empty() {
+            f.note(&mut self.ui, "Give a key a name, like jump. The script asks: if pressed jump");
+        }
+        for action in actions {
+            let name = action.name.clone();
+            let (r, away) = f.with_cross(&mut self.ui, &name, true);
+            if self.ui.over(r) {
+                self.hint = format!("The keys for {name}, like: space w padA. A player changes them with: ask key {name}");
+            }
+            if away {
+                let gone = name.clone();
+                self.change("", format!("{name} has no keys any more"), move |d| d.keys(&gone, None));
+            }
+            let keys: Vec<&str> = action.keys.iter().map(|k| boltberry_script::KEYS[*k]).collect();
+            let keys = keys.join(" ");
+            // Only when it is done: a half written key is a mistake.
+            if let Some(typed) = self.ui.field(&format!("keys {name}"), r, &keys, false)
+                && typed.done
+                && typed.text.trim() != keys
+                && !typed.text.trim().is_empty()
+            {
+                self.change("", format!("{name}: {}", typed.text.trim()), move |d| d.keys(&name, Some(typed.text.trim())));
+            }
+        }
+        let r = f.named(&mut self.ui, "New");
+        if self.ui.over(r) {
+            self.hint = "What the player does, like jump. Then press Enter".into();
+        }
+        if let Some(typed) = self.ui.field("new keys", r, "", false)
+            && typed.done
+            && !typed.text.trim().is_empty()
+        {
+            let name = typed.text.trim().to_string();
+            self.change("", format!("Ask for it in a script: if pressed {name}"), move |d| d.keys(&name, Some("space")));
+        }
     }
 
     /// Ball, square, text, and all pictures, characters and videos in the folder.
@@ -1038,7 +1131,9 @@ impl Editor {
             self.set(None, "pixels", Some(words[i].into()));
         }
         self.colors(f, None, game.background);
+        self.font_choice(f, part.as_ref().map(|p| &p.1), None);
         self.world_part(f, part.as_ref().map(|p| &p.1));
+        self.keys_part(f);
         self.game_eye_part(f, part.as_ref().map(|p| &p.1));
 
         let count = part.as_ref().map_or(0, |p| p.1.values.len());

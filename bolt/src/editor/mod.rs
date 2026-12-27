@@ -685,7 +685,7 @@ impl Editor {
                     Media::Picture => "picture",
                     Media::Bones => "bones",
                     Media::Video => "video",
-                    Media::Sound => return,
+                    Media::Sound | Media::Font => return,
                 };
                 let short = name.rsplit_once('.').unwrap().0;
                 let short = short.rsplit('/').next().unwrap_or(short);

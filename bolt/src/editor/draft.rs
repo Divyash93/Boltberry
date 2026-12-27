@@ -160,6 +160,20 @@ impl Draft {
         })
     }
 
+    /// The keys for something that the player does, like `jump` and `space w`. None takes the line out.
+    pub fn keys(&mut self, name: &str, to: Option<&str>) -> Done {
+        let (path, part) = self.part(None)?;
+        let old = part.settings.iter().any(|(n, s)| n == "keys" && s.split_whitespace().next() == Some(name));
+        if old {
+            self.with(&path, |text| part.drop_settings(text, "keys", |s| s.split_whitespace().next() == Some(name)))?;
+        } else if to.is_some() {
+            check_name(name)?;
+        }
+        let Some(to) = to else { return Ok(()) };
+        let (path, part) = self.part(None)?;
+        self.with(&path, |text| part.add_setting(text, "keys", &format!("{name} {to}")))
+    }
+
     fn effect(&self, name: &str) -> Result<(PathBuf, Part), String> {
         let found = self.texts.iter().find_map(|(path, text)| {
             let found = parts(text).ok()?.into_iter().find(|p| p.effect && p.name.as_deref() == Some(name))?;
@@ -209,8 +223,15 @@ impl Draft {
         self.value(part, name, Some(0.0))
     }
 
+    /// The font of a text goes with its words. A label keeps it.
+    fn no_text(&mut self, berry: &str) -> Done {
+        let text = self.part(Some(berry))?.1.setting("text").is_some();
+        if text { self.setting(Some(berry), "font", None) } else { Ok(()) }
+    }
+
     /// Makes it a picture: `ball`, `square`, or a file in quotes.
     pub fn picture(&mut self, berry: &str, to: &str) -> Done {
+        self.no_text(berry)?;
         for other in ["text", "align", "bones", "skin", "video"] {
             self.setting(Some(berry), other, None)?;
         }
@@ -222,7 +243,8 @@ impl Draft {
 
     /// Shows a character with bones or a video. `which` is the name of the setting.
     pub fn moving(&mut self, berry: &str, which: &str, file: &str) -> Done {
-        for other in ["text", "align", "picture", "frames", "bones", "skin", "video"] {
+        self.no_text(berry)?;
+        for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "video"] {
             self.setting(Some(berry), other, None)?;
         }
         self.setting(Some(berry), which, Some(&format!("\"{file}\"")))
@@ -233,7 +255,7 @@ impl Draft {
         if words.contains(['"', '\n']) {
             return Err("A text can not have a \" inside".into());
         }
-        for picture_only in ["picture", "frames", "bones", "skin", "video"] {
+        for picture_only in ["picture", "frames", "corners", "bones", "skin", "video"] {
             self.setting(Some(berry), picture_only, None)?;
         }
         let (_, part) = self.part(Some(berry))?;
@@ -606,6 +628,25 @@ mod tests {
         t.check();
         assert!(!t.text("player.berry").contains("align"));
         assert!(t.d.text("Player", "a\"b").is_err());
+    }
+
+    #[test]
+    fn keys_and_small_settings_fit_together() {
+        let t = Test::new("small settings");
+        let path = t.folder.join("one.berry");
+        std::fs::write(&path, "game\n  title \"T\"\n\nberry A\n  picture square\n  corners 4 to 12\n").unwrap();
+        let mut d = Draft { place: path.clone(), texts: Files::texts(&path).unwrap(), level: None };
+        d.keys("jump", Some("space w")).unwrap();
+        d.keys("shoot", Some("x")).unwrap();
+        d.keys("jump", Some("up")).unwrap();
+        assert!(d.keys("two words", Some("x")).is_err());
+        assert!(d.texts[&path].contains("  keys shoot x\n  keys jump up\n"), "{}", d.texts[&path]);
+        d.keys("shoot", None).unwrap();
+        d.text("A", "Hi").unwrap();
+        d.setting(Some("A"), "font", Some("\"a.ttf\"")).unwrap();
+        assert!(!d.texts[&path].contains("corners") && !d.texts[&path].contains("shoot"));
+        d.picture("A", "ball").unwrap();
+        assert!(Files::new(&path, &d.texts).load(&mut Album::default()).is_ok(), "{}", d.texts[&path]);
     }
 
     #[test]

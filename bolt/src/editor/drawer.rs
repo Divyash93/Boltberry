@@ -118,7 +118,7 @@ impl Editor {
             std::thread::spawn(move || {
                 let files = rfd::FileDialog::new().set_title("Files for your game").add_filter(
                     "Pictures, sounds, videos, characters",
-                    &["png", "wav", "mp3", "ogg", "mp4", "m4v", "mov", "wmv", "avi", "ost", "osteon", "json", "wgsl"],
+                    &["png", "wav", "mp3", "ogg", "mp4", "m4v", "mov", "wmv", "avi", "ost", "osteon", "json", "wgsl", "ttf", "otf"],
                 );
                 let _ = give.send(files.pick_files().unwrap_or_default());
             });
@@ -168,6 +168,7 @@ impl Editor {
                     Media::Sound => Sign::Music,
                     Media::Bones => Sign::Bones,
                     Media::Video => Sign::Video,
+                    Media::Font => Sign::File,
                     Media::Picture => Sign::Scene,
                 };
                 self.ui.sign(sign, inner.middle().x, inner.middle().y, false, if heard { LEMON } else { DIM });
@@ -179,6 +180,7 @@ impl Editor {
         if over {
             self.hint = match kind {
                 Media::Sound => format!("{file}: click to listen. Drag it into the scene to play it from the start"),
+                Media::Font => format!("{file}: letters. Choose it for a text, or for all texts in \"Game settings\""),
                 _ => format!("{file}: drag it into the scene to make a berry"),
             };
         }
@@ -213,6 +215,10 @@ impl Editor {
             return;
         }
         let file = carry.file;
+        if kind_of(&file) == Media::Font {
+            self.message = "Choose this font for a text on the right side, or for all texts in \"Game settings\"".into();
+            return;
+        }
         match (carry.moved, sound) {
             (false, true) => self.later(move |e, g| e.listen(g, &file)),
             (false, false) => self.message = "Drag it into the scene to make a berry with it".into(),
