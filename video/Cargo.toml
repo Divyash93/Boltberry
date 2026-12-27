@@ -3,6 +3,7 @@ name = "boltberry-video"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "Plays videos with the decoders that Windows already has."
 
 [dependencies.windows]

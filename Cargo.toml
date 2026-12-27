@@ -6,6 +6,7 @@ members = ["bolt", "bones", "catch", "engine", "paths", "script", "speedtest", "
 version = "0.1.0"
 edition = "2024"
 authors = ["Divyash"]
+license = "MIT"
 
 [profile.release]
 opt-level = 3

@@ -3,6 +3,7 @@ name = "bolt"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false }

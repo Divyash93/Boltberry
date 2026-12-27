@@ -3,6 +3,7 @@ name = "boltberry"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 
 [dependencies]
 glam = { version = "0.34.4", features = ["bytemuck"] }

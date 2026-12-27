@@ -656,3 +656,8 @@ What professional 2D engines have and Boltberry does not have yet:
 Text is written in DejaVu Sans Bold, and scripts in the editor in DejaVu Sans Mono, two free fonts
 (https://dejavu-fonts.github.io, see its License page).
 On Windows the editor uses the fonts that Windows has: Segoe UI and Consolas.
+
+## Licence
+
+Boltberry is free under the [MIT licence](LICENSE). You may use, change and sell it and the games you make
+with it. Keep the licence text with copies of Boltberry. The libraries it uses have their own free licences.
