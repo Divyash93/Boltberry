@@ -193,6 +193,11 @@ impl Engine {
         self.window.set_title(title);
     }
 
+    /// Changes how the mouse looks over the window.
+    pub fn set_pointer(&self, pointer: winit::window::CursorIcon) {
+        self.window.set_cursor(pointer);
+    }
+
     pub fn times(&self) -> FrameTimes {
         self.times
     }

@@ -21,13 +21,17 @@ pub fn find_games(base: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Where the editor keeps what belongs to no game.
+pub fn own_folder() -> Option<PathBuf> {
+    match std::env::var_os("APPDATA") {
+        Some(data) => Some(PathBuf::from(data).join("Boltberry")),
+        None => Some(PathBuf::from(std::env::var_os("HOME")?).join(".boltberry")),
+    }
+}
+
 /// The file with all projects that were opened, the newest first.
 fn recent_file() -> Option<PathBuf> {
-    let folder = match std::env::var_os("APPDATA") {
-        Some(data) => PathBuf::from(data).join("Boltberry"),
-        None => PathBuf::from(std::env::var_os("HOME")?).join(".boltberry"),
-    };
-    Some(folder.join("recent.txt"))
+    Some(own_folder()?.join("recent.txt"))
 }
 
 fn recent() -> Vec<PathBuf> {

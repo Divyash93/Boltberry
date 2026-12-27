@@ -4,7 +4,7 @@
 //! The game takes it over like any other change of that file.
 
 use super::blocks::{self, Block, EXAMPLES, GROUPS, Graph, Node, Steps, Want};
-use super::panel::{COLORS, FAR, Flow, ROW};
+use super::panel::{Flow, ROW};
 use super::*;
 use std::time::Instant;
 
@@ -825,25 +825,14 @@ impl Editor {
         let now = color_of(slot.value);
         let mut new = now;
         f.title(&mut self.ui, Sign::Drop, input.name);
-        let cell = (f.wide + 5.0) / 8.0;
-        for (i, color) in COLORS.into_iter().enumerate() {
-            let place = Rect::new(f.x + (i % 8) as f32 * cell, f.y + (i / 8) as f32 * 18.0, cell - 5.0, 13.0);
-            self.ui.framed(place, [color[0], color[1], color[2], 255], if color == now { LEMON } else { LINE });
-            if self.ui.pressed(place) {
-                new = color;
-            }
+        let box_id = format!("paint {id} {i}");
+        if self.picker.open.is_none() {
+            self.picker.open = Some(box_id.clone());
         }
-        f.y += 39.0;
-        for (part, label) in ["Red", "Green", "Blue"].into_iter().enumerate() {
-            let r = f.named(&mut self.ui, label);
-            f.y -= FAR;
-            let bar = Rect::new(r.at.x, r.at.y, r.size.x - 34.0, r.size.y);
-            self.ui.text(&now[part].to_string(), r.end().x, r.middle().y, SMALL, DIM, Align::Right);
-            if let Some(value) = self.ui.slider(&format!("paint {label}"), bar, now[part]) {
-                new[part] = value;
-            }
+        let [r, g, b] = now;
+        if let Some(([r, g, b, _], _)) = self.color_box(f, "Color", &box_id, [r, g, b, 255], false, true) {
+            new = [r, g, b];
         }
-        f.y += FAR;
         if new != now {
             self.set_input((id, i), new.map(f32::from));
         }

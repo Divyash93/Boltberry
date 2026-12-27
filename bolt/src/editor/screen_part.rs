@@ -188,16 +188,18 @@ impl Editor {
     }
 
     pub(super) fn screen_part(&mut self, f: &mut Flow, part: Option<&Part>) {
-        f.title(&mut self.ui, Sign::Eye, "Screen effects");
+        let own = self.program().game.shader.clone();
+        let count = GROUPS.iter().filter(|g| words(g).iter().any(|w| written(part, w).is_some())).count() + own.is_some() as usize;
+        let state = if count == 0 { "none".into() } else { format!("{count} on") };
+        if !self.section(f, Sign::Eye, "Screen effects", false, &state) {
+            return;
+        }
         let r = f.row(ROW);
-        for (i, (word, plain)) in [("Show here", false), ("Only in the game", true)].into_iter().enumerate() {
-            let place = r.column(i, 2);
-            if self.ui.over(place) {
-                self.hint = "If the scene shows the screen effects while you build. Players always see them".into();
-            }
-            if self.ui.button(place, word, if self.open.plain == plain { Style::On } else { Style::Plain }) {
-                self.open.plain = plain;
-            }
+        if self.ui.over(r) {
+            self.hint = "If the scene shows the screen effects while you build. Players always see them".into();
+        }
+        if self.ui.switch(r, None, "Show them in the scene", !self.open.plain) {
+            self.open.plain = !self.open.plain;
         }
         for group in GROUPS {
             let open = self.open.groups.contains(&group.name);
@@ -208,7 +210,7 @@ impl Editor {
             if self.ui.row(head, Some(group.sign), group.name, false) {
                 if open { self.open.groups.retain(|g| *g != group.name) } else { self.open.groups.push(group.name) }
             }
-            self.ui.sign(if open { Sign::Minus } else { Sign::Plus }, head.end().x - 9.0, head.middle().y, false, FAINT);
+            self.ui.sign(if open { Sign::Opened } else { Sign::Folded }, head.end().x - 9.0, head.middle().y, true, FAINT);
             if !given.is_empty() {
                 // Something here is not as it was at first.
                 self.ui.round(Rect::new(head.end().x - 24.0, head.middle().y - 2.0, 4.0, 4.0), LEMON, 2.0);
@@ -227,6 +229,7 @@ impl Editor {
                 f.y += FAR;
             }
         }
+        self.shader_choice(f, None, own.as_ref());
     }
 
     fn screen_item(&mut self, f: &mut Flow, part: Option<&Part>, group: &Group, item: &Item, asleep: bool) {
@@ -285,58 +288,36 @@ impl Editor {
                 if self.ui.over(r) {
                     self.hint = help.to_string();
                 }
-                for (i, text) in names.iter().enumerate() {
-                    let on = still == (i == 1);
-                    if self.ui.button(room.column(i, 2), text, if on { Style::On } else { Style::Plain }) && !on {
-                        self.set(None, &name, (i == 1).then(String::new));
-                    }
+                if let Some(i) = self.ui.choices(room, &names[..], Some(still as usize), |_| {}) {
+                    self.set(None, &name, (i == 1).then(String::new));
                 }
             }
             Tone(word, _) => {
                 let places = PARTS.map(|p| place_of(&format!("{word}.{p}")));
                 let now = places.map(|p| self.screen_value(p));
                 let [red, green, blue] = now.map(|n| n as u8);
-                let open = self.open.color == Some(word);
-                self.ui.framed(room.shrink(2.0), [red, green, blue, 255], if self.ui.over(room) || open { LEMON } else { LINE });
                 if self.ui.over(r) {
                     self.hint = format!("Click the colour to change it. In a script: {word}.red = 255, and also green and blue");
                 }
-                if self.ui.pressed(room) {
-                    self.open.color = (!open).then_some(word);
-                }
-                if open {
-                    self.tone_sliders(f, word, &name, places, now);
+                // The name is there already. This line is drawn again, with the box for the colour.
+                f.y = r.at.y;
+                f.x += NAME - 60.0;
+                f.wide -= NAME - 60.0;
+                let chosen = self.color_box(f, "", &format!("screen {word}"), [red, green, blue, 255], false, true);
+                f.x -= NAME - 60.0;
+                f.wide += NAME - 60.0;
+                if let Some(([r, g, b, _], done)) = chosen {
+                    let new = [r, g, b].map(f32::from);
+                    let text = new.map(number_text).join(" ");
+                    if done {
+                        self.set(None, &name, Some(text));
+                    } else {
+                        self.dialing = Some(Dialing { name: name.clone(), text, now: places.into_iter().zip(new).collect() });
+                    }
                 }
             }
             Head(_) => {}
         }
-    }
-
-    /// Small fields of colour, and one slider for each part of it.
-    fn tone_sliders(&mut self, f: &mut Flow, word: &str, name: &str, places: [usize; 3], now: [f32; 3]) {
-        let text = |c: [f32; 3]| c.map(number_text).join(" ");
-        let cell = (f.wide + 5.0) / 8.0;
-        for (i, [r, g, b]) in COLORS.into_iter().enumerate() {
-            let place = Rect::new(f.x + (i % 8) as f32 * cell, f.y + 2.0 + (i / 8) as f32 * 18.0, cell - 5.0, 13.0);
-            self.ui.framed(place, [r, g, b, 255], LINE);
-            if self.ui.pressed(place) {
-                self.set(None, name, Some(text([r, g, b].map(|c| c as f32))));
-            }
-        }
-        f.y += 2.0 + COLORS.len().div_ceil(8) as f32 * 18.0;
-        for (i, label) in ["Red", "Green", "Blue"].into_iter().enumerate() {
-            let r = f.named(&mut self.ui, label);
-            f.y -= FAR;
-            self.ui.text(&number_text(now[i]), r.end().x, r.middle().y, SMALL, DIM, Align::Right);
-            let bar = Rect::new(r.at.x, r.at.y, r.size.x - 34.0, r.size.y);
-            if let Some(new) = self.ui.slider(&format!("tone {word} {label}"), bar, now[i] as u8) {
-                let mut color = now;
-                color[i] = new as f32;
-                let now = places.into_iter().zip(color).collect();
-                self.dialing = Some(Dialing { name: name.to_string(), text: text(color), now });
-            }
-        }
-        f.y += FAR;
     }
 }
 

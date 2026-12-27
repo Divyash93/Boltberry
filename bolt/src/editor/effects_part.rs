@@ -15,28 +15,17 @@ fn pixel(in: Pixel) -> vec4<f32> {
 }
 ";
 
-/// What a light can look like, with the word for it.
-const LAMPS: [([u8; 3], &str); 6] = [
-    ([255, 240, 210], "Warm white"),
-    ([255, 180, 80], "Fire"),
-    ([255, 90, 80], "Red"),
-    ([110, 230, 130], "Green"),
-    ([110, 180, 255], "Blue"),
-    ([200, 120, 255], "Purple"),
-];
-
 /// What is open on the right side.
 #[derive(Default)]
 pub struct Open {
-    /// The list to choose from: "stream" or "shader".
-    list: Option<&'static str>,
+    /// The list to choose from: "picture", "stream" or "shader".
+    pub list: Option<&'static str>,
     /// The own effect that is being changed.
     effect: Option<String>,
     /// Shader files in the game's folder.
     pub shaders: Vec<String>,
-    /// Groups of screen effects that are open, and the colour that is open.
-    groups: Vec<&'static str>,
-    color: Option<&'static str>,
+    /// Groups of screen effects that are open.
+    pub groups: Vec<&'static str>,
     /// The scene shows the game without screen effects.
     pub plain: bool,
 }
@@ -54,7 +43,7 @@ impl Editor {
             self.hint = help.into();
         }
         let open = self.open.list == Some(list);
-        if self.ui.button(r, now.unwrap_or("None"), if now.is_some() { Style::On } else { Style::Plain }) {
+        if self.ui.sign_button(r, Some(if open { Sign::Opened } else { Sign::Folded }), now.unwrap_or("None"), Style::Plain) {
             self.open.list = (!open).then_some(list);
         }
         let mut chosen = away.then_some(None);
@@ -107,7 +96,26 @@ impl Editor {
     /// For a berry: if it shines, what it leaves behind, and its shader.
     pub(super) fn berry_eye_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
         let name = kind.name.clone();
-        f.title(&mut self.ui, Sign::Light, "Light and effects");
+        let shines = kind.light.is_some() || self.wants("light");
+        let leaves = kind.stream.is_some() || self.wants("stream");
+        let shader = kind.text.is_none() && (kind.shader.is_some() || self.wants("shader"));
+        let words: Vec<&str> = [(shines, "light"), (leaves, "trail"), (shader, "shader")].iter().filter(|w| w.0).map(|w| w.1).collect();
+        if words.is_empty() || !self.section(f, Sign::Light, "Light and effects", true, &words.join(", ")) {
+            return;
+        }
+        if shines {
+            self.light_lines(f, part, kind);
+        }
+        if leaves {
+            self.stream_line(f, kind);
+        }
+        if shader {
+            self.shader_choice(f, Some(&name), kind.shader.as_ref());
+        }
+    }
+
+    fn light_lines(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
         let (r, dark) = f.with_cross(&mut self.ui, "Light", kind.light.is_some());
         if self.ui.over(r) {
             self.hint = "How far it shines. Make the game dark in \"Game settings\" to see it".into();
@@ -128,41 +136,30 @@ impl Editor {
             Some(color) => {
                 let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
                 let line = |reach: f32, [r, g, b]: [u8; 3]| {
-                    if [r, g, b] == LAMPS[0].0 { number_text(reach) } else { format!("{} {r} {g} {b}", number_text(reach)) }
+                    if [r, g, b] == [255, 240, 210] { number_text(reach) } else { format!("{} {r} {g} {b}", number_text(reach)) }
                 };
                 if let Some(new) = self.ui.number(&format!("{name} light"), r, first("light"), 10.0, false) {
                     self.set(Some(&name), "light", Some(line(new.max(0.0), color)));
                 }
-                let r = f.named(&mut self.ui, "Its colour");
-                for (i, (lamp, word)) in LAMPS.into_iter().enumerate() {
-                    let place = r.column(i, LAMPS.len()).shrink(3.0);
-                    if lamp == color {
-                        self.ui.round(place.shrink(-2.0), LEMON, ROUND + 1.0);
-                        self.ui.round(place.shrink(-1.0), PANEL, ROUND);
-                    }
-                    self.ui.round(place, [lamp[0], lamp[1], lamp[2], 255], ROUND - 1.0);
-                    if self.ui.over(place) {
-                        self.hint = word.into();
-                    }
-                    if self.ui.pressed(place) && lamp != color {
-                        self.set(Some(&name), "light", Some(line(first("light"), lamp)));
-                    }
+                let [r, g, b] = color;
+                if let Some(([r, g, b, _], _)) = self.color_box(f, "Its color", &format!("{name} light color"), [r, g, b, 255], false, false) {
+                    self.set(Some(&name), "light", Some(line(first("light"), [r, g, b])));
                 }
                 self.one_number(f, Some(part), "Bright", "bright", first("bright"), 0.1, [0.0, 100.0]);
             }
         }
+    }
 
+    fn stream_line(&mut self, f: &mut Flow, kind: &KindInfo) {
+        let name = kind.name.clone();
         let now = kind.stream.map(|i| self.program().effects[i].name.clone());
         let mut all: Vec<String> = self.own_effects();
         all.extend(EFFECTS.iter().filter(|e| !all.iter().any(|a| a == *e)).map(|e| e.to_string()).collect::<Vec<_>>());
         let help = "What it leaves behind while it moves, like smoke. More of it: stream = 2";
-        if let Some(to) = self.pick(f, "Leaves", "stream", now.as_deref(), &all, help) {
+        if let Some(to) = self.pick(f, "Trail", "stream", now.as_deref(), &all, help) {
             let message = to.as_ref().map_or(format!("{name} leaves nothing behind"), |n| format!("{name} leaves {n} behind"));
             let berry = name.clone();
             self.change("", message, move |d| d.put(Some(&berry), "stream", to.as_deref()));
-        }
-        if kind.text.is_none() {
-            self.shader_choice(f, Some(&name), kind.shader.as_ref());
         }
     }
 
@@ -173,15 +170,15 @@ impl Editor {
     /// For the game: what is done to the whole screen, and its own particles.
     pub(super) fn game_eye_part(&mut self, f: &mut Flow, part: Option<&Part>) {
         self.screen_part(f, part);
-        let now = self.program().game.shader.clone();
-        self.shader_choice(f, None, now.as_ref());
-
-        f.title(&mut self.ui, Sign::Sparks, "Own particles");
+        let count = self.own_effects().len();
+        if !self.section(f, Sign::Sparks, "Own particles", count > 0, &count.to_string()) {
+            return;
+        }
         f.note(&mut self.ui, "Start them in a script, like: burst Boom");
         for name in self.own_effects() {
             let open = self.open.effect.as_ref() == Some(&name);
             let (r, away) = with_button(f.row(ROW), 22.0);
-            if self.ui.button(r, &name, if open { Style::On } else { Style::Plain }) {
+            if self.ui.row(r, Some(if open { Sign::Opened } else { Sign::Folded }), &name, open) {
                 self.open.effect = (!open).then(|| name.clone());
             }
             if self.ui.sign_button(away, Some(Sign::Trash), "", Style::Ghost) {
@@ -251,7 +248,7 @@ impl Editor {
         if self.ui.over(r) {
             self.hint = "Colours add up, like fire. They shine in the dark too".into();
         }
-        if self.ui.sign_button(r, Some(Sign::Light), "Glow", if e.glow { Style::On } else { Style::Plain }) {
+        if self.ui.switch(r, Some(Sign::Light), "Glow", e.glow) {
             set(self, "glow", (!e.glow).then(String::new));
         }
         f.note(&mut self.ui, "Colours and pictures are in the script: color 255 210 90 to 255 80 20");

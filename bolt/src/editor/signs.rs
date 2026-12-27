@@ -67,6 +67,18 @@ pub enum Sign {
     Choose,
     Mirror,
     Onion,
+    /// Small arrows of a part that is open or folded.
+    Opened,
+    Folded,
+    Pause,
+    /// An eye that is closed.
+    Hidden,
+    Pointer,
+    Move,
+    Size,
+    Front,
+    /// The sides of the window.
+    Sides,
 }
 
 /// All of them, in the same order.
@@ -79,7 +91,8 @@ pub const ALL: &[Sign] = {
         Shoot, Repeat, Clock, Back, Search, Book, Body, Keep, Jump, Mouse,
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
-        Sign::Line, Choose, Mirror, Onion,
+        Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Hidden,
+        Pointer, Move, Size, Front, Sides,
     ]
 };
 pub const COUNT: usize = ALL.len();
@@ -308,6 +321,34 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
             Line(&[(1.5, 1.5), (8.5, 1.5), (8.5, 8.5), (1.5, 8.5), (1.5, 1.5)]),
             Line(&[(10.8, 4.5), (11.5, 4.5), (11.5, 11.5), (4.5, 11.5), (4.5, 10.8)]),
         ],
+        Sign::Opened => vec![Line(&[(2.5, 4.5), (6.5, 8.5), (10.5, 4.5)])],
+        Sign::Folded => vec![Line(&[(4.5, 2.5), (8.5, 6.5), (4.5, 10.5)])],
+        Sign::Pause => vec![Full(&[(3.0, 2.5), (5.2, 2.5), (5.2, 10.5), (3.0, 10.5)]), Full(&[(7.8, 2.5), (10.0, 2.5), (10.0, 10.5), (7.8, 10.5)])],
+        Sign::Hidden => vec![
+            Arc(6.5, 2.0, 6.3, 28.0, 152.0),
+            Line(&[(6.5, 8.3), (6.5, 10.8)]),
+            Line(&[(3.2, 7.5), (2.0, 9.6)]),
+            Line(&[(9.8, 7.5), (11.0, 9.6)]),
+        ],
+        Sign::Pointer => vec![Line(&[(3.5, 1.5), (3.5, 10.3), (6.0, 8.0), (10.3, 8.0), (3.5, 1.5)])],
+        Sign::Move => vec![
+            Line(&[(6.5, 1.0), (6.5, 12.0)]),
+            Line(&[(1.0, 6.5), (12.0, 6.5)]),
+            Line(&[(4.7, 2.8), (6.5, 1.0), (8.3, 2.8)]),
+            Line(&[(4.7, 10.2), (6.5, 12.0), (8.3, 10.2)]),
+            Line(&[(2.8, 4.7), (1.0, 6.5), (2.8, 8.3)]),
+            Line(&[(10.2, 4.7), (12.0, 6.5), (10.2, 8.3)]),
+        ],
+        Sign::Size => vec![
+            Line(&[(1.5, 6.5), (1.5, 11.5), (6.5, 11.5), (6.5, 6.5), (1.5, 6.5)]),
+            Line(&[(7.5, 5.5), (11.5, 1.5)]),
+            Line(&[(7.5, 1.5), (11.5, 1.5), (11.5, 5.5)]),
+        ],
+        Sign::Front => vec![
+            Full(&[(1.5, 1.5), (8.0, 1.5), (8.0, 8.0), (1.5, 8.0)]),
+            Line(&[(10.0, 5.0), (11.5, 5.0), (11.5, 11.5), (5.0, 11.5), (5.0, 10.0)]),
+        ],
+        Sign::Sides => vec![FRAME, Line(&[(4.8, 1.5), (4.8, 11.5)]), Line(&[(8.2, 1.5), (8.2, 11.5)])],
         Sign::Back => vec![Line(&[(5.5, 2.5), (1.5, 6.5), (5.5, 10.5)]), Line(&[(1.5, 6.5), (11.5, 6.5)])],
     }
 }

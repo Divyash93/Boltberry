@@ -10,6 +10,7 @@ mod canvas;
 mod code;
 mod cover;
 mod cursor;
+mod desk;
 mod draft;
 mod draw_page;
 mod export;
@@ -158,6 +159,15 @@ pub struct Editor {
     /// The ready made thing that needs another berry, by its place in the list.
     asking: Option<usize>,
     new_value: String,
+    /// The list with everything that can be added is open.
+    adding: bool,
+    /// Whose settings the right side showed last.
+    panel_of: Option<String>,
+    /// Lines on the right side that were added and that the script does not say yet.
+    wanted: Vec<&'static str>,
+    desk: desk::Desk,
+    picker: desk::Picker,
+    pointer: Pointer,
     listens: bool,
     clock: f32,
     /// Seconds since the last frame.
@@ -233,6 +243,12 @@ impl Editor {
             panel_high: 0.0,
             asking: None,
             new_value: String::new(),
+            adding: false,
+            panel_of: None,
+            wanted: Vec::new(),
+            desk: desk::Desk::load(),
+            picker: Default::default(),
+            pointer: Pointer::Default,
             listens: false,
             clock: 0.0,
             passed: 0.0,
@@ -768,6 +784,7 @@ impl Editor {
         let many = self.selected.len();
         let hint = match (self.page, &self.brush) {
             _ if !self.hint.is_empty() => std::mem::take(&mut self.hint),
+            _ if self.ui.tip.is_some() && self.message.is_empty() => self.ui.tip.unwrap_or_default().into(),
             _ if !self.message.is_empty() => self.message.clone(),
             (Page::Bones, _) => "Drag a bone to turn it, its start to move it, and its end to pull it".into(),
             (Page::Draw, _) => "The picture is saved by itself. Ctrl+C and Ctrl+V copy, Del makes empty, arrow keys go to other frames".into(),
@@ -1068,6 +1085,11 @@ impl Game for Editor {
                 }
                 let creator = self.show_creator(engine, page);
                 let eye = self.rig_eye().unwrap_or(creator);
+                self.picker.paint(engine);
+                if self.pointer != self.ui.pointer {
+                    self.pointer = self.ui.pointer;
+                    engine.set_pointer(self.pointer);
+                }
                 self.ui.draw(engine, self.tables.as_mut().unwrap(), eye);
                 self.scene_effects(engine, page == Page::Scene && self.page == page);
                 let title = match page {

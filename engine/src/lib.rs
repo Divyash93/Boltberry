@@ -58,3 +58,4 @@ pub use sprites::Look;
 pub use video::VideoPicture;
 pub use winit::event::MouseButton as Mouse;
 pub use winit::keyboard::KeyCode as Key;
+pub use winit::window::CursorIcon as Pointer;

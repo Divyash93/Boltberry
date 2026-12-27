@@ -114,6 +114,19 @@ pub enum Style {
     On,
 }
 
+/// A number that is being dragged with the mouse.
+struct Pull {
+    id: String,
+    /// Where the mouse and the number started.
+    from: f32,
+    start: f32,
+    step: f32,
+    moved: bool,
+    /// What was given to the game last, and when.
+    sent: f32,
+    at: f32,
+}
+
 #[derive(Default)]
 pub struct Ui {
     pub mouse: Vec2,
@@ -138,7 +151,16 @@ pub struct Ui {
     next: bool,
     /// The slider or field that the mouse holds.
     hold: Option<String>,
-    scrolls: HashMap<String, f32>,
+    pull: Option<Pull>,
+    /// How the mouse looks in this frame.
+    pub pointer: Pointer,
+    /// What the mouse is over can do this. The line at the bottom shows it.
+    pub tip: Option<&'static str>,
+    /// A part or a line that is lit for a moment, because it was searched for, until when, and
+    /// where it is.
+    flash: Option<(String, f32)>,
+    pub flash_at: Option<Rect>,
+    pub scrolls: HashMap<String, f32>,
     shapes: Vec<(Rect, Shape, bool)>,
     /// While true, boxes and signs are drawn over pictures and not behind them.
     pub on_top: bool,
@@ -423,14 +445,39 @@ impl Ui {
         self.presses = engine.presses().to_vec();
         self.shapes.clear();
         self.on_top = false;
+        self.pointer = Pointer::Default;
+        self.tip = None;
+        if self.flash.as_ref().is_some_and(|f| f.1 < self.time) {
+            self.flash = None;
+        }
         self.clip = None;
         self.lens = None;
         if !std::mem::take(&mut self.seen) {
             self.leave_field();
         }
         if !self.down && !self.released {
-            self.hold = None;
+            (self.hold, self.pull) = (None, None);
         }
+    }
+
+    /// Is something held with the mouse, like a slider?
+    pub fn holds(&self) -> bool {
+        self.hold.is_some() || self.pull.is_some()
+    }
+
+    /// Lights this up for a moment when it is shown next.
+    pub fn light_up(&mut self, name: &str) {
+        self.flash = Some((name.into(), self.time + 1.6));
+        self.flash_at = None;
+    }
+
+    /// Is this lit up now? Remembers where it is, so a list can move there.
+    pub fn flashes(&mut self, name: &str, r: Rect) -> bool {
+        let lit = self.flash.as_ref().is_some_and(|f| f.0 == name);
+        if lit {
+            self.flash_at = Some(r);
+        }
+        lit
     }
 
     /// Is the mouse here, and not over something that covers it?
@@ -445,6 +492,83 @@ impl Ui {
     /// Takes the press away, so nothing behind this gets it too.
     fn take_press(&mut self) {
         self.press = None;
+    }
+
+    /// Was this pressed? Then nothing else is.
+    pub fn take_pressed(&mut self, rect: Rect) -> bool {
+        let pressed = self.pressed(rect);
+        if pressed {
+            self.take_press();
+        }
+        pressed
+    }
+
+    /// Something to drag: where the mouse is, from 0 to 1 in both directions, while it is held.
+    pub fn pad(&mut self, id: &str, r: Rect) -> Option<Vec2> {
+        if self.take_pressed(r) {
+            self.leave_field();
+            self.hold = Some(id.into());
+        }
+        (self.hold.as_deref() == Some(id)).then(|| ((self.mouse - r.at) / r.size).clamp(Vec2::ZERO, Vec2::ONE))
+    }
+
+    /// An edge that is moved with the mouse. `along` is the way it moves. The answer is where the
+    /// mouse is, while it is held.
+    pub fn edge(&mut self, id: &str, r: Rect, sideways: bool) -> Option<f32> {
+        if self.over(r) && !self.down || self.hold.as_deref() == Some(id) {
+            self.pointer = if sideways { Pointer::EwResize } else { Pointer::NsResize };
+        }
+        if self.take_pressed(r) {
+            self.leave_field();
+            self.hold = Some(id.into());
+        }
+        let held = self.hold.as_deref() == Some(id);
+        if held || self.over(r) && !self.down {
+            let middle = r.middle();
+            let line = if sideways { Rect::new(middle.x - 1.0, r.at.y, 2.0, r.size.y) } else { Rect::new(r.at.x, middle.y - 1.0, r.size.x, 2.0) };
+            self.rect(line, if held { LEMON_SOFT } else { FAINT });
+        }
+        held.then_some(if sideways { self.mouse.x } else { self.mouse.y })
+    }
+
+    /// Something that is on or off, with words on the left.
+    pub fn switch(&mut self, r: Rect, sign: Option<Sign>, text: &str, on: bool) -> bool {
+        const WIDE: f32 = 20.0;
+        const HIGH: f32 = 11.0;
+        let over = self.over(r);
+        let y = r.middle().y;
+        let mut x = r.at.x;
+        if let Some(sign) = sign {
+            self.sign(sign, x + BIG * 0.5, y, false, if over { TEXT } else { DIM });
+            x += BIG + 5.0;
+        }
+        let text = self.fit(text, SMALL, r.end().x - x - WIDE - 6.0);
+        self.text(&text, x, y, SMALL, if on || over { TEXT } else { DIM }, Align::Left);
+        let bed = Rect::new(r.end().x - WIDE, y - HIGH * 0.5, WIDE, HIGH);
+        self.round(bed, if on { LEMON } else if over { FAINT } else { LIT }, HIGH * 0.5);
+        let knob = Rect::new(if on { bed.end().x - HIGH + 2.0 } else { bed.at.x + 2.0 }, bed.at.y + 2.0, HIGH - 4.0, HIGH - 4.0);
+        self.round(knob, if on { INK } else { TEXT }, 3.5);
+        self.take_pressed(r)
+    }
+
+    /// A few things of which one is chosen, side by side in one box. The answer is a new choice.
+    /// `over` is told which one the mouse is over.
+    pub fn choices(&mut self, r: Rect, words: &[&str], on: Option<usize>, mut over: impl FnMut(usize)) -> Option<usize> {
+        self.round(r, DEEP, ROUND);
+        let wide: Vec<f32> = words.iter().map(|w| self.width(w, SMALL)).collect();
+        let more = (r.size.x - 2.0 - wide.iter().sum::<f32>()) / words.len() as f32;
+        let (mut x, mut out) = (r.at.x + 1.0, None);
+        for (i, word) in words.iter().enumerate() {
+            let place = Rect::new(x, r.at.y + 1.0, wide[i] + more, r.size.y - 2.0);
+            x += wide[i] + more;
+            if self.over(place) {
+                over(i);
+            }
+            if self.button(place, word, if on == Some(i) { Style::On } else { Style::Ghost }) && on != Some(i) {
+                out = Some(i);
+            }
+        }
+        out
     }
 
     fn shape(&mut self, shape: Shape) {
@@ -643,7 +767,7 @@ impl Ui {
             Style::Plain => (Some(BUTTON), TEXT),
             Style::Ghost => (None, DIM),
             Style::Main => (Some(if over { LEMON_SOFT } else { LEMON }), INK),
-            Style::On => (Some(LEMON_DEEP), LEMON),
+            Style::On => (Some(LIT), TEXT),
         };
         if let Some(back) = back {
             self.round(r, back, ROUND);
@@ -661,7 +785,8 @@ impl Ui {
         if let Some(sign) = sign {
             let x = if text.is_empty() { place.x } else { left + BIG * 0.5 };
             let quiet = matches!(style, Style::Plain | Style::Ghost) && !text.is_empty();
-            self.sign(sign, x, place.y, little, if quiet && !over { DIM } else { color });
+            // One strong colour, only for what is chosen.
+            self.sign(sign, x, place.y, little, if style == Style::On { LEMON } else if quiet && !over { DIM } else { color });
         }
         if style == Style::Main {
             self.strong(&text, left + space, place.y, SMALL, color, Align::Left);
@@ -738,6 +863,9 @@ impl Ui {
             self.enter_field(id, value);
             self.take_press();
         }
+        if self.over(r) && self.pointer == Pointer::Default {
+            self.pointer = Pointer::Text;
+        }
         let mine = self.focus.as_deref() == Some(id);
         let first = |edit: &Edit| edit.line_and_column(edit.at).1.saturating_sub(most - 1);
         if mine {
@@ -807,7 +935,8 @@ impl Ui {
         out
     }
 
-    /// A field for a number. Buttons for a bit less and a bit more show up under the mouse.
+    /// A field for a number. Dragging sideways changes it, a click writes into it. Buttons for a
+    /// bit less and a bit more show up under the mouse.
     pub fn number(&mut self, id: &str, r: Rect, value: f32, step: f32, dim: bool) -> Option<f32> {
         const SIDE: f32 = 13.0;
         let step = if self.held.shift { step * 10.0 } else { step };
@@ -821,7 +950,47 @@ impl Ui {
             self.leave_field();
             self.take_press();
         }
-        let typed = self.field_with(id, r, &number_text(value), dim, if buttons { SIDE * 2.0 } else { 0.0 });
+        let mine = self.focus.as_deref() == Some(id);
+        if !mine && new.is_none() && !self.next && self.take_pressed(r) {
+            self.leave_field();
+            self.pull = Some(Pull { id: id.into(), from: self.mouse.x, start: value, step, moved: false, sent: value, at: 0.0 });
+        }
+        let mut shown = value;
+        if let Some(mut pull) = self.pull.take_if(|p| p.id == id) {
+            /// So many points of the mouse are one step.
+            const FAR: f32 = 3.0;
+            /// Seconds between two changes of the game, so dragging is smooth in big games too.
+            const WAIT: f32 = 0.07;
+            pull.moved |= (self.mouse.x - pull.from).abs() > 3.0;
+            if pull.moved {
+                if (value - pull.sent).abs() > 0.001 {
+                    // It can not be more or less than this.
+                    (pull.from, pull.start, pull.sent) = (self.mouse.x, value, value);
+                }
+                let steps = ((self.mouse.x - pull.from) / FAR).round();
+                if step != pull.step {
+                    // Faster or slower from here on.
+                    (pull.start, pull.from) = (pull.start + steps * pull.step, self.mouse.x);
+                    pull.step = step;
+                }
+                let steps = ((self.mouse.x - pull.from) / FAR).round();
+                shown = ((pull.start + steps * step) * 1000.0).round() / 1000.0;
+                if shown != pull.sent && (self.time - pull.at > WAIT || !self.down) {
+                    (pull.sent, pull.at) = (shown, self.time);
+                    new = Some(shown);
+                }
+                self.pointer = Pointer::EwResize;
+            } else if !self.down {
+                self.enter_field(id, &number_text(value));
+            }
+            if self.down {
+                self.pull = Some(pull);
+            }
+        } else if self.over(r) && !mine && !self.down {
+            self.pointer = Pointer::EwResize;
+            self.tip = Some("Drag left or right to change it, with Shift faster. Click to write a number");
+        }
+        let typed = self.field_with(id, r, &number_text(shown), dim, if buttons { SIDE * 2.0 } else { 0.0 });
         if let Some(typed) = typed {
             new = typed.text.trim().replace(',', ".").parse().ok().filter(|n: &f32| n.is_finite());
         }
@@ -852,7 +1021,7 @@ impl Ui {
         let place = |n: f32| ((n - low) / (high - low)).clamp(0.0, 1.0) * room;
         let (x, from) = (place(value), place(usual));
         let held = self.over(r) || self.hold.as_deref() == Some(id);
-        self.round(Rect::new(line.at.x + x.min(from), line.at.y, (x - from).abs(), THIN), if dim { LEMON_DEEP } else { LEMON_SOFT }, 1.0);
+        self.round(Rect::new(line.at.x + x.min(from), line.at.y, (x - from).abs(), THIN), if dim { LIT } else { DIM }, 1.0);
         if from > 0.0 && from < room {
             // Where nothing is changed.
             self.rect(Rect::new(line.at.x + from, line.at.y - 1.0, 1.0, THIN + 2.0), FAINT);
