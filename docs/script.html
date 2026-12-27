@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script commands - Boltberry</title>
+<meta name="description" content="Every command of the Boltberry script language, with examples.">
+<meta property="og:title" content="Script commands - Boltberry">
+<meta property="og:description" content="Every command of the Boltberry script language, with examples.">
+<meta property="og:image" content="https://divyash93.github.io/Boltberry/pics/cave.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23c4f042'/%3E%3Cpath d='M9 1 5 9h3l-1 6 4-8H8z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html" aria-current=page>Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#menus-and-pause">Menus and pause</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a></nav></aside><main>
+<h1>Script commands</h1>
+<p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
+belong together start further to the right.</p>
+<label for="find">Find a command</label><br>
+<input class="find" id="find" type="search" placeholder="jump, light, touch ..." autocomplete="off">
+<p class="none" id="none" hidden>No command has these words.</p>
+
+<h2 id="berries-and-looks">Berries and looks</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>game</code></td><td>Settings (<code>title "My game"</code>, <code>size 960 640</code>, <code>background 28 26 38</code>) and values everyone can use, like <code>score = 0</code></td></tr>
+<tr><td><code>berry Coin</code></td><td>A new kind of berry</td></tr>
+<tr><td><code>picture ball</code>, <code>color 255 205 60</code>, <code>size 32</code>, <code>layer 2</code></td><td>How it looks, and what is in front. <code>picture square</code> works too</td></tr>
+<tr><td><code>picture "coin.png"</code></td><td>Your own picture from the game folder. Leave out <code>size</code> to use its real size. <code>size 48</code> makes the longer side 48, and <code>size 60 20</code> stretches it. <code>color</code> tints it</td></tr>
+<tr><td><code>frames 6</code></td><td>An animation: the picture has 6 frames side by side. <code>frames 6 4</code> has 4 lines of them. Then you can also change <code>animate = 10</code> (frames per second), <code>frame</code>, <code>row</code> (which line) and <code>flip = 1</code> (look the other way)</td></tr>
+<tr><td><code>pixels sharp</code></td><td>Under <code>game</code>: keeps pixel art sharp instead of smooth</td></tr>
+<tr><td><code>text "Score {score}"</code></td><td>A berry that is a text instead of a picture. <code>{ }</code> always shows the newest value. <code>size 32</code> is its height, and <code>align left</code> or <code>align right</code> choose which end is at <code>x</code></td></tr>
+<tr><td><code>bones "hero.ost"</code></td><td>A character that moves with bones, made in the editor (see "Characters with bones"), with <a href="https://github.com/Divyash93/Osteon2D/releases/latest">Osteon 2D</a> (free) or exported as Spine JSON. <code>animate "walk"</code> plays an animation again and again, <code>animate "jump" once</code> plays it one time and then goes back. <code>busy</code> is 1 as long as that takes. <code>flip = 1</code> looks the other way, <code>animate = 2</code> is twice as fast, and <code>skin "red"</code> chooses the clothes</td></tr>
+<tr><td><code>video "intro.mp4"</code></td><td>A berry that shows a video, with its sound. <code>loop = 1</code> plays it again and again, <code>playing = 0</code> stops it for a while, <code>volume = 0.5</code> makes it quieter, and <code>ended</code> is 1 when it is over</td></tr>
+</tbody></table></div>
+<p>A whole berry:</p><pre><code><span class="k">berry</span> <span class="n">Coin</span>
+  <span class="k">picture</span> <span class="s">"coin.png"</span>
+  <span class="k">size</span> <span class="d">32</span>
+  fall = <span class="d">200</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    y -= fall * dt
+    <span class="k">if</span> y &lt; <span class="d">-360</span>
+      <span class="k">remove</span> <span class="k">me</span></code></pre>
+<h2 id="when-things-happen">When things happen</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>start</code></td><td>Runs once, for the game or for each new berry</td></tr>
+<tr><td><code>every frame</code>, <code>every 0.5 seconds</code></td><td>Runs again and again</td></tr>
+<tr><td><code>touch Coin</code></td><td>Runs when this berry touches a Coin. <code>other</code> is that coin: <code>other.speed = 0</code></td></tr>
+<tr><td><code>if</code>, <code>else if</code>, <code>else</code>, <code>repeat 10</code></td><td>Choices and repeats</td></tr>
+<tr><td><code>make Coin at 100, -50</code></td><td>Makes a berry at x 100, y -50. Set other values on the lines below: <code>speed = 5</code></td></tr>
+<tr><td><code>remove me</code>, <code>remove other</code>, <code>remove all Coin</code></td><td>Takes berries away</td></tr>
+</tbody></table></div>
+<h2 id="values-and-numbers">Values and numbers</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>speed = 5</code></td><td>A value that every berry of this kind has. All have <code>x</code>, <code>y</code> and <code>angle</code> (in degrees)</td></tr>
+<tr><td><code>let far = x * 2</code></td><td>A helper value, only for the lines around it</td></tr>
+<tr><td><code>Player.x</code></td><td>Reads a value of the first Player</td></tr>
+<tr><td><code>dt</code>, <code>time</code>, <code>width</code>, <code>height</code></td><td>Seconds since the last frame, seconds since the start, size of the game</td></tr>
+<tr><td><code>random(1, 6)</code>, <code>clamp(x, 0, 9)</code>, <code>distance(x1, y1, x2, y2)</code>, <code>count(Coin)</code></td><td>Also <code>min</code> <code>max</code> <code>abs</code> <code>sign</code> <code>sqrt</code> <code>floor</code> <code>ceil</code> <code>round</code> <code>sin</code> <code>cos</code> (degrees)</td></tr>
+<tr><td><code>ray(x, y, x + 200, y, Wall)</code></td><td>How far it is from the first point to the first Wall on the way to the second point. If nothing is in the way, it is the whole length, here 200. More kinds: <code>ray(x, y, x + 200, y, Wall, Crate)</code></td></tr>
+<tr><td><code># words</code></td><td>A note that the game ignores</td></tr>
+</tbody></table></div>
+<h2 id="keys-and-gamepad">Keys and gamepad</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>key left</code>, <code>pressed space</code></td><td>Is the key down? Did it go down just now? <code>mouse</code> and <code>rightmouse</code> are the mouse buttons: <code>pressed mouse</code></td></tr>
+<tr><td><code>stick.x</code>, <code>stick.y</code>, <code>stick2.x</code>, <code>trigger.left</code></td><td>Where the sticks and triggers of a gamepad are, from -1 to 1. Its buttons are <code>key padA</code>, <code>padB</code>, <code>padX</code>, <code>padY</code>, <code>padL1</code>, <code>padR1</code>, <code>padL2</code>, <code>padR2</code>, <code>padStart</code>, <code>padBack</code>. Its arrows, A and Start also count as the arrow keys, space and enter, so games for the keyboard work at once</td></tr>
+</tbody></table></div>
+<h2 id="sounds-and-messages">Sounds and messages</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>play coin</code></td><td>Plays a ready made sound: <code>coin</code> <code>jump</code> <code>hit</code> <code>shoot</code> <code>explode</code> <code>pop</code> <code>click</code> <code>win</code> <code>lose</code></td></tr>
+<tr><td><code>play "my.wav"</code></td><td>Plays your own sound file from the game folder: .wav, .mp3 or .ogg</td></tr>
+<tr><td><code>play music "song.mp3" volume 0.5</code>, <code>stop music</code></td><td>Music, again and again until you stop it or start another song</td></tr>
+<tr><td><code>play coin volume 0.5 pitch 1.2</code></td><td>Quieter and higher</td></tr>
+<tr><td><code>show "Score {score}"</code></td><td>Shows text in the window title</td></tr>
+</tbody></table></div>
+<h2 id="walls-and-physics">Walls and physics</h2><p>One word makes a berry solid, and one word lets it fall. This is a small jump and run game:</p>
+<pre><code><span class="k">game</span>
+  <span class="k">camera</span> <span class="n">Player</span>
+  <span class="k">world</span> <span class="d">3000</span> <span class="d">640</span>
+
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Player</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">0</span>
+    <span class="k">make</span> <span class="n">Ground</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">-200</span>
+    <span class="k">make</span> <span class="n">Crate</span> <span class="k">at</span> <span class="d">120</span>, <span class="d">0</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  <span class="k">capsule</span> <span class="d">30</span> <span class="d">60</span>
+  <span class="k">size</span> <span class="d">30</span> <span class="d">60</span>
+  <span class="k">physics</span>
+  <span class="k">friction</span> <span class="d">0</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    vx = <span class="d">0</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">left</span>
+      vx = <span class="d">-250</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">right</span>
+      vx = <span class="d">250</span>
+    <span class="k">if</span> <span class="k">pressed</span> space <span class="k">and</span> ground
+      vy = <span class="d">500</span>
+      <span class="k">play</span> jump
+
+<span class="k">berry</span> <span class="n">Ground</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">900</span> <span class="d">40</span>
+  <span class="k">solid</span>
+
+<span class="k">berry</span> <span class="n">Crate</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">40</span>
+  <span class="k">physics</span>
+  <span class="k">bounce</span> <span class="d">0.2</span>
+  <span class="k">weight</span> <span class="d">0.5</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>solid</code></td><td>A wall or a floor. Nothing goes through it, and nothing can push it. If the script moves it, it takes along what stands on it</td></tr>
+<tr><td><code>platform</code></td><td>Solid only from above, so you can jump through it from below</td></tr>
+<tr><td><code>physics</code></td><td>It falls, is pushed by others and stops at walls</td></tr>
+<tr><td><code>vx</code>, <code>vy</code></td><td>The speed of a berry with physics. Change them to make it run and jump</td></tr>
+<tr><td><code>ground</code></td><td>1 while a berry with physics stands on something, and 0 in the air</td></tr>
+<tr><td><code>box 40 60</code></td><td>Touches with a box: 40 wide, 60 high</td></tr>
+<tr><td><code>capsule 30 60</code></td><td>A box with round ends. The best shape for a player, because it does not get stuck at edges</td></tr>
+<tr><td><code>chase Player</code></td><td>It finds its way to the Player, around everything solid. How fast: <code>speed = 90</code>. Seen from above, with physics, also write <code>gravity 0</code></td></tr>
+<tr><td><code>shape -20 -20, 20 -20, 0 30</code></td><td>Touches with your own shape. Write its corners one after the other, seen from the middle: x and y</td></tr>
+<tr><td><code>reach 20</code></td><td>Touches with a circle that goes 20 out from the middle</td></tr>
+<tr><td><code>bounce 0.5</code></td><td>0 stops when it lands, 1 jumps back as fast as it came</td></tr>
+<tr><td><code>friction 0.5</code></td><td>0 slides like on ice. The smoother one of two decides</td></tr>
+<tr><td><code>weight 2</code></td><td>Heavier ones push lighter ones away</td></tr>
+<tr><td><code>gravity 0.5</code></td><td>For a berry: falls half as fast, and 0 floats. Under <code>game</code>: how strong it is for all, normally <code>gravity 900</code></td></tr>
+<tr><td><code>turns</code></td><td>With <code>physics</code>: it tips over, rolls and spins. <code>spin</code> is how fast, in degrees per second. Without <code>physics</code>: its shape turns with <code>angle</code></td></tr>
+<tr><td><code>ignore Coin</code></td><td>They do not push each other, but <code>touch Coin</code> still works. <code>ignore me</code>: all of its own kind</td></tr>
+<tr><td><code>tie to Hook rope 80</code></td><td>Ties it to the nearest Hook. They are never more than 80 apart. See "Ropes and hinges"</td></tr>
+</tbody></table></div>
+<p>Without a shape in the script, a berry with <code>solid</code> or <code>physics</code> is a box as big as its picture, and <code>picture ball</code> is a circle. <code>touch Ground</code> also works for berries that only stand next to each other.</p>
+<p>Without <code>turns</code>, a berry with physics stays upright: <code>angle</code> turns only its picture. That is right for players, and it is faster. Walls and platforms stand like their <code>angle</code>, so this is a slope:</p>
+<pre><code>  <span class="k">make</span> <span class="n">Ground</span> <span class="k">at</span> <span class="d">300</span>, <span class="d">-200</span>
+    angle = <span class="d">20</span></code></pre>
+<h2 id="ropes-and-hinges">Ropes and hinges</h2><p>A berry with <code>physics</code> can be tied to another berry:</p>
+<pre><code><span class="k">berry</span> <span class="n">Lamp</span>
+  <span class="k">picture</span> ball
+  <span class="k">size</span> <span class="d">30</span>
+  <span class="k">physics</span>
+  <span class="k">start</span>
+    <span class="k">tie</span> <span class="k">to</span> <span class="n">Hook</span> <span class="k">rope</span> <span class="d">80</span>
+
+<span class="k">berry</span> <span class="n">Hook</span>
+  <span class="k">picture</span> ball
+  <span class="k">size</span> <span class="d">12</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>tie to Hook rope 80</code></td><td>A rope: never more than 80 apart, but closer is fine</td></tr>
+<tr><td><code>tie to Hook rod 80</code></td><td>A stiff rod: always 80 apart</td></tr>
+<tr><td><code>tie to Hook spring 80 strength 2</code></td><td>A spring: it pulls and pushes until they are 80 apart. More <code>strength</code> is stiffer</td></tr>
+<tr><td><code>tie to Hook hinge</code></td><td>They hang together at one point and can turn there. Choose the point with <code>hinge at x, y + 20</code></td></tr>
+<tr><td><code>tie to other rope</code></td><td>Under <code>touch</code>: ties it to what it touches. Without a number, the rope is as long as they are apart now</td></tr>
+<tr><td><code>untie</code>, <code>untie other</code></td><td>Cuts all its ropes and hinges, or only those to the other one</td></tr>
+</tbody></table></div>
+<p>Under <code>make</code>, the new berry is the one that is tied: <code>tie to me</code> ties it to the berry that makes it, and <code>tie to last</code> to the one that was made before it. This makes a chain:</p>
+<pre><code><span class="k">start</span>
+  <span class="k">repeat</span> <span class="d">8</span>
+    <span class="k">make</span> <span class="n">Link</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">200</span>
+      <span class="k">tie</span> <span class="k">to</span> <span class="k">last</span> <span class="k">rod</span> <span class="d">20</span></code></pre>
+<p>If one of two is removed, the rope is gone too. Ropes are not drawn.</p>
+<h2 id="mouse">Mouse</h2><pre><code><span class="k">berry</span> <span class="n">Button</span>
+  <span class="k">text</span> <span class="s">"Play"</span>
+  <span class="k">fixed</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    <span class="k">if</span> clicked
+      <span class="k">play</span> click
+
+<span class="k">berry</span> <span class="n">Star</span>
+  <span class="k">every</span> <span class="k">frame</span>
+    x = mouse.x
+    y = mouse.y</code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>mouse.x</code>, <code>mouse.y</code>, <code>mouse.wheel</code></td><td>Where the mouse is in the game, and how far its wheel was turned</td></tr>
+<tr><td><code>over</code>, <code>clicked</code></td><td>Is the mouse over this berry? Was this berry clicked just now?</td></tr>
+<tr><td><code>key mouse</code>, <code>pressed mouse</code>, <code>pressed rightmouse</code></td><td>The mouse buttons, anywhere</td></tr>
+</tbody></table></div>
+<h2 id="camera">Camera</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>camera Player</code></td><td>Under <code>game</code>: the camera follows the Player smoothly</td></tr>
+<tr><td><code>world 3000 640</code></td><td>Under <code>game</code>: how big the world is. The camera shows nothing outside of it</td></tr>
+<tr><td><code>camera.x</code>, <code>camera.y</code>, <code>camera.zoom</code></td><td>Move the camera yourself. <code>camera.zoom = 2</code> is twice as close</td></tr>
+<tr><td><code>fixed</code></td><td>This berry stays at its place on the screen, like a score</td></tr>
+</tbody></table></div>
+<h2 id="particles-light-and-screen-effects">Particles, light and screen effects</h2><pre><code><span class="k">game</span>
+  <span class="k">dark</span> <span class="d">0.8</span>
+  <span class="k">vignette</span>
+
+<span class="k">berry</span> <span class="n">Lamp</span>
+  <span class="k">light</span> <span class="d">200</span> <span class="d">255</span> <span class="d">180</span> <span class="d">80</span>
+
+<span class="k">berry</span> <span class="n">Rocket</span>
+  <span class="k">stream</span> smoke
+
+  <span class="k">touch</span> <span class="n">Lamp</span>
+    <span class="k">burst</span> explosion
+    <span class="k">shake</span> <span class="d">12</span>
+    <span class="k">remove</span> <span class="k">me</span>
+
+<span class="k">effect</span> <span class="n">Boom</span>
+  <span class="k">amount</span> <span class="d">60</span>
+  <span class="k">life</span> <span class="d">0.4</span> <span class="k">to</span> <span class="d">0.9</span>
+  <span class="k">speed</span> <span class="d">60</span> <span class="k">to</span> <span class="d">300</span>
+  <span class="k">size</span> <span class="d">14</span> <span class="k">to</span> <span class="d">2</span>
+  <span class="k">color</span> <span class="d">255</span> <span class="d">210</span> <span class="d">90</span> <span class="k">to</span> <span class="d">255</span> <span class="d">80</span> <span class="d">20</span>
+  <span class="k">glow</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>burst sparks</code></td><td>Particles where the berry is. Ready made: <code>sparks</code> <code>explosion</code> <code>smoke</code> <code>fire</code> <code>dust</code> <code>magic</code></td></tr>
+<tr><td><code>burst sparks 50 at 100, 0 color 255 0 0</code></td><td>How many, where, and in which colour. <code>direction 90</code> lets them fly up</td></tr>
+<tr><td><code>stream smoke</code></td><td>This berry leaves smoke behind. <code>stream = 0</code> stops it, <code>stream = 2</code> makes twice as much</td></tr>
+<tr><td><code>effect Boom</code></td><td>Your own particles, for <code>burst Boom</code>. Called <code>effect fire</code>, it begins as the ready made fire, so you only write what is different</td></tr>
+<tr><td><code>amount</code>, <code>life</code>, <code>speed</code>, <code>size</code>, <code>color</code></td><td>In an <code>effect</code>: how many, seconds, how fast, how big and which colour. <code>size 14 to 2</code> is from first to last</td></tr>
+<tr><td><code>direction</code>, <code>spread</code>, <code>gravity</code>, <code>slow</code>, <code>spin</code>, <code>glow</code>, <code>picture</code>, <code>layer</code>, <code>fixed</code></td><td>Also in an <code>effect</code>: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up</td></tr>
+<tr><td><code>light 200</code></td><td>This berry shines 200 far. <code>light 200 255 180 80</code> has a colour, <code>bright 2</code> is stronger. Scripts can change <code>light</code> and <code>bright</code></td></tr>
+<tr><td><code>dark 0.8</code></td><td>Under <code>game</code>: how dark it is without a light. <code>fixed</code> berries in front of the world stay bright</td></tr>
+<tr><td><code>glow</code>, <code>vignette</code>, <code>grey</code>, <code>scanlines</code>, <code>blocky 4</code></td><td>Under <code>game</code>: bright things shine, dark corners, no colours, lines like an old television, big pixels</td></tr>
+<tr><td><code>dark = 0.5</code>, <code>grey += dt</code></td><td>All of them are values that every script can change while the game runs</td></tr>
+<tr><td><code>tint 160 170 255</code></td><td>Under <code>game</code>: the colour of the daylight</td></tr>
+<tr><td><code>shake 12</code>, <code>shake on</code>, <code>shake off</code></td><td>Shakes the camera</td></tr>
+<tr><td><code>flash 0.2 seconds</code>, <code>fade out 1 seconds</code>, <code>fade in 1 seconds</code></td><td>A bright flash, and to black and back. With another colour: <code>flash color 255 0 0</code></td></tr>
+</tbody></table></div>
+<h2 id="your-own-shaders">Your own shaders</h2><p>A shader works out the colour of every pixel. Write <code>shader "wave.wgsl"</code> in a berry, or under <code>game</code> for the whole screen. This is the whole file:</p>
+<pre><code>fn pixel(in: Pixel) -&gt; vec4&lt;f32&gt; {
+    let wave = sin(in.time * 4.0 + in.uv.y * 12.0) * in.own.x;
+    return picture(in.uv + vec2(wave, 0.0)) * in.color;
+}</code></pre>
+<p><code>shader "wave.wgsl" power</code> also gives it the value <code>power</code>, as <code>in.own.x</code>. Up to 4 values work. Save the file while the game runs, and it changes at once. With a mistake in it the old one stays, and you read in which line it is. Everything a shader knows and can use is at the top of <a href="https://github.com/Divyash93/Boltberry/blob/main/engine/src/shaders.rs">engine/src/shaders.rs</a>.</p>
+<p>You do not have to write anything: "Shader creator" on the right side of the editor makes shaders out of blocks that you connect with the mouse. The blocks are kept in the first line of the <code>.wgsl</code> file.</p>
+<h2 id="levels-and-saving">Levels, and saving</h2><pre><code><span class="k">game</span>
+  coins = <span class="d">0</span>
+  best = <span class="d">0</span>
+  <span class="k">save</span> best
+
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Score</span>
+
+<span class="k">level</span> <span class="n">Cave</span>
+  <span class="k">make</span> <span class="n">Player</span> <span class="k">at</span> <span class="d">-300</span>, <span class="d">0</span>
+  <span class="k">make</span> <span class="n">Door</span> <span class="k">at</span> <span class="d">300</span>, <span class="d">0</span>
+
+<span class="k">level</span> <span class="n">Castle</span>
+  <span class="k">make</span> <span class="n">Player</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">100</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  <span class="k">touch</span> <span class="n">Door</span>
+    <span class="k">next</span> <span class="k">level</span>
+
+<span class="k">berry</span> <span class="n">Door</span>
+  <span class="k">picture</span> square
+
+<span class="k">berry</span> <span class="n">Score</span>
+  <span class="k">text</span> <span class="s">"Level {level}, best {best}"</span>
+  <span class="k">fixed</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>level Cave</code></td><td>What is in this level. The first level begins by itself</td></tr>
+<tr><td><code>next level</code>, <code>go to Cave</code>, <code>restart level</code></td><td>Changes the level. After the last one comes the first one again</td></tr>
+<tr><td><code>restart game</code></td><td>Everything from the beginning. Only saved values stay</td></tr>
+<tr><td><code>level</code></td><td>The number of the level, as a value</td></tr>
+<tr><td><code>save best</code></td><td>Under <code>game</code>: keeps this value when the game is closed. It is in <code>saved.txt</code> in the game's folder. Delete that file to begin again</td></tr>
+</tbody></table></div>
+<p>Berries that the game's own <code>start</code> makes stay in every level. All others go when their level ends.</p>
+<h2 id="menus-and-pause">Menus and pause</h2><pre><code><span class="k">berry</span> <span class="n">Start</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">220</span> <span class="d">50</span>
+  <span class="k">color</span> <span class="d">70</span> <span class="d">74</span> <span class="d">80</span>
+  <span class="k">label</span> <span class="s">"Start"</span>
+  <span class="k">fixed</span>
+  <span class="k">always</span>
+  <span class="k">choice</span>
+  <span class="k">every</span> <span class="k">frame</span>
+    <span class="k">if</span> clicked
+      paused = <span class="d">0</span>
+      <span class="k">remove</span> <span class="k">me</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>label "Start"</code></td><td>Words on a berry, half as high as it is. <code>{ }</code> works in it too</td></tr>
+<tr><td><code>choice</code></td><td>It can be chosen with the arrow keys, a gamepad or the mouse. <code>chosen</code> is 1 then, and <code>clicked</code> also works with Space, Enter and the A button</td></tr>
+<tr><td><code>paused = 1</code></td><td>Everything stops, until <code>paused = 0</code>. The <code>game</code> part goes on</td></tr>
+<tr><td><code>always</code></td><td>This berry goes on in a pause, like a menu</td></tr>
+<tr><td><code>fixed top left</code></td><td>Like <code>fixed</code>, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle</td></tr>
+</tbody></table></div>
+<h2 id="smooth-moves-animations-and-states">Smooth moves, animations and states</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>glide y to 100 in 0.5</code></td><td>Moves a value of this berry there in half a second. At the end, write <code>straight</code>, <code>bounce</code> or <code>spring</code> for another way. It works with every value, also <code>angle</code></td></tr>
+<tr><td><code>clip "run" 4 to 9 speed 12</code></td><td>An animation out of the frames 4 to 9, counted from 0 through all lines of the picture. <code>4 4 5</code> shows frame 4 longer</td></tr>
+<tr><td><code>animate "run"</code>, <code>animate "jump" once</code></td><td>Plays a clip, or an animation of <code>bones</code>. The first clip plays by itself. <code>busy</code> is 1 while something plays once</td></tr>
+<tr><td><code>states idle run jump</code></td><td>Names for what a berry is doing: <code>state = run</code>, <code>if state == jump</code>. <code>lasted</code> is how many seconds it is in this state</td></tr>
+<tr><td><code>play coin here</code></td><td>The sound comes from the place of the berry: from the left or right, and quieter far away</td></tr>
+</tbody></table></div>
+<h2 id="endless-worlds">Endless worlds</h2><pre><code><span class="k">game</span>
+  <span class="k">camera</span> <span class="n">Player</span>
+  <span class="k">every</span> <span class="k">area</span> <span class="d">800</span> <span class="d">600</span>
+    <span class="k">repeat</span> <span class="d">5</span>
+      <span class="k">make</span> <span class="n">Tree</span> <span class="k">at</span> <span class="k">area</span>.x + random(<span class="d">-400</span>, <span class="d">400</span>), <span class="k">area</span>.y + random(<span class="d">-300</span>, <span class="d">300</span>)
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Player</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  <span class="k">every</span> <span class="k">frame</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">right</span>
+      x += <span class="d">300</span> * dt
+
+<span class="k">berry</span> <span class="n">Tree</span>
+  <span class="k">size</span> <span class="d">60</span></code></pre>
+<p><code>every area</code> runs once for each part of the world that the camera comes near to. <code>area.x</code> and <code>area.y</code> are its middle. What is far away is taken away again, so the game stays fast however far you go. When you come back, the same things are there again, also a coin that was already collected.</p>
+<h2 id="other-languages">Other languages</h2><pre><code><span class="k">language</span> <span class="n">German</span>
+  <span class="s">"Points: {points}"</span> = <span class="s">"Punkte: {points}"</span>
+  <span class="s">"Start"</span> = <span class="s">"Los"</span></code></pre>
+<p>Write the words as they are in the game, and then the new ones. <code>language = German</code> changes all texts at once, and <code>language = 0</code> goes back. Words that are missing stay as they are. <code>save language</code> under <code>game</code> remembers it.</p>
+<h2 id="tile-maps-and-pieces">Tile maps, and pieces</h2><pre><code><span class="k">game</span>
+  <span class="k">tile</span> <span class="s">"#"</span> <span class="n">Ground</span>
+  <span class="k">tile</span> <span class="s">"o"</span> <span class="n">Coin</span>
+
+<span class="k">level</span> <span class="n">Cave</span>
+  <span class="k">map</span> <span class="d">32</span> <span class="k">at</span> <span class="d">-160</span>, <span class="d">0</span>
+    <span class="s">".o..o."</span>
+    <span class="s">"##..##"</span>
+    <span class="s">"######"</span>
+
+<span class="k">piece</span> <span class="n">Item</span>
+  <span class="k">size</span> <span class="d">32</span>
+  worth = <span class="d">1</span>
+
+<span class="k">berry</span> <span class="n">Ground</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">32</span>
+  <span class="k">solid</span>
+
+<span class="k">berry</span> <span class="n">Coin</span>
+  <span class="k">use</span> <span class="n">Item</span>
+  worth = <span class="d">5</span>
+
+<span class="k">berry</span> <span class="n">Gem</span>
+  <span class="k">use</span> <span class="n">Item</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  points = <span class="d">0</span>
+  <span class="k">touch</span> <span class="n">Item</span>
+    points += <span class="k">other</span>.worth
+    <span class="k">remove</span> <span class="k">other</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>tile "#" Ground</code></td><td>Under <code>game</code>: in every map, the letter # is a Ground</td></tr>
+<tr><td><code>tile "#" Ground 3</code></td><td>It always shows frame 3 of its picture, counted from 0. <code>3 1</code> is frame 3 in line 1</td></tr>
+<tr><td><code>tile "#" Ground edges</code></td><td>The picture is chosen by the tiles next to it. It needs <code>frames 4 4</code>: left end, middle, right end, alone, and the same from top to bottom</td></tr>
+<tr><td><code>map 32 at -160, 0</code></td><td>In a level or a <code>start</code>: a map with squares of 32. The place is its top left corner. Each line below is one row of tiles, and <code>.</code> is empty</td></tr>
+<tr><td><code>piece Item</code></td><td>Settings, values and blocks that many berries share. It is not a berry itself</td></tr>
+<tr><td><code>use Item</code></td><td>This berry gets everything from the piece. What the berry says itself counts more</td></tr>
+<tr><td><code>touch Item</code>, <code>count(Item)</code>, <code>remove all Item</code></td><td>Means every berry that uses this piece</td></tr>
+</tbody></table></div>
+<p>Every tile is a normal berry, so it can be solid, be touched and be removed. A map with 100,000 tiles is ready in about 0.02 seconds, or 0.04 when they are solid. While playing, tiles that do nothing cost almost no time in the game itself: 0.0001 ms for each frame, and 0.25 ms when they are solid and a player with physics touches them. Drawing them comes on top.</p>
+<script>
+const find = document.getElementById("find"), rows = [...document.querySelectorAll("table.cmd tbody tr")];
+find.addEventListener("input", () => {
+  const asked = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let any = false;
+  for (const row of rows) {
+    const text = row.textContent.toLowerCase(), fits = asked.every(word => text.includes(word));
+    row.hidden = !fits;
+    any ||= fits;
+  }
+  // While looking for something, only the tables that have it are shown.
+  for (const part of document.querySelectorAll("main > h2, main > p:not(#none), main > pre, main > .scroll"))
+    part.hidden = asked.length > 0 && !(part.matches(".scroll") && part.querySelector("tbody tr:not([hidden])"));
+  document.getElementById("none").hidden = any;
+});
+</script></main></div>
+<footer><div>Boltberry is made by Divyash and free under the <a href="https://github.com/Divyash93/Boltberry/blob/main/LICENSE">MIT licence</a>.</div></footer>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boltberry, a fast 2D game engine</title>
+<meta name="description" content="A 2D game engine with its own editor and a small script language that becomes machine code.">
+<meta property="og:title" content="Boltberry, a fast 2D game engine">
+<meta property="og:description" content="A 2D game engine with its own editor and a small script language that becomes machine code.">
+<meta property="og:image" content="https://divyash93.github.io/Boltberry/pics/cave.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23c4f042'/%3E%3Cpath d='M9 1 5 9h3l-1 6 4-8H8z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html" aria-current=page>Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
+<main class="wide">
+<section class="hero">
+<div>
+<h1>Make 2D games with a mouse and a few lines</h1>
+<p>Boltberry is a 2D game engine with its own editor and its own small script language. Scripts become real
+machine code, and a change in a script shows in the running game at once.</p>
+<a class="go" href="guide.html">Start with the user guide</a> <a href="https://github.com/Divyash93/Boltberry">See the code on GitHub</a>
+</div>
+<figure><a href="pics/cave.webp"><img src="pics/cave.webp" width="1600" height="841" alt="A dark cave with torches, glowing coins, crates and a green player"></a><figcaption>Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.</figcaption></figure>
+</section>
+
+<h2 id="a-whole-coin">A whole coin</h2>
+<div class="pair">
+<pre><code><span class="k">berry</span> <span class="n">Coin</span>
+  <span class="k">picture</span> <span class="s">"coin.png"</span>
+  <span class="k">size</span> <span class="d">32</span>
+  fall = <span class="d">200</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    y -= fall * dt
+    <span class="k">if</span> y &lt; <span class="d">-360</span>
+      <span class="k">remove</span> <span class="k">me</span></code></pre>
+<div>
+<p>Everything in a game is a berry: the player, a coin, a wall. You say how it looks, which values it has and
+what happens.</p>
+<p>This coin falls 200 pixels each second. When it is below the screen, it is removed. There is no
+class, no bracket and nothing to import.</p>
+<p><a href="script.html">All script commands</a></p>
+</div>
+</div>
+
+<h2 id="what-you-get">What you get</h2>
+<div class="shots">
+<figure><a href="pics/editor.webp"><img src="pics/editor.webp" width="1600" height="841" alt="The editor with the game Catch" loading=lazy></a><figcaption><strong>Editor.</strong> Put berries in the scene, change them on the right, and press Play in the same window.</figcaption></figure>
+<figure><a href="pics/physics.webp"><img src="pics/physics.webp" width="1600" height="841" alt="Crates sliding down a slope, a chain and a ball on a rope" loading=lazy></a><figcaption><strong>Physics.</strong> Things tip over, roll and slide. Ropes, rods, springs and hinges tie them together.</figcaption></figure>
+<figure><a href="pics/shader.webp"><img src="pics/shader.webp" width="1600" height="841" alt="Blocks connected with lines, and a small preview" loading=lazy></a><figcaption><strong>Shader creator.</strong> Connect blocks and see the result while you work.</figcaption></figure>
+<figure><a href="pics/draw.webp"><img src="pics/draw.webp" width="1600" height="841" alt="A pixel berry with a face in the pixel editor" loading=lazy></a><figcaption><strong>Draw.</strong> A pixel editor with frames and clips.</figcaption></figure>
+<figure><a href="pics/bones.webp"><img src="pics/bones.webp" width="1600" height="841" alt="A person with bones and a timeline" loading=lazy></a><figcaption><strong>Bones.</strong> A ready person that stands, walks and jumps, or your own.</figcaption></figure>
+<figure><a href="pics/tiles.webp"><img src="pics/tiles.webp" width="1600" height="841" alt="The tile painter with a cave" loading=lazy></a><figcaption><strong>Tile maps.</strong> Paint levels with a brush.</figcaption></figure>
+</div>
+<p><a href="features.html">Every feature, one by one</a></p>
+
+<h2 id="how-fast-is-it">How fast is it?</h2>
+<p>Measured on a laptop with an Intel i7-8565U and its built-in graphics, at 1280 x 720:</p>
+<div class="scroll"><table class="plain"><thead><tr><th>What</th><th>Result</th></tr></thead><tbody>
+<tr><td>10,000 moving sprites</td><td>433 to 656 FPS</td></tr>
+<tr><td>50,000 moving sprites</td><td>148 to 212 FPS</td></tr>
+<tr><td>10,000 balls with physics, in towers</td><td>4.0 ms for each frame</td></tr>
+<tr><td>Updating 1,000,000 falling berries in a script</td><td>0.44 ms (by hand in Rust: 0.74 ms)</td></tr>
+</tbody></table></div>
+<p>A game at 60 FPS has 16.7 ms for each frame. Boltberry has not been compared with other engines yet.
+<a href="features.html#speed">All measurements</a></p>
+
+<h2 id="where-it-runs">Where it runs</h2>
+<p>The editor and the games run on Windows. Phones, the web, Mac and Linux are not there yet. See
+<a href="future.html">what comes next</a>.</p>
+</main>
+<footer><div>Boltberry is made by Divyash and free under the <a href="https://github.com/Divyash93/Boltberry/blob/main/LICENSE">MIT licence</a>.</div></footer>
+</body>
+</html>

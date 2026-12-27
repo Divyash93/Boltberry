@@ -1,0 +1,439 @@
+"""The words of the website. make_site.py turns them into pages."""
+import re
+
+from make_site import REPO, README, berry, h2, markdown, name, page, part, picture, plain, table, words
+
+OSTEON = "https://github.com/Divyash93/Osteon2D/releases/latest"
+
+FIRST_GAME = '''
+game
+  title "My first game"
+  size 960 640
+  background 34 37 42
+  score = 0
+
+  start
+    make Player at 0, -260
+    make Score
+
+  every 0.7 seconds
+    make Coin at random(-440, 440), 340
+
+berry Player
+  picture square
+  size 90 24
+  color 196 240 66
+  speed = 420
+
+  every frame
+    if key left
+      x -= speed * dt
+    if key right
+      x += speed * dt
+    x = clamp(x, -430, 430)
+
+  touch Coin
+    score += 1
+    play coin
+    burst sparks
+    remove other
+
+berry Coin
+  size 32
+  color 255 205 60
+  fall = 220
+
+  every frame
+    y -= fall * dt
+    if y < -360
+      remove me
+
+berry Score
+  text "Score {score}"
+  size 32
+  align left
+  x = -460
+  y = 290
+'''
+
+COIN = '''
+berry Coin
+  picture "coin.png"
+  size 32
+  fall = 200
+
+  every frame
+    y -= fall * dt
+    if y < -360
+      remove me
+'''
+
+
+def rows_of(title):
+    return [l for l in part(title).split("\n") if l.startswith("|")]
+
+
+def home():
+    return f"""
+<section class="hero">
+<div>
+<h1>Make 2D games with a mouse and a few lines</h1>
+<p>Boltberry is a 2D game engine with its own editor and its own small script language. Scripts become real
+machine code, and a change in a script shows in the running game at once.</p>
+<a class="go" href="guide.html">Start with the user guide</a> <a href="{REPO}">See the code on GitHub</a>
+</div>
+{picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
+</section>
+
+{h2("A whole coin")}
+<div class="pair">
+{berry(COIN)}
+<div>
+<p>Everything in a game is a berry: the player, a coin, a wall. You say how it looks, which values it has and
+what happens.</p>
+<p>This coin falls 200 pixels each second. When it is below the screen, it is removed. There is no
+class, no bracket and nothing to import.</p>
+<p><a href="script.html">All script commands</a></p>
+</div>
+</div>
+
+{h2("What you get")}
+<div class="shots">
+{picture("editor", "The editor with the game Catch", "<strong>Editor.</strong> Put berries in the scene, change them on the right, and press Play in the same window.")}
+{picture("physics", "Crates sliding down a slope, a chain and a ball on a rope", "<strong>Physics.</strong> Things tip over, roll and slide. Ropes, rods, springs and hinges tie them together.")}
+{picture("shader", "Blocks connected with lines, and a small preview", "<strong>Shader creator.</strong> Connect blocks and see the result while you work.")}
+{picture("draw", "A pixel berry with a face in the pixel editor", "<strong>Draw.</strong> A pixel editor with frames and clips.")}
+{picture("bones", "A person with bones and a timeline", "<strong>Bones.</strong> A ready person that stands, walks and jumps, or your own.")}
+{picture("tiles", "The tile painter with a cave", "<strong>Tile maps.</strong> Paint levels with a brush.")}
+</div>
+<p><a href="features.html">Every feature, one by one</a></p>
+
+{h2("How fast is it?")}
+<p>Measured on a laptop with an Intel i7-8565U and its built-in graphics, at 1280 x 720:</p>
+{table(["| What | Result |", "| 10,000 moving sprites | 433 to 656 FPS |", "| 50,000 moving sprites | 148 to 212 FPS |", "| 10,000 balls with physics, in towers | 4.0 ms for each frame |", "| Updating 1,000,000 falling berries in a script | 0.44 ms (by hand in Rust: 0.74 ms) |"], kind="plain")}
+<p>A game at 60 FPS has 16.7 ms for each frame. Boltberry has not been compared with other engines yet.
+<a href="features.html#speed">All measurements</a></p>
+
+{h2("Where it runs")}
+<p>The editor and the games run on Windows. Phones, the web, Mac and Linux are not there yet. See
+<a href="future.html">what comes next</a>.</p>
+"""
+
+
+def guide():
+    side = ["Install", "The home page", "Your first game", "The editor window", "Bring in pictures and music", "Shortcuts",
+            "Find out what is wrong", "Give your game to friends"]
+
+
+    return side, f"""
+<h1>User guide</h1>
+<p>From nothing to your own game as an .exe file. You do not need to know how to program.</p>
+
+{h2(side[0])}
+<p>You need Windows. There is no ready download yet, so your computer builds Boltberry once.</p>
+<ol>
+<li>Install Rust from <a href="https://rustup.rs">rustup.rs</a>. If it asks for the Visual Studio C++ build tools, say yes.</li>
+<li>Get Boltberry. With <a href="https://git-scm.com">Git</a>, write this in a terminal:
+{plain("git clone https://github.com/Divyash93/Boltberry")}
+Without Git, open <a href="{REPO}">the GitHub page</a>, choose Code, then Download ZIP, and unpack it.</li>
+<li>Open a terminal in the Boltberry folder and start the editor:
+{plain("cargo run --release -p bolt -- edit")}</li>
+</ol>
+<p class="note">The first start takes a few minutes, because everything is being built. After that it is quick.</p>
+
+{h2(side[1])}
+{picture("home", "The home page with new games and recent projects")}
+<p>Under New game you choose how to begin. Empty has nothing in it. Player, Jump and run, Space shooter, Pop the
+balls and Toy box are small games that work already, and you can change everything in them. Give it a name and
+press Create.</p>
+<p>Your recent projects are below. The × only takes a project off this list. It never deletes the game.</p>
+
+{h2(side[2])}
+<h3>With the mouse</h3>
+<ol>
+<li>On the home page choose Empty, write a name and press Create.</li>
+<li>Press <strong>+ Berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
+<li>On the right, call it Player and choose a color and a size.</li>
+<li>Below, under Make it do something, press <strong>Move with keys</strong>.</li>
+<li>Make a second berry called Coin and place a few of them.</li>
+<li>Click Player on the left again, press <strong>Collect ...</strong> and choose Coin.</li>
+<li>Press <strong>Play</strong> or <kbd>F5</kbd>. Move with the arrow keys. <kbd>Esc</kbd> comes back.</li>
+</ol>
+<p>Now open the <strong>Script</strong> page. The editor wrote a script for every click, and reading it is a good way to learn.</p>
+<h3>With a script</h3>
+<p>This is a whole game: catch the falling coins. Make an empty game, open the Script page, replace everything in
+<code>game.berry</code> with this and press Play.</p>
+{berry(FIRST_GAME)}
+<p>Change <code>fall = 220</code> to 500 and play again. Lines that belong together start further to the right, by two spaces.</p>
+
+{h2(side[3])}
+{picture("editor", "The editor with the game Catch")}
+<ul>
+<li><strong>Left:</strong> all berries of the game, and Game settings.</li>
+<li><strong>Middle:</strong> the scene. Click a berry, drag it, or place a new one.</li>
+<li><strong>Right:</strong> everything about what you chose. Values under "Every Coin" change all coins. Click one coin in the scene, and the green part at the top changes only that one.</li>
+<li><strong>Top:</strong> Scene, Script, undo, the grid, Tiles and Play.</li>
+</ul>
+{picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
+<p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
+
+{h2(side[4])}
+<ul>
+<li>Drop a .png file into the window: it becomes a new berry.</li>
+<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Game settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
+<li>Put a video in the game's folder and write <code>video "intro.mp4"</code> in a berry.</li>
+<li>No picture yet? Press <strong>Draw</strong> and make one.</li>
+</ul>
+
+{h2(side[5])}
+{table([l for l in rows_of("The editor") if not re.match(r"\|[-:|]+$", l)])}
+
+{h2(side[6])}
+<ul>
+<li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
+<li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
+<li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
+<li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
+<li><strong>Check a game without playing it:</strong>{plain("cargo run --release -p bolt -- games/catch check")}</li>
+</ul>
+
+{h2(side[7])}
+<p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
+Windows and nothing else. In a terminal it is:</p>
+{plain("cargo run --release -p bolt -- export games/catch")}
+"""
+
+
+# The first table of the README is long, so it is shown in groups. Every row must have a place.
+GROUPS = [
+    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`frames 6`", "`pixels sharp`", '`text "Score', "`bones ", "`video "]),
+    ("When things happen", ["`start`", "`every frame`", "`touch Coin`", "`if`", "`make Coin", "`remove me`"]),
+    ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`random(", "`ray(", "`# words`"]),
+    ("Keys and gamepad", ["`key left`", "`stick.x`"]),
+    ("Sounds and messages", ["`play coin`", '`play "my.wav"`', "`play music", "`play coin volume", "`show "]),
+]
+
+
+def script():
+    rows = [r for r in rows_of("The script language") if not re.match(r"\|[-:|]+$", r)][1:]
+    left, groups = list(rows), []
+    for title, starts in GROUPS:
+        mine = [r for s in starts for r in left if r.startswith("| " + s)]
+        for r in mine:
+            if r in left:
+                left.remove(r)
+        groups.append((title, list(dict.fromkeys(mine))))
+    walls = [r for r in left if r.startswith("| `reach 14`")]
+    left = [r for r in left if r not in walls]
+    assert not left, f"these rows need a group in site_pages.py: {left}"
+    head = "| Write | What it does |"
+    out = [f"""
+<h1>Script commands</h1>
+<p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
+belong together start further to the right.</p>
+<label for="find">Find a command</label><br>
+<input class="find" id="find" type="search" placeholder="jump, light, touch ..." autocomplete="off">
+<p class="none" id="none" hidden>No command has these words.</p>
+"""]
+    side = []
+    for title, mine in groups:
+        side.append(title)
+        out.append(h2(title) + table([head] + mine))
+        if title == "Berries and looks":
+            out.append("<p>A whole berry:</p>" + berry(COIN))
+    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Particles, light and screen effects", "Your own shaders",
+                   "Levels, and saving", "Menus and pause", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
+    for title in from_readme:
+        side.append(title)
+        text = part(title)
+        if title == "Tile maps, and pieces":
+            text = text.split("Look for mistakes without playing")[0]
+        text = text.replace("Everything a shader knows and can use is at the top of `engine/src/shaders.rs`",
+                            f"Everything a shader knows and can use is at the top of [engine/src/shaders.rs]({REPO}/blob/main/engine/src/shaders.rs)")
+        out.append(h2(title) + markdown(text))
+    # Nothing of the language may be missing here.
+    language = README.split("## The script language")[1].split("### Why it is fast")[0]
+    assert re.findall(r"^### (.*)$", language, re.M) == from_readme, "README.md has a new part"
+    out.append("""<script>
+const find = document.getElementById("find"), rows = [...document.querySelectorAll("table.cmd tbody tr")];
+find.addEventListener("input", () => {
+  const asked = find.value.toLowerCase().split(/\\s+/).filter(Boolean);
+  let any = false;
+  for (const row of rows) {
+    const text = row.textContent.toLowerCase(), fits = asked.every(word => text.includes(word));
+    row.hidden = !fits;
+    any ||= fits;
+  }
+  // While looking for something, only the tables that have it are shown.
+  for (const part of document.querySelectorAll("main > h2, main > p:not(#none), main > pre, main > .scroll"))
+    part.hidden = asked.length > 0 && !(part.matches(".scroll") && part.querySelector("tbody tr:not([hidden])"));
+  document.getElementById("none").hidden = any;
+});
+</script>""")
+    return side, "\n".join(out)
+
+
+def features():
+    side = ["Scene and pieces", "Tile maps", "Draw", "Shader creator", "Characters with bones", "Physics", "Light and effects", "Levels and saving",
+            "Menus and gamepad", "Sound and video", "Big worlds and enemies", "Languages", "Speed"]
+    more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
+
+    tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
+    return side, f"""
+<h1>Features</h1>
+<p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
+
+{h2(side[0])}
+<p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>
+<p>A <strong>piece</strong> is what many kinds of berries share, like "can be collected". Make one at the bottom left, then click it in
+every berry that should use it.</p>
+{more("Tile maps, and pieces")}
+
+{h2(side[1])}
+{picture("tiles", "The tile painter with a cave")}
+<p>Press <strong>Tiles</strong> at the top and choose a berry as a tile. Then paint with the brush, a rectangle or fill. In the script,
+the map is letters that you can read:</p>
+{berry('''level Cave
+  map 32 at -160, 0
+    ".o..o."
+    "##..##"
+    "######"''')}
+<p>Every tile is a normal berry, so it can be solid, be touched and be removed. With <code>edges</code>, the right picture for corners
+and ends is chosen by itself.</p>
+{more("Tile maps, and pieces")}
+
+{h2(side[2])}
+{picture("draw", "A pixel berry with a face, its frames and the clip called hop")}
+<ol>
+<li>Choose a berry and press <strong>Draw</strong> on the right.</li>
+<li>A new picture asks for its size. 16, 32 and 64 pixels are easy to draw.</li>
+<li>On the left are pencil, eraser, fill, line, rectangle, colour picker, selecting and mirror.</li>
+<li>Press <strong>Add</strong> or <strong>Copy</strong> under Frames for the next picture of an animation. <strong>Before</strong> shows the frame before, so you can draw over it.</li>
+<li>Press <strong>New clip</strong>, give it a name like "run", and set its speed at the bottom.</li>
+</ol>
+<p>Play it in a script with <code>animate "run"</code>. The picture is a normal .png file in the game's folder.</p>
+{more("Smooth moves, animations and states")}
+
+{h2(side[3])}
+{picture("shader", "The example Water as connected blocks, with a preview on the right", "The example Water, on the berry from above.")}
+<ol>
+<li>Choose a berry and press <strong>Shader creator</strong> under Light and effects. For the whole screen, do it in Game settings.</li>
+<li>Click an example: Wave, Hit flash, Dissolve, Outline, Rainbow or Water.</li>
+<li>Click a block on the left to add it. Drag from dot to dot to connect.</li>
+<li>Change numbers and colours. The small picture on the right shows the result at once.</li>
+</ol>
+<p>A <strong>Script value</strong> block lets the game change the shader, for example to make a berry flash when it is hit. You can also
+write shaders by hand.</p>
+{more("Your own shaders")}
+
+{h2(side[4])}
+{picture("bones", "A person with bones, and the timeline with keys")}
+<ol>
+<li>Choose a berry and press <strong>Person that walks</strong> for a ready person, or <strong>Own bones</strong>.</li>
+<li>Under <strong>Build</strong>, drag new bones and put pictures on them.</li>
+<li>Under <strong>Move</strong>, choose a time at the bottom and turn the bones. Each change is a key at this time.</li>
+<li>Press <strong>End like start</strong>, and the animation can play again and again.</li>
+</ol>
+<p>In a script: <code>animate "walk"</code>, or <code>animate "jump" once</code>.</p>
+<p class="note">For better animations, with soft skin and faces, use <a href="{OSTEON}">Osteon 2D</a>. It is free and uses the same <code>.ost</code> files.
+Boltberry also plays Spine JSON files.</p>
+
+{h2(side[5])}
+{picture("physics", "Crates sliding down a slope, a chain and a ball on a rope")}
+<p>On the right, under Body, choose Solid, Platform or Physics. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
+box, a capsule or, in a script, your own corners.</p>
+{berry('''berry Lamp
+  size 30
+  physics
+  turns
+  start
+    tie to Hook rope 80
+
+berry Hook
+  size 12''')}
+{more("Walls and physics")}{more("Ropes and hinges", "Ropes, rods, springs and hinges")}
+
+{h2(side[6])}
+{picture("cave", "A dark cave with torches and glowing coins")}
+<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. In Game settings you make the world dark and choose
+glow, vignette, scanlines and big pixels. You can make your own particles too.</p>
+{more("Particles, light and screen effects")}
+
+{h2(side[7])}
+<p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under
+<code>game</code> keeps a value when the game is closed.</p>
+{more("Levels, and saving")}
+
+{h2(side[8])}
+<p>With <strong>In a menu</strong>, a berry becomes a button that works with the mouse, the arrow keys and a gamepad. With <strong>In a pause</strong> it goes on
+while the game stands still. The arrows, A and Start of a gamepad also count as the arrow keys, space and enter.</p>
+<p class="note">Gamepads have not been tried with many different models yet. Tell us on <a href="{REPO}/issues">GitHub</a> if yours does not work.</p>
+{more("Menus and pause")}{more("Keys and gamepad", "Keys and gamepad")}
+
+{h2(side[9])}
+<p>Ready sounds like <code>play jump</code>, your own .wav, .mp3 and .ogg files, and music. <code>play coin here</code> comes from the place of the
+berry: left, right or far away. A berry can also show a video with its sound.</p>
+{more("Sounds and messages")}
+
+{h2(side[10])}
+<p><code>chase Player</code> lets an enemy find its way around everything solid. <code>every area</code> makes a world without an end: only what is near
+the camera is there.</p>
+{more("Endless worlds")}
+
+{h2(side[11])}
+<p>Write the words of your game once more in another language. One line changes all texts at once.</p>
+{more("Other languages")}
+
+{h2(side[12])}
+{tables}
+<h3>Scripts</h3>
+{markdown(part("Why it is fast"))}
+"""
+
+
+def future():
+    return None, f"""
+<h1>What comes next</h1>
+<p>The goal is to make the <strong>fastest game engine</strong>, with the <strong>fastest script language</strong> that is also the easiest to write.</p>
+<p>We are not there yet, and nobody should believe it without numbers. So everything is measured on a normal laptop, and the
+<a href="features.html#speed">results</a> are here with the commands to measure them yourself. A fair race against other engines is still to do.</p>
+
+{h2("Faster")}
+<ul>
+<li>Use all CPU cores for scripts and physics. Today it is one.</li>
+<li>Calm and quick piles, also with thousands of things that turn.</li>
+<li>Race against other engines and script languages, with the same games on the same computer.</li>
+</ul>
+
+{h2("Better 2D games")}
+<ul>
+<li>Shadows.</li>
+<li>Background layers that move slower far away.</li>
+<li>A player that can be behind one tree and in front of another.</li>
+<li>Shaders for texts.</li>
+<li>Motors in hinges, and ropes that you can see and that break.</li>
+</ul>
+
+{h2("In more places")}
+<ul>
+<li>A ready download, so you do not have to build Boltberry yourself.</li>
+<li>Games for several players over the internet.</li>
+<li>Phones and touch screens, the web, Mac and Linux.</li>
+</ul>
+
+{h2("3D")}
+<p>When 2D is complete, 3D follows. The engine was built from the beginning so that it can be added.</p>
+
+<p class="note">There are no dates. Do you miss something? Write it on <a href="{REPO}/issues">GitHub</a>.</p>
+"""
+
+
+def make():
+    page("index.html", "Boltberry, a fast 2D game engine", "A 2D game engine with its own editor and a small script language that becomes machine code.", home())
+    for file, title, about, both in [
+        ("guide.html", "User guide - Boltberry", "Install Boltberry, make your first game and give it to friends.", guide()),
+        ("script.html", "Script commands - Boltberry", "Every command of the Boltberry script language, with examples.", script()),
+        ("features.html", "Features - Boltberry", "Tile maps, pixel editor, shader creator, bones, physics, lights and more.", features()),
+    ]:
+        page(file, title, about, both[1], both[0])
+    page("future.html", "What comes next - Boltberry", "The goal of Boltberry, and what is still missing.", future()[1])

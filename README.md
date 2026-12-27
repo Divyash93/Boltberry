@@ -3,7 +3,12 @@
 A very fast 2D game engine written in Rust, with its own fast and simple script language.
 It is built so 3D can be added later.
 
-Made by **Divyash**.
+Made by **Divyash**. The goal: the fastest game engine, with the fastest and easiest script language.
+
+**Website: https://divyash93.github.io/Boltberry/** with a user guide, all script commands, every feature and
+what comes next.
+
+![The Boltberry editor](docs/pics/editor.webp)
 
 ## Run it
 
@@ -648,6 +653,7 @@ What professional 2D engines have and Boltberry does not have yet:
 - `bolt/` plays games, updates them while you edit, and has the editor.
 - `engine/` is the engine: window, keyboard, mouse, camera, berries, touching, physics, drawing, text and sound.
 - `catch/` is the coin game written directly in Rust, to compare.
+- `docs/` is the website. After changing this file, `python tools/make_site.py` makes its pages new.
 - `speedtest/` is the speed test. `cargo run --release -p boltberry --example effect_speed` measures
   particles, lights and screen effects.
 

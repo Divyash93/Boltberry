@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features - Boltberry</title>
+<meta name="description" content="Tile maps, pixel editor, shader creator, bones, physics, lights and more.">
+<meta property="og:title" content="Features - Boltberry">
+<meta property="og:description" content="Tile maps, pixel editor, shader creator, bones, physics, lights and more.">
+<meta property="og:image" content="https://divyash93.github.io/Boltberry/pics/cave.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23c4f042'/%3E%3Cpath d='M9 1 5 9h3l-1 6 4-8H8z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<h1>Features</h1>
+<p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
+
+<h2 id="scene-and-pieces">Scene and pieces</h2>
+<p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>
+<p>A <strong>piece</strong> is what many kinds of berries share, like "can be collected". Make one at the bottom left, then click it in
+every berry that should use it.</p>
+<p><a href="script.html#tile-maps-and-pieces">The commands</a></p>
+
+<h2 id="tile-maps">Tile maps</h2>
+<figure><a href="pics/tiles.webp"><img src="pics/tiles.webp" width="1600" height="841" alt="The tile painter with a cave" loading=lazy></a></figure>
+<p>Press <strong>Tiles</strong> at the top and choose a berry as a tile. Then paint with the brush, a rectangle or fill. In the script,
+the map is letters that you can read:</p>
+<pre><code><span class="k">level</span> <span class="n">Cave</span>
+  <span class="k">map</span> <span class="d">32</span> <span class="k">at</span> <span class="d">-160</span>, <span class="d">0</span>
+    <span class="s">".o..o."</span>
+    <span class="s">"##..##"</span>
+    <span class="s">"######"</span></code></pre>
+<p>Every tile is a normal berry, so it can be solid, be touched and be removed. With <code>edges</code>, the right picture for corners
+and ends is chosen by itself.</p>
+<p><a href="script.html#tile-maps-and-pieces">The commands</a></p>
+
+<h2 id="draw">Draw</h2>
+<figure><a href="pics/draw.webp"><img src="pics/draw.webp" width="1600" height="841" alt="A pixel berry with a face, its frames and the clip called hop" loading=lazy></a></figure>
+<ol>
+<li>Choose a berry and press <strong>Draw</strong> on the right.</li>
+<li>A new picture asks for its size. 16, 32 and 64 pixels are easy to draw.</li>
+<li>On the left are pencil, eraser, fill, line, rectangle, colour picker, selecting and mirror.</li>
+<li>Press <strong>Add</strong> or <strong>Copy</strong> under Frames for the next picture of an animation. <strong>Before</strong> shows the frame before, so you can draw over it.</li>
+<li>Press <strong>New clip</strong>, give it a name like "run", and set its speed at the bottom.</li>
+</ol>
+<p>Play it in a script with <code>animate "run"</code>. The picture is a normal .png file in the game's folder.</p>
+<p><a href="script.html#smooth-moves-animations-and-states">The commands</a></p>
+
+<h2 id="shader-creator">Shader creator</h2>
+<figure><a href="pics/shader.webp"><img src="pics/shader.webp" width="1600" height="841" alt="The example Water as connected blocks, with a preview on the right" loading=lazy></a><figcaption>The example Water, on the berry from above.</figcaption></figure>
+<ol>
+<li>Choose a berry and press <strong>Shader creator</strong> under Light and effects. For the whole screen, do it in Game settings.</li>
+<li>Click an example: Wave, Hit flash, Dissolve, Outline, Rainbow or Water.</li>
+<li>Click a block on the left to add it. Drag from dot to dot to connect.</li>
+<li>Change numbers and colours. The small picture on the right shows the result at once.</li>
+</ol>
+<p>A <strong>Script value</strong> block lets the game change the shader, for example to make a berry flash when it is hit. You can also
+write shaders by hand.</p>
+<p><a href="script.html#your-own-shaders">The commands</a></p>
+
+<h2 id="characters-with-bones">Characters with bones</h2>
+<figure><a href="pics/bones.webp"><img src="pics/bones.webp" width="1600" height="841" alt="A person with bones, and the timeline with keys" loading=lazy></a></figure>
+<ol>
+<li>Choose a berry and press <strong>Person that walks</strong> for a ready person, or <strong>Own bones</strong>.</li>
+<li>Under <strong>Build</strong>, drag new bones and put pictures on them.</li>
+<li>Under <strong>Move</strong>, choose a time at the bottom and turn the bones. Each change is a key at this time.</li>
+<li>Press <strong>End like start</strong>, and the animation can play again and again.</li>
+</ol>
+<p>In a script: <code>animate "walk"</code>, or <code>animate "jump" once</code>.</p>
+<p class="note">For better animations, with soft skin and faces, use <a href="https://github.com/Divyash93/Osteon2D/releases/latest">Osteon 2D</a>. It is free and uses the same <code>.ost</code> files.
+Boltberry also plays Spine JSON files.</p>
+
+<h2 id="physics">Physics</h2>
+<figure><a href="pics/physics.webp"><img src="pics/physics.webp" width="1600" height="841" alt="Crates sliding down a slope, a chain and a ball on a rope" loading=lazy></a></figure>
+<p>On the right, under Body, choose Solid, Platform or Physics. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
+box, a capsule or, in a script, your own corners.</p>
+<pre><code><span class="k">berry</span> <span class="n">Lamp</span>
+  <span class="k">size</span> <span class="d">30</span>
+  <span class="k">physics</span>
+  <span class="k">turns</span>
+  <span class="k">start</span>
+    <span class="k">tie</span> <span class="k">to</span> <span class="n">Hook</span> <span class="k">rope</span> <span class="d">80</span>
+
+<span class="k">berry</span> <span class="n">Hook</span>
+  <span class="k">size</span> <span class="d">12</span></code></pre>
+<p><a href="script.html#walls-and-physics">The commands</a></p><p><a href="script.html#ropes-and-hinges">Ropes, rods, springs and hinges</a></p>
+
+<h2 id="light-and-effects">Light and effects</h2>
+<figure><a href="pics/cave.webp"><img src="pics/cave.webp" width="1600" height="841" alt="A dark cave with torches and glowing coins" loading=lazy></a></figure>
+<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. In Game settings you make the world dark and choose
+glow, vignette, scanlines and big pixels. You can make your own particles too.</p>
+<p><a href="script.html#particles-light-and-screen-effects">The commands</a></p>
+
+<h2 id="levels-and-saving">Levels and saving</h2>
+<p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under
+<code>game</code> keeps a value when the game is closed.</p>
+<p><a href="script.html#levels-and-saving">The commands</a></p>
+
+<h2 id="menus-and-gamepad">Menus and gamepad</h2>
+<p>With <strong>In a menu</strong>, a berry becomes a button that works with the mouse, the arrow keys and a gamepad. With <strong>In a pause</strong> it goes on
+while the game stands still. The arrows, A and Start of a gamepad also count as the arrow keys, space and enter.</p>
+<p class="note">Gamepads have not been tried with many different models yet. Tell us on <a href="https://github.com/Divyash93/Boltberry/issues">GitHub</a> if yours does not work.</p>
+<p><a href="script.html#menus-and-pause">The commands</a></p><p><a href="script.html#keys-and-gamepad">Keys and gamepad</a></p>
+
+<h2 id="sound-and-video">Sound and video</h2>
+<p>Ready sounds like <code>play jump</code>, your own .wav, .mp3 and .ogg files, and music. <code>play coin here</code> comes from the place of the
+berry: left, right or far away. A berry can also show a video with its sound.</p>
+<p><a href="script.html#sounds-and-messages">The commands</a></p>
+
+<h2 id="big-worlds-and-enemies">Big worlds and enemies</h2>
+<p><code>chase Player</code> lets an enemy find its way around everything solid. <code>every area</code> makes a world without an end: only what is near
+the camera is there.</p>
+<p><a href="script.html#endless-worlds">The commands</a></p>
+
+<h2 id="languages">Languages</h2>
+<p>Write the words of your game once more in another language. One line changes all texts at once.</p>
+<p><a href="script.html#other-languages">The commands</a></p>
+
+<h2 id="speed">Speed</h2>
+<p>Measured 27 December 2026 on an Intel i7-8565U laptop with built-in Intel UHD 620 graphics. Window 1280 x 720, sprites 16 x 16 pixels with soft edges, all moving and turning, screen sync off. Two full runs. The laptop was also running other programs, so results move up and down.</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Moving sprites</th><th>Average FPS, run 1</th><th>Average FPS, run 2</th></tr></thead><tbody>
+<tr><td>10,000</td><td>656</td><td>433</td></tr>
+<tr><td>50,000</td><td>212</td><td>148</td></tr>
+<tr><td>100,000</td><td>116</td><td>78</td></tr>
+<tr><td>250,000</td><td>40</td><td>32</td></tr>
+<tr><td>500,000</td><td>22</td><td>18</td></tr>
+<tr><td>1,000,000</td><td>12</td><td>7</td></tr>
+</tbody></table></div>
+<p>Most of each frame is spent waiting for the graphics chip to paint pixels, not in our code. With tiny 2 pixel sprites, 1,000,000 ran at 61 and 77 FPS in two shorter tests.</p>
+<p>This table was measured before berries were added. Berries did not make drawing slower: 4.89 ms per frame at 50,000 sprites, 4.86 ms before. Giving every value its own list then made moving 1,000,000 sprites about 19% faster (4.6 ms instead of 5.7 ms).</p>
+<p>Finding every pair of touching berries, same laptop, one CPU core:</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Berries</th><th>Touching pairs</th><th>Time</th></tr></thead><tbody>
+<tr><td>1,000</td><td>981</td><td>0.04 ms</td></tr>
+<tr><td>10,000</td><td>9,961</td><td>0.6 ms</td></tr>
+<tr><td>50,000</td><td>49,942</td><td>2.9 ms</td></tr>
+<tr><td>100,000</td><td>99,929</td><td>6.3 ms</td></tr>
+<tr><td>250,000</td><td>250,824</td><td>17.9 ms</td></tr>
+</tbody></table></div>
+<p>A game at 60 FPS has 16.7 ms for each frame. Measure it yourself, about 5 seconds:</p>
+<pre><code>cargo run --release -p boltberry --example touch_speed</code></pre>
+<p>Physics, same laptop, one CPU core. This is the usual (middle) time for one frame. The first three columns stand in towers of ten. "Wild pile" is balls thrown on one big pile, which is the most work:</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Things that move</th><th>Balls</th><th>Boxes</th><th>Capsules</th><th>Balls in a wild pile</th></tr></thead><tbody>
+<tr><td>1,000</td><td>0.3 ms</td><td>0.4 ms</td><td>0.4 ms</td><td>0.8 ms</td></tr>
+<tr><td>10,000</td><td>4.0 ms</td><td>3.5 ms</td><td>3.6 ms</td><td>9.8 ms</td></tr>
+<tr><td>30,000</td><td>11.6 ms</td><td>10.7 ms</td><td>8.8 ms</td><td>23.7 ms</td></tr>
+</tbody></table></div>
+<p>So 10,000 fit into a game at 60 FPS, and 30,000 in a pile do not. When other programs are busy it can take twice as long.</p>
+<p>Things with <code>turns</code> need up to about twice as long: 10,000 boxes in towers 7.7 ms, and in a wild pile about 20 ms (measured on a hot laptop).</p>
+<p>A whole script game, where every ball also runs its own <code>every frame</code> lines (without drawing), takes 1.3 ms for each frame with 2,000 balls and 9.9 ms with 10,000.</p>
+<p>Measure it yourself, about half a minute:</p>
+<pre><code>cargo run --release -p boltberry --example physics_speed</code></pre>
+<p>Particles, lights and screen effects, same laptop, window 1280 x 720, screen sync off. This is the usual time for one whole frame, middle of four rounds:</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>What is shown</th><th>Time</th><th>FPS</th></tr></thead><tbody>
+<tr><td>An empty window</td><td>1.0 ms</td><td>959</td></tr>
+<tr><td>100,000 particles, 8 pixels big</td><td>3.1 ms</td><td>320</td></tr>
+<tr><td>20,000 particles, 24 pixels big</td><td>4.5 ms</td><td>221</td></tr>
+<tr><td>Darkness with 50 lights</td><td>1.2 ms</td><td>868</td></tr>
+<tr><td>Vignette and scanlines</td><td>1.1 ms</td><td>926</td></tr>
+<tr><td>Glow, grey and blocky</td><td>2.4 ms</td><td>415</td></tr>
+</tbody></table></div>
+<p>A game that uses none of them is as fast as before.</p>
+<pre><code>cargo run --release -p boltberry --example effect_speed</code></pre>
+<h3>Scripts</h3>
+<p>Scripts are turned into real machine code when the game starts, in about 1.4 ms for a small script. When berries only change themselves, 4 of them are updated at the same time. Nobody has to ask for it.</p>
+<p>Milliseconds to update all berries once, on one CPU core, against the same work written by hand in Rust:</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Work</th><th>Berries</th><th>Script</th><th>Rust</th></tr></thead><tbody>
+<tr><td>Fall, remove at the bottom</td><td>50,000</td><td>0.02</td><td>0.04</td></tr>
+<tr><td>Fall, remove at the bottom</td><td>1,000,000</td><td>0.44</td><td>0.74</td></tr>
+<tr><td>Move and bounce off walls</td><td>50,000</td><td>0.07</td><td>0.07</td></tr>
+<tr><td>Move and bounce off walls</td><td>1,000,000</td><td>1.66</td><td>1.88</td></tr>
+<tr><td>Turn and move with sin and cos</td><td>50,000</td><td>0.19</td><td>0.98</td></tr>
+<tr><td>Turn and move with sin and cos</td><td>1,000,000</td><td>3.48</td><td>16.65</td></tr>
+</tbody></table></div>
+<p>With only 1,000 berries, Rust won the first two (0.0009 against 0.0014 ms, and 0.0014 against 0.0015 ms). Rust was built with its normal release settings. Its sin and cos are more exact than those of the script, which is part of why they are slower. Run the race yourself, about 15 seconds:</p>
+<pre><code>cargo run --release -p boltberry-script --example race</code></pre>
+<p>Parts that make berries, use <code>random</code>, change shared values like <code>score</code>, or react to touch run one berry at a time. That is still machine code. Not compared with other script languages yet.</p>
+</main></div>
+<footer><div>Boltberry is made by Divyash and free under the <a href="https://github.com/Divyash93/Boltberry/blob/main/LICENSE">MIT licence</a>.</div></footer>
+</body>
+</html>

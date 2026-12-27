@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User guide - Boltberry</title>
+<meta name="description" content="Install Boltberry, make your first game and give it to friends.">
+<meta property="og:title" content="User guide - Boltberry">
+<meta property="og:description" content="Install Boltberry, make your first game and give it to friends.">
+<meta property="og:image" content="https://divyash93.github.io/Boltberry/pics/cave.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23c4f042'/%3E%3Cpath d='M9 1 5 9h3l-1 6 4-8H8z' fill='%23161616'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html" aria-current=page>User guide</a><a href="script.html">Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#install">Install</a><a href="#the-home-page">The home page</a><a href="#your-first-game">Your first game</a><a href="#the-editor-window">The editor window</a><a href="#bring-in-pictures-and-music">Bring in pictures and music</a><a href="#shortcuts">Shortcuts</a><a href="#find-out-what-is-wrong">Find out what is wrong</a><a href="#give-your-game-to-friends">Give your game to friends</a></nav></aside><main>
+<h1>User guide</h1>
+<p>From nothing to your own game as an .exe file. You do not need to know how to program.</p>
+
+<h2 id="install">Install</h2>
+<p>You need Windows. There is no ready download yet, so your computer builds Boltberry once.</p>
+<ol>
+<li>Install Rust from <a href="https://rustup.rs">rustup.rs</a>. If it asks for the Visual Studio C++ build tools, say yes.</li>
+<li>Get Boltberry. With <a href="https://git-scm.com">Git</a>, write this in a terminal:
+<pre><code>git clone https://github.com/Divyash93/Boltberry</code></pre>
+Without Git, open <a href="https://github.com/Divyash93/Boltberry">the GitHub page</a>, choose Code, then Download ZIP, and unpack it.</li>
+<li>Open a terminal in the Boltberry folder and start the editor:
+<pre><code>cargo run --release -p bolt -- edit</code></pre></li>
+</ol>
+<p class="note">The first start takes a few minutes, because everything is being built. After that it is quick.</p>
+
+<h2 id="the-home-page">The home page</h2>
+<figure><a href="pics/home.webp"><img src="pics/home.webp" width="1600" height="517" alt="The home page with new games and recent projects" loading=lazy></a></figure>
+<p>Under New game you choose how to begin. Empty has nothing in it. Player, Jump and run, Space shooter, Pop the
+balls and Toy box are small games that work already, and you can change everything in them. Give it a name and
+press Create.</p>
+<p>Your recent projects are below. The × only takes a project off this list. It never deletes the game.</p>
+
+<h2 id="your-first-game">Your first game</h2>
+<h3>With the mouse</h3>
+<ol>
+<li>On the home page choose Empty, write a name and press Create.</li>
+<li>Press <strong>+ Berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
+<li>On the right, call it Player and choose a color and a size.</li>
+<li>Below, under Make it do something, press <strong>Move with keys</strong>.</li>
+<li>Make a second berry called Coin and place a few of them.</li>
+<li>Click Player on the left again, press <strong>Collect ...</strong> and choose Coin.</li>
+<li>Press <strong>Play</strong> or <kbd>F5</kbd>. Move with the arrow keys. <kbd>Esc</kbd> comes back.</li>
+</ol>
+<p>Now open the <strong>Script</strong> page. The editor wrote a script for every click, and reading it is a good way to learn.</p>
+<h3>With a script</h3>
+<p>This is a whole game: catch the falling coins. Make an empty game, open the Script page, replace everything in
+<code>game.berry</code> with this and press Play.</p>
+<pre><code><span class="k">game</span>
+  <span class="k">title</span> <span class="s">"My first game"</span>
+  <span class="k">size</span> <span class="d">960</span> <span class="d">640</span>
+  <span class="k">background</span> <span class="d">34</span> <span class="d">37</span> <span class="d">42</span>
+  score = <span class="d">0</span>
+
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Player</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">-260</span>
+    <span class="k">make</span> <span class="n">Score</span>
+
+  <span class="k">every</span> <span class="d">0.7</span> <span class="k">seconds</span>
+    <span class="k">make</span> <span class="n">Coin</span> <span class="k">at</span> random(<span class="d">-440</span>, <span class="d">440</span>), <span class="d">340</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">90</span> <span class="d">24</span>
+  <span class="k">color</span> <span class="d">196</span> <span class="d">240</span> <span class="d">66</span>
+  <span class="k">speed</span> = <span class="d">420</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">left</span>
+      x -= <span class="k">speed</span> * dt
+    <span class="k">if</span> <span class="k">key</span> <span class="k">right</span>
+      x += <span class="k">speed</span> * dt
+    x = clamp(x, <span class="d">-430</span>, <span class="d">430</span>)
+
+  <span class="k">touch</span> <span class="n">Coin</span>
+    score += <span class="d">1</span>
+    <span class="k">play</span> coin
+    <span class="k">burst</span> sparks
+    <span class="k">remove</span> <span class="k">other</span>
+
+<span class="k">berry</span> <span class="n">Coin</span>
+  <span class="k">size</span> <span class="d">32</span>
+  <span class="k">color</span> <span class="d">255</span> <span class="d">205</span> <span class="d">60</span>
+  fall = <span class="d">220</span>
+
+  <span class="k">every</span> <span class="k">frame</span>
+    y -= fall * dt
+    <span class="k">if</span> y &lt; <span class="d">-360</span>
+      <span class="k">remove</span> <span class="k">me</span>
+
+<span class="k">berry</span> <span class="n">Score</span>
+  <span class="k">text</span> <span class="s">"Score {score}"</span>
+  <span class="k">size</span> <span class="d">32</span>
+  <span class="k">align</span> <span class="k">left</span>
+  x = <span class="d">-460</span>
+  y = <span class="d">290</span></code></pre>
+<p>Change <code>fall = 220</code> to 500 and play again. Lines that belong together start further to the right, by two spaces.</p>
+
+<h2 id="the-editor-window">The editor window</h2>
+<figure><a href="pics/editor.webp"><img src="pics/editor.webp" width="1600" height="841" alt="The editor with the game Catch" loading=lazy></a></figure>
+<ul>
+<li><strong>Left:</strong> all berries of the game, and Game settings.</li>
+<li><strong>Middle:</strong> the scene. Click a berry, drag it, or place a new one.</li>
+<li><strong>Right:</strong> everything about what you chose. Values under "Every Coin" change all coins. Click one coin in the scene, and the green part at the top changes only that one.</li>
+<li><strong>Top:</strong> Scene, Script, undo, the grid, Tiles and Play.</li>
+</ul>
+<figure><a href="pics/script.webp"><img src="pics/script.webp" width="1600" height="841" alt="The Script page with colored words and ready lines on the right" loading=lazy></a><figcaption>The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.</figcaption></figure>
+<p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
+
+<h2 id="bring-in-pictures-and-music">Bring in pictures and music</h2>
+<ul>
+<li>Drop a .png file into the window: it becomes a new berry.</li>
+<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Game settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
+<li>Put a video in the game's folder and write <code>video "intro.mp4"</code> in a berry.</li>
+<li>No picture yet? Press <strong>Draw</strong> and make one.</li>
+</ul>
+
+<h2 id="shortcuts">Shortcuts</h2>
+<div class="scroll"><table class="cmd"><thead><tr><th>Do this</th><th>And this happens</th></tr></thead><tbody>
+<tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the grid at the top</td></tr>
+<tr><td>Drag a box, Ctrl+click, Ctrl+A</td><td>Chooses many, or all</td></tr>
+<tr><td>Arrow keys</td><td>Move by 1, with Shift by 10</td></tr>
+<tr><td>Delete, Ctrl+D</td><td>Removes, copies</td></tr>
+<tr><td>Ctrl+Z, Ctrl+Y</td><td>Undo, and do it again. Works for everything</td></tr>
+<tr><td>Mouse wheel, right drag, Home</td><td>Closer, look around, back to normal</td></tr>
+<tr><td>F5, Esc</td><td>Play, back to the editor</td></tr>
+<tr><td>F3</td><td>While playing: how fast the game is and all its values, live. Point at a berry to see its values</td></tr>
+<tr><td>F6, F7</td><td>While playing: hold the game, and go on by one picture</td></tr>
+</tbody></table></div>
+
+<h2 id="find-out-what-is-wrong">Find out what is wrong</h2>
+<ul>
+<li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
+<li><strong>The game is too fast to see something:</strong> <kbd>F6</kbd> holds the game, <kbd>F7</kbd> goes on by one picture.</li>
+<li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
+<li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
+<li><strong>Check a game without playing it:</strong><pre><code>cargo run --release -p bolt -- games/catch check</code></pre></li>
+</ul>
+
+<h2 id="give-your-game-to-friends">Give your game to friends</h2>
+<p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
+Windows and nothing else. In a terminal it is:</p>
+<pre><code>cargo run --release -p bolt -- export games/catch</code></pre>
+</main></div>
+<footer><div>Boltberry is made by Divyash and free under the <a href="https://github.com/Divyash93/Boltberry/blob/main/LICENSE">MIT licence</a>.</div></footer>
+</body>
+</html>
