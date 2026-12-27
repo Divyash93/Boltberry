@@ -22,7 +22,7 @@
 <p>Your player misses a jump. Do not play all of it again. Go back:</p>
 <ol>
 <li>Press <kbd>F6</kbd> while you play. The time stands still, and the script opens next to the game.</li>
-<li>Drag the bar at the bottom back to before the jump. The last minute is there.</li>
+<li>Drag the bar at the top back to before the jump. The last minute is there.</li>
 <li>Change a number in the script. The same keys are played again at once, and a green line shows where the player goes now.</li>
 <li>Press <strong>Again</strong> to watch it, or <strong>Go on</strong> to play from that moment.</li>
 </ol>
@@ -44,7 +44,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 <h2 id="scene-and-pieces">Scene and pieces</h2>
-<p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>
+<p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>
 <p>A <strong>piece</strong> is what many kinds of berries share, like "can be collected". Make one at the bottom left, then click it in
 every berry that should use it.</p>
 <p><a href="script.html#tile-maps-and-pieces">The commands</a></p>
@@ -89,7 +89,7 @@ write shaders by hand.</p>
 <h2 id="characters-with-bones">Characters with bones</h2>
 <figure><a href="pics/bones.webp"><img src="pics/bones.webp" width="1600" height="841" alt="A person with bones, and the timeline with keys" loading=lazy></a></figure>
 <ol>
-<li>Choose a berry and press <strong>Person that walks</strong> for a ready person, or <strong>Own bones</strong>.</li>
+<li>Choose a berry and press <strong>+ Add something</strong>, then <strong>Walking person</strong> for a ready person, or <strong>Own bones</strong>. <strong>Animate</strong> at the top opens it again.</li>
 <li>Under <strong>Build</strong>, drag new bones and put pictures on them.</li>
 <li>Under <strong>Move</strong>, choose a time at the bottom and turn the bones. Each change is a key at this time.</li>
 <li>Press <strong>End like start</strong>, and the animation can play again and again.</li>
@@ -100,7 +100,7 @@ Boltberry also plays Spine JSON files.</p>
 
 <h2 id="physics">Physics</h2>
 <figure><a href="pics/physics.webp"><img src="pics/physics.webp" width="1600" height="841" alt="Crates sliding down a slope, a chain and a ball on a rope" loading=lazy></a></figure>
-<p>On the right, under Body, choose Solid, Platform or Physics. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
+<p>On the right, under Physics, choose Solid, Platform or Falls. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
 box, a capsule or, in a script, your own corners.</p>
 <pre><code><span class="k">berry</span> <span class="n">Lamp</span>
   <span class="k">size</span> <span class="d">30</span>
@@ -116,7 +116,7 @@ box, a capsule or, in a script, your own corners.</p>
 <h2 id="light-and-effects">Light and effects</h2>
 <figure><a href="pics/cave.webp"><img src="pics/cave.webp" width="1600" height="841" alt="A dark cave with torches and glowing coins" loading=lazy></a></figure>
 <p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. You can make your own particles too.</p>
-<figure><a href="pics/effects.webp"><img src="pics/effects.webp" width="1600" height="841" alt="The screen effects in the editor, with bloom and round blur open" loading=lazy></a></figure>
+<figure><a href="pics/effects.webp"><img src="pics/effects.webp" width="1600" height="841" alt="The screen effects in the editor, with bloom open" loading=lazy></a></figure>
 <p>In Game settings you change the whole picture, and the scene shows it while you drag:</p>
 <ul>
 <li><strong>Light:</strong> exposure, brightness, contrast, shadows, highlights, and night.</li>
@@ -132,7 +132,7 @@ box, a capsule or, in a script, your own corners.</p>
 <h2 id="backgrounds-and-camera">Backgrounds and camera</h2>
 <figure><a href="pics/hills.webp"><img src="pics/hills.webp" width="1600" height="841" alt="A player jumps in front of two rows of hills, clouds and the sun" loading=lazy></a><figcaption>The hills far away move slower than those that are near. Each layer is one or two berries, drawn again and again.</figcaption></figure>
 <ol>
-<li>Choose the berry of the background. On the right under Body, write a number at <strong>Parallax</strong>: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
+<li>Choose the berry of the background. On the right, press <strong>+ Add something</strong>, then <strong>Parallax</strong>, and write a number: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
 <li>Press <strong>Without an end</strong>, and it is there to the left and right as far as the player walks.</li>
 <li>Open Game settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
 fitting all of them in, and going from screen to screen.</li>

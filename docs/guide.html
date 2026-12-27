@@ -48,11 +48,11 @@ press Create.</p>
 <h3>With the mouse</h3>
 <ol>
 <li>On the home page choose Empty, write a name and press Create.</li>
-<li>Press <strong>+ Berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
+<li>Press <strong>New berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
 <li>On the right, call it Player and choose a color and a size.</li>
-<li>Below, under Make it do something, press <strong>Move with keys</strong>.</li>
+<li>Press <strong>+ Add something</strong>, then <strong>Move with keys</strong>.</li>
 <li>Make a second berry called Coin and place a few of them.</li>
-<li>Click Player on the left again, press <strong>Collect ...</strong> and choose Coin.</li>
+<li>Click Player on the left again, press <strong>+ Add something</strong>, <strong>Collect ...</strong> and choose Coin.</li>
 <li>Press <strong>Play</strong> or <kbd>F5</kbd>. Move with the arrow keys. <kbd>Esc</kbd> comes back.</li>
 </ol>
 <p>Now open the <strong>Script</strong> page. The editor wrote a script for every click, and reading it is a good way to learn.</p>
@@ -111,11 +111,13 @@ press Create.</p>
 
 <h2 id="the-editor-window">The editor window</h2>
 <figure><a href="pics/editor.webp"><img src="pics/editor.webp" width="1600" height="841" alt="The editor with the game Catch" loading=lazy></a></figure>
+<p class="note">This is the newest editor. Version 0.1.0, the download, looks different and does not have all of this yet. Build Boltberry yourself, or wait for the next version.</p>
 <ul>
-<li><strong>Left:</strong> all berries of the game, and Game settings.</li>
-<li><strong>Middle:</strong> the scene. Click a berry, drag it, or place a new one.</li>
-<li><strong>Right:</strong> everything about what you chose. Values under "Every Coin" change all coins. Click one coin in the scene, and the green part at the top changes only that one.</li>
-<li><strong>Top:</strong> Scene, Script, undo, the grid, Tiles and Play.</li>
+<li><strong>Left:</strong> Game settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
+<li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
+<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
+<li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
+<li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 <figure><a href="pics/script.webp"><img src="pics/script.webp" width="1600" height="841" alt="The Script page with colored words and ready lines on the right" loading=lazy></a><figcaption>The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.</figcaption></figure>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
@@ -130,7 +132,12 @@ press Create.</p>
 
 <h2 id="shortcuts">Shortcuts</h2>
 <div class="scroll"><table class="cmd"><thead><tr><th>Do this</th><th>And this happens</th></tr></thead><tbody>
-<tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the grid at the top</td></tr>
+<tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the grid (G)</td></tr>
+<tr><td>Q, W, E, R</td><td>Choose, move, turn, size</td></tr>
+<tr><td>T, G, F</td><td>Paint tiles, the grid, look at the chosen berry</td></tr>
+<tr><td>Ctrl+K</td><td>Search everything</td></tr>
+<tr><td>Tab</td><td>Hide both sides, or show them</td></tr>
+<tr><td>Right click</td><td>A menu for this berry or place</td></tr>
 <tr><td>Drag a box, Ctrl+click, Ctrl+A</td><td>Chooses many, or all</td></tr>
 <tr><td>Arrow keys</td><td>Move by 1, with Shift by 10</td></tr>
 <tr><td>Delete, Ctrl+D</td><td>Removes, copies</td></tr>
@@ -144,8 +151,8 @@ press Create.</p>
 
 <h2 id="find-out-what-is-wrong">Find out what is wrong</h2>
 <ul>
-<li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
-<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the bottom to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
+<li><strong>A line is red:</strong> read the message, also under Mistakes at the bottom. It says what is wrong and often how to write it.</li>
+<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the top to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A berry does something strange:</strong> <kbd>F6</kbd>, then click it. You see which line changed it. More under <a href="features.html#why-did-that-happen">Why did that happen?</a></li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>

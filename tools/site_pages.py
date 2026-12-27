@@ -163,11 +163,11 @@ press Create.</p>
 <h3>With the mouse</h3>
 <ol>
 <li>On the home page choose Empty, write a name and press Create.</li>
-<li>Press <strong>+ Berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
+<li>Press <strong>New berry</strong> at the bottom left. Click in the scene to put the berry there. <kbd>Esc</kbd> stops placing.</li>
 <li>On the right, call it Player and choose a color and a size.</li>
-<li>Below, under Make it do something, press <strong>Move with keys</strong>.</li>
+<li>Press <strong>+ Add something</strong>, then <strong>Move with keys</strong>.</li>
 <li>Make a second berry called Coin and place a few of them.</li>
-<li>Click Player on the left again, press <strong>Collect ...</strong> and choose Coin.</li>
+<li>Click Player on the left again, press <strong>+ Add something</strong>, <strong>Collect ...</strong> and choose Coin.</li>
 <li>Press <strong>Play</strong> or <kbd>F5</kbd>. Move with the arrow keys. <kbd>Esc</kbd> comes back.</li>
 </ol>
 <p>Now open the <strong>Script</strong> page. The editor wrote a script for every click, and reading it is a good way to learn.</p>
@@ -179,11 +179,13 @@ press Create.</p>
 
 {h2(side[3])}
 {picture("editor", "The editor with the game Catch")}
+<p class="note">This is the newest editor. Version 0.1.0, the download, looks different and does not have all of this yet. Build Boltberry yourself, or wait for the next version.</p>
 <ul>
-<li><strong>Left:</strong> all berries of the game, and Game settings.</li>
-<li><strong>Middle:</strong> the scene. Click a berry, drag it, or place a new one.</li>
-<li><strong>Right:</strong> everything about what you chose. Values under "Every Coin" change all coins. Click one coin in the scene, and the green part at the top changes only that one.</li>
-<li><strong>Top:</strong> Scene, Script, undo, the grid, Tiles and Play.</li>
+<li><strong>Left:</strong> Game settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
+<li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
+<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
+<li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
+<li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
@@ -201,8 +203,8 @@ press Create.</p>
 
 {h2(side[6])}
 <ul>
-<li><strong>A line is red:</strong> read the message at the bottom. It says what is wrong and often how to write it.</li>
-<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the bottom to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
+<li><strong>A line is red:</strong> read the message, also under Mistakes at the bottom. It says what is wrong and often how to write it.</li>
+<li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the top to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A berry does something strange:</strong> <kbd>F6</kbd>, then click it. You see which line changed it. More under <a href="features.html#why-did-that-happen">Why did that happen?</a></li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
@@ -301,7 +303,7 @@ def features():
 <p>Your player misses a jump. Do not play all of it again. Go back:</p>
 <ol>
 <li>Press <kbd>F6</kbd> while you play. The time stands still, and the script opens next to the game.</li>
-<li>Drag the bar at the bottom back to before the jump. The last minute is there.</li>
+<li>Drag the bar at the top back to before the jump. The last minute is there.</li>
 <li>Change a number in the script. The same keys are played again at once, and a green line shows where the player goes now.</li>
 <li>Press <strong>Again</strong> to watch it, or <strong>Go on</strong> to play from that moment.</li>
 </ol>
@@ -323,7 +325,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 
 {h2(side[0])}
-<p>A berry you make once can stand in the game many times. Change "Every Coin" and all coins change.</p>
+<p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>
 <p>A <strong>piece</strong> is what many kinds of berries share, like "can be collected". Make one at the bottom left, then click it in
 every berry that should use it.</p>
 {more("Tile maps, and pieces")}
@@ -368,7 +370,7 @@ write shaders by hand.</p>
 {h2(side[4])}
 {picture("bones", "A person with bones, and the timeline with keys")}
 <ol>
-<li>Choose a berry and press <strong>Person that walks</strong> for a ready person, or <strong>Own bones</strong>.</li>
+<li>Choose a berry and press <strong>+ Add something</strong>, then <strong>Walking person</strong> for a ready person, or <strong>Own bones</strong>. <strong>Animate</strong> at the top opens it again.</li>
 <li>Under <strong>Build</strong>, drag new bones and put pictures on them.</li>
 <li>Under <strong>Move</strong>, choose a time at the bottom and turn the bones. Each change is a key at this time.</li>
 <li>Press <strong>End like start</strong>, and the animation can play again and again.</li>
@@ -379,7 +381,7 @@ Boltberry also plays Spine JSON files.</p>
 
 {h2(side[5])}
 {picture("physics", "Crates sliding down a slope, a chain and a ball on a rope")}
-<p>On the right, under Body, choose Solid, Platform or Physics. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
+<p>On the right, under Physics, choose Solid, Platform or Falls. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
 box, a capsule or, in a script, your own corners.</p>
 {berry('''berry Lamp
   size 30
@@ -395,7 +397,7 @@ berry Hook
 {h2(side[6])}
 {picture("cave", "A dark cave with torches and glowing coins")}
 <p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. You can make your own particles too.</p>
-{picture("effects", "The screen effects in the editor, with bloom and round blur open")}
+{picture("effects", "The screen effects in the editor, with bloom open")}
 <p>In Game settings you change the whole picture, and the scene shows it while you drag:</p>
 <ul>
 <li><strong>Light:</strong> exposure, brightness, contrast, shadows, highlights, and night.</li>
@@ -411,7 +413,7 @@ berry Hook
 {h2(side[15])}
 {picture("hills", "A player jumps in front of two rows of hills, clouds and the sun", "The hills far away move slower than those that are near. Each layer is one or two berries, drawn again and again.")}
 <ol>
-<li>Choose the berry of the background. On the right under Body, write a number at <strong>Parallax</strong>: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
+<li>Choose the berry of the background. On the right, press <strong>+ Add something</strong>, then <strong>Parallax</strong>, and write a number: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
 <li>Press <strong>Without an end</strong>, and it is there to the left and right as far as the player walks.</li>
 <li>Open Game settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
 fitting all of them in, and going from screen to screen.</li>

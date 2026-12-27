@@ -149,29 +149,47 @@ can change. Below are your recent projects with a picture of each game. The sear
 its name. You can also drop a game's folder into the window. The × on a project only takes it off the
 list. It never deletes the game.
 
-You never have to leave the window. At the top you switch between two pages and play the game:
+You never have to leave the window. The pages are always at the top left, and Play is in the middle:
 
 - **Scene** shows the game. The berries are on the left. Click one, then click where it should be, or
-  drag it there. The right side shows everything about what you chose: name, picture, size, color,
-  text, animation, layer and values like `speed`.
+  drag it there. The right side shows everything about what you chose. Parts that you do not need can
+  be folded.
 - **Script** shows the scripts, with colors. While you write, the game is tried again and again. A
   mistake turns red and says what is wrong. The buttons on the right add ready lines.
-- **Play** starts the game in the same window. Esc comes back.
+- **Draw** is a small pixel editor, and **Animate** moves characters with bones.
+- **Play** starts the game in the same window. Pause and Stop show up when the mouse is at the top. Esc
+  comes back.
 
 Good to know:
 
-- **New berry**: the button "Berry" at the bottom left. Or drop a .png file into the window.
-- **Make it do something**: on the right side, one click writes a script for you, like "Move with
-  keys", "Follow ...", "Collect ..." or "Shoot ...". Look at the script afterwards to learn how it works.
-- **This one or every one**: click a berry in the scene, and the green part at the top changes only that
-  one. The rest changes every berry of that kind.
-- **− + ×**: move the mouse over a number to see these. × takes a value away again.
+- **Search everything**: press Ctrl+K and write what you want, like "gravity", "coin" or "jump". Enter
+  goes there, and the setting lights up.
+- **The scene** has rulers at the edges, a grid, and two lines through the middle of the world: red goes
+  sideways, green goes up. The small row at its top left has the tools, the grid for lining up, and the
+  zoom.
+- **Tools**: Choose, Move with arrows, Turn with a ring, and Size with corners. The size counts for every
+  berry of that kind.
+- **The list on the left** puts berries in groups by itself: background, world, and on the screen. Find
+  one by its name. The eye hides a berry while you build. In the game it is always there.
+- **New berry**: the button at the bottom left. Or drop a .png file into the window.
+- **At the bottom** are Files, Mistakes and Animation. Drag a picture from Files into the scene and it is
+  a berry. Drag a sound there and it plays from the start. A click plays it once.
+- **Right click** a berry to open its script, bring it to the front, copy, hide or remove it.
+- **More room**: drag the edges of the sides. Tab hides them, and shows them again.
+- **+ Add something**: on the right side of a berry. A light, a trail, or something to do: one click
+  writes a script for you, like "Move with keys", "Follow ...", "Collect ..." or "Shoot ...". Look at the
+  script afterwards to learn how it works.
+- **This one or every one**: click a berry in the scene, and "Only this one" changes just that berry. The
+  rest changes every berry of that kind.
+- **Numbers**: drag a number sideways to change it, or click it to write. × takes a value away again.
+- **Colors**: click a color to open the picker, or write it like F25C54.
 - **Animations**: choose a picture that has all frames in it, then say how many are side by side.
-- **Body**: on the right side you choose if a berry is solid or has physics, and its shape: round, box
-  or capsule.
-- **Levels**: above the scene you choose which level you see, and make new ones.
-- **Characters with bones**: choose a berry, then "Person that walks" on the right for a ready person
-  that can stand, walk and jump, or "Own bones" to draw your own. "Change bones and moves" opens the
+- **Physics**: on the right side you choose if a berry is solid, a platform or falls, and its shape:
+  round, box or capsule.
+- **Levels**: they are at the top of the list on the left. Choose which one you see, or press + for a
+  new one. Its name and its place are in "Game settings".
+- **Characters with bones**: choose a berry, then "+ Add something" and "Walking person" for a ready person
+  that can stand, walk and jump, or "Own bones" to draw your own. "Animate" at the top opens the
   page for it. Under **Build** you drag new bones (+ Bone) and put pictures on them. Under **Move** you
   choose a time below and turn the bones: each change is a key at this time. Drag a bone to turn it,
   its start to move it, and its end to pull it: the bone before it helps, like in an arm. "End like
@@ -182,7 +200,7 @@ Good to know:
   picture. It has a pencil, eraser, fill, line, rectangle, colour picker, selecting and a mirror. Below are
   all frames: add, copy or delete them, and make clips like "run" out of them, with their speed. The onion
   button shows the frame before. The picture is saved by itself.
-- **Tiles**: the button at the top opens the painter. Choose a berry as a tile, then paint with the
+- **Tiles**: the button at the top left of the scene (T) opens the painter. Choose a berry as a tile, then paint with the
   brush, a rectangle or fill. One stroke is one step for Ctrl+Z.
 - **Pieces**: what many berries share. Make one at the bottom left, or make one out of a berry on the
   right side. Then click it in every berry that should use it.
@@ -190,8 +208,8 @@ Good to know:
   shader. Your own particles are in "Game settings".
 - **Screen effects**: in "Game settings", in groups that open: Light, Bloom, Color, Details, Vignette, Round
   blur and Old screen. Drag a slider and the scene shows it at once. The small cross puts one number back,
-  "Reset" a whole group. "Only in the game" keeps the scene plain while you build.
-- **Go back in time**: press F6 while you play. The game stands still, and a bar shows the last minute.
+  "Reset" a whole group. "Show them in the scene" can be switched off, so the scene stays plain while you build.
+- **Go back in time**: press F6 while you play. The game stands still, and a bar at the top shows the last minute.
   Drag it back to before a jump, change a number in the script next to the game, and the same keys are
   played again. The grey line is the way the player went first, the green line is the way now. "Again"
   shows it as it happens, and "Go on" lets you play from that moment.
@@ -202,7 +220,12 @@ Good to know:
 
 | Do this | And this happens |
 |---|---|
-| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the grid at the top |
+| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the grid (G) |
+| Q, W, E, R | Choose, move, turn, size |
+| T, G, F | Paint tiles, the grid, look at the chosen berry |
+| Ctrl+K | Search everything |
+| Tab | Hide both sides, or show them |
+| Right click | A menu for this berry or place |
 | Drag a box, Ctrl+click, Ctrl+A | Chooses many, or all |
 | Arrow keys | Move by 1, with Shift by 10 |
 | Delete, Ctrl+D | Removes, copies |

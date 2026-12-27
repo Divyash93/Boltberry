@@ -834,7 +834,7 @@ impl Editor {
             self.later(|e, g| e.go_home(g));
         }
         let title = self.program().game.title.clone();
-        let small = wide < 1000.0;
+        let small = wide < 1150.0;
         if !small {
             let title = self.ui.fit(&title, SMALL, 130.0);
             let room = next(self.ui.width(&title, SMALL) + 12.0);
