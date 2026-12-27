@@ -1,0 +1,17 @@
+[package]
+name = "boltberry"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam = { version = "0.34.4", features = ["bytemuck"] }
+pollster = "1.0.3"
+wgpu = "31"
+winit = "0.30"
+bytemuck = { version = "1", features = ["derive"] }
+cpal = "0.18.2"
+fontdue = "0.9.5"
+dejavu = "2.37.0"
+png = "0.18.1"
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm"] }
+gilrs = "0.11.2"

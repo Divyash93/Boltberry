@@ -1,0 +1,56 @@
+berry Ground
+  picture square
+  color 86 150 90
+  size 480 80
+  solid
+
+berry Block
+  picture square
+  color 150 110 80
+  size 40
+  solid
+
+# You can jump through a plank from below.
+berry Plank
+  picture square
+  color 200 160 100
+  size 130 14
+  platform
+
+berry Lift
+  picture square
+  color 120 170 220
+  size 130 14
+  platform
+  middle = 0
+
+  start
+    middle = y
+  every frame
+    y = middle + sin(time * 70) * 60
+
+berry Coin
+  picture ball
+  color 255 215 80
+  size 24
+
+berry Slime
+  picture ball
+  color 230 90 110
+  size 44 38
+  home = 0
+  walk = 60
+
+  start
+    home = x
+  every frame
+    x += walk * dt
+    if x > home + 70
+      walk = -60
+    if x < home - 70
+      walk = 60
+
+berry Flag
+  picture square
+  color 240 240 250
+  size 16 100

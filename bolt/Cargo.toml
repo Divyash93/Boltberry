@@ -1,0 +1,14 @@
+[package]
+name = "bolt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+arboard = { version = "3.7.0", default-features = false }
+boltberry = { path = "../engine" }
+boltberry-bones = { path = "../bones" }
+boltberry-paths = { path = "../paths" }
+boltberry-script = { path = "../script" }
+boltberry-video = { path = "../video" }
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+rfd = { version = "0.18.0", default-features = false }

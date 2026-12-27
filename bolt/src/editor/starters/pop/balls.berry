@@ -1,0 +1,49 @@
+# Drops a ball again and again, a bit faster with every point.
+berry Dropper
+  size 1
+  color 0 0 0 0
+  wait = 0
+
+  every frame
+    wait -= dt
+    if wait < 0
+      wait = max(0.25, 0.8 - score * 0.01)
+      if random(0, 10) < 2
+        make Bomb at random(-220, 220), 360
+      else
+        make Ball at random(-220, 220), 360
+    if count(Ball) + count(Bomb) > full
+      best = max(best, score)
+      play lose
+      go to End
+
+berry Ball
+  picture ball
+  color 110 200 255
+  size 56
+  physics
+  bounce 0.4
+
+  every frame
+    # clicked is true when the mouse button goes down on this berry.
+    if clicked
+      score += 1
+      play pop
+      remove me
+
+berry Bomb
+  picture ball
+  color 130 44 60
+  size 56
+  physics
+  bounce 0.4
+  age = 0
+
+  every frame
+    age += dt
+    if age > 8
+      remove me
+    if clicked
+      best = max(best, score)
+      play explode
+      go to End

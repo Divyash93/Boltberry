@@ -1,0 +1,1417 @@
+//! Works out what every name means and catches mistakes before the game runs.
+//! What comes out has only numbers in it, no names, and can be compiled directly.
+
+use crate::effects::{self, Ask, EffectInfo};
+use crate::pieces::{PieceInfo, explain, together};
+use crate::tiles::{Group, Map, Tile, cells};
+use crate::corners::cut;
+use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
+use crate::{
+    ANGLE, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, Tie, To, Wanted, Words, X, Y, Z,
+};
+
+/// Something that gives a number.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Num {
+    Const(f32),
+    Me(usize),
+    Other(usize),
+    Shared(usize),
+    Local(usize),
+    Peek(usize),
+    Count(usize),
+    Dt,
+    Time,
+    Random(Box<Num>, Box<Num>),
+    Op(Op, Box<Num>, Box<Num>),
+    Min(Box<Num>, Box<Num>),
+    Max(Box<Num>, Box<Num>),
+    One(One, Box<Num>),
+    /// Place in [`Checked::rays`], and both ends of the line.
+    Ray(usize, Box<[Num; 4]>),
+    /// 1 when true, 0 when false.
+    Flag(Box<Yes>),
+}
+
+/// Things done to one number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum One {
+    Minus,
+    Abs,
+    Sqrt,
+    Floor,
+    Ceil,
+    Round,
+    Sign,
+    Sin,
+    Cos,
+}
+
+/// Something that is true or false.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Yes {
+    Compare(Op, Num, Num),
+    And(Box<Yes>, Box<Yes>),
+    Or(Box<Yes>, Box<Yes>),
+    Not(Box<Yes>),
+    Key(usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum Do {
+    Local(usize, Num),
+    Me(usize, Num),
+    Other(usize, Num),
+    Shared(usize, Num),
+    If(Yes, Vec<Do>, Vec<Do>),
+    Repeat(Num, Vec<Do>),
+    Make(usize, Vec<(usize, Num)>),
+    /// Place in [`Checked::maps`], and the top left corner.
+    Map(usize, Num, Num),
+    RemoveMe,
+    RemoveOther,
+    RemoveAll(usize),
+    /// Place in [`Checked::ties`], length, strength and place. What is not given is no number.
+    Tie(usize, [Num; 4]),
+    Show(usize, Vec<Num>),
+    /// The text of a text berry.
+    Write(usize, Vec<Num>),
+    /// Sound, volume, pitch, and the place it comes from. A place that is not a number is everywhere.
+    Play(usize, Num, Num, [Num; 2]),
+    Music(usize, Num),
+    StopMusic,
+    Go(Go),
+    /// Something for the eye: what, and its values.
+    Ask(u32, Vec<Num>),
+}
+
+/// Everything about the game except its machine code.
+#[derive(Default)]
+pub struct Checked {
+    pub game: GameInfo,
+    pub shared: Vec<(String, f32)>,
+    pub kinds: Vec<KindInfo>,
+    pub peeks: Vec<(usize, usize)>,
+    /// The text around the values of every `show`.
+    /// Every text as it is written, and then in each language.
+    pub texts: Vec<Vec<Words>>,
+    pub languages: Vec<(String, Vec<(At, Vec<Piece>, String)>)>,
+    /// Every sound that is played, and where that is written.
+    pub sounds: Vec<(At, Sound)>,
+    /// Every song, and where it is played first.
+    pub songs: Vec<(At, String)>,
+    pub pictures: Vec<PictureFile>,
+    pub bones: Vec<PictureFile>,
+    pub videos: Vec<PictureFile>,
+    pub animations: Vec<Animation>,
+    pub effects: Vec<EffectInfo>,
+    /// Every shader file, and where it is used first.
+    pub shaders: Vec<(At, String)>,
+    pub start: String,
+    pub levels: Vec<String>,
+    /// Shared values that are kept when the game is closed.
+    pub saved: Vec<usize>,
+    pub blocks: Vec<Block>,
+    pub code: Vec<Code>,
+    pub maps: Vec<Map>,
+    pub ties: Vec<Tie>,
+    /// The kinds that each `ray( )` looks for.
+    pub rays: Vec<Vec<usize>>,
+    tiles: Vec<Tile>,
+    pieces: Vec<PieceInfo>,
+}
+
+pub struct Code {
+    pub lines: Vec<Do>,
+    pub locals: usize,
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn fail<T>(at: At, message: impl Into<String>) -> Result<T> {
+    Err(Error { at, message: message.into() })
+}
+
+/// " Did you mean ...?" when a known name looks like the wrong one.
+pub(crate) fn guess<'a>(wrong: &str, known: impl Iterator<Item = &'a str>) -> String {
+    let steps = |a: &str, b: &str| {
+        let b: Vec<char> = b.to_lowercase().chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, x) in a.to_lowercase().chars().enumerate() {
+            let mut corner = std::mem::replace(&mut row[0], i + 1);
+            for (j, y) in b.iter().enumerate() {
+                let next = (corner + (x != *y) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+                corner = std::mem::replace(&mut row[j + 1], next);
+            }
+        }
+        row[b.len()]
+    };
+    known
+        .filter(|k| !k.contains(' '))
+        .map(|k| (steps(wrong, k), k))
+        .filter(|(d, _)| *d <= 1 + wrong.chars().count() / 4)
+        .min()
+        .map_or(String::new(), |(_, k)| format!(". Did you mean \"{k}\"?"))
+}
+
+/// Values that every berry with physics has.
+const PHYSICS: [(&str, f32); 3] = [("vx", 0.0), ("vy", 0.0), ("ground", 0.0)];
+
+/// And one more for those that turn.
+const SPIN: &str = "spin";
+
+/// Values that every animated berry has, and what they are at first.
+const MOVING: [(&str, f32); 4] = [("frame", 0.0), ("row", 0.0), ("flip", 0.0), ("animate", 10.0)];
+
+/// Values of a berry with bones. `animate` is how fast it moves, and `busy` is 1 while something plays once.
+const BONES: [(&str, f32); 6] =
+    [("flip", 0.0), ("animate", 1.0), ("busy", 0.0), ("bones loop", -1.0), ("bones once", -1.0), ("bones id", 0.0)];
+
+/// Values of a berry with clips. It begins with the first one.
+const CLIPS: [(&str, f32); 5] =
+    [("busy", 0.0), ("clip loop", 0.0), ("clip once", -1.0), ("clip now", -1.0), ("clip at", 0.0)];
+
+/// Values of a berry that shows a video. `ended` becomes 1 after the last picture.
+const VIDEO: [(&str, f32); 4] = [("playing", 1.0), ("loop", 0.0), ("volume", 1.0), ("ended", 0.0)];
+
+/// Works out a value that must be known before the game starts.
+pub(crate) fn constant(at: At, e: &Expr) -> Result<f32> {
+    Ok(match e {
+        Expr::Number(n) => *n,
+        Expr::Minus(e) => -constant(at, e)?,
+        Expr::Op(op, a, b) if (*op as usize) <= Op::Rem as usize => {
+            apply(*op, constant(at, a)?, constant(at, b)?)
+        }
+        _ => return fail(at, "A first value must be a plain number. For more, set it under \"start\""),
+    })
+}
+
+pub fn apply(op: Op, a: f32, b: f32) -> f32 {
+    match op {
+        Op::Add => a + b,
+        Op::Sub => a - b,
+        Op::Mul => a * b,
+        Op::Div => a / b,
+        _ => a - b * (a / b).floor(),
+    }
+}
+
+/// The names that can be used inside one block.
+struct Scope<'a> {
+    all: &'a mut Checked,
+    kind: Option<usize>,
+    other: Option<usize>,
+    /// Names made with `let`, newest last.
+    locals: Vec<(String, usize)>,
+    local_count: usize,
+    /// Kinds that a `ray( )` looks for.
+    rays: Vec<usize>,
+}
+
+fn column_of(kind: &KindInfo, name: &str) -> Option<usize> {
+    kind.columns.iter().position(|(n, _)| n == name)
+}
+
+/// A shared value that the game itself fills in. Its name has a space, so nobody can type it.
+pub(crate) fn hidden(all: &mut Checked, name: String, first: f32) -> usize {
+    all.shared.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
+        all.shared.push((name, first));
+        all.shared.len() - 1
+    })
+}
+
+impl Scope<'_> {
+    fn hidden(&mut self, name: impl Into<String>, first: f32) -> Num {
+        Num::Shared(hidden(self.all, name.into(), first))
+    }
+
+    fn mouse(&mut self, name: &str) -> Num {
+        let fixed = self.kind.is_some_and(|k| self.all.kinds[k].fixed);
+        self.hidden(if fixed { format!("screen {name}") } else { format!("mouse {name}") }, 0.0)
+    }
+
+    /// Is the mouse over this berry?
+    fn over(&mut self, kind: usize) -> Yes {
+        let info = &self.all.kinds[kind];
+        let (name, text, size) = (info.name.clone(), info.text, info.size[1]);
+        let near = |mouse: Num, middle: Num, half: Num| {
+            let far = Num::One(One::Abs, Num::Op(Op::Sub, mouse.into(), middle.into()).into());
+            Box::new(Yes::Compare(Op::LessEqual, far, half))
+        };
+        let (mut middle, mut half) = (Num::Me(X), self.hidden(format!("wide {name}"), 0.0));
+        let mut high = self.hidden(format!("high {name}"), 0.0);
+        if let Some(align) = text {
+            // How wide a text is depends on its words.
+            let columns = &mut self.all.kinds[kind].columns;
+            let place = columns.iter().position(|c| c.0 == "text wide").unwrap_or_else(|| {
+                columns.push(("text wide".into(), 0.0));
+                columns.len() - 1
+            });
+            half = Num::Me(place);
+            high = Num::Const(size * 0.6);
+            middle = match align {
+                Align::Left => Num::Op(Op::Add, middle.into(), half.clone().into()),
+                Align::Center => middle,
+                Align::Right => Num::Op(Op::Sub, middle.into(), half.clone().into()),
+            };
+        }
+        let (x, y) = (self.mouse("x"), self.mouse("y"));
+        Yes::And(near(x, middle, half), near(y, Num::Me(Y), high))
+    }
+
+    fn level(&self, at: At) -> Result<()> {
+        if self.all.levels.is_empty() {
+            return fail(at, "This game has no levels yet. Add one, like: level Cave");
+        }
+        Ok(())
+    }
+
+    fn kind_named(&self, at: At, name: &str) -> Result<usize> {
+        match self.all.kinds.iter().position(|k| k.name == name) {
+            Some(i) => Ok(i),
+            None if self.all.pieces.iter().any(|p| p.name == name) => {
+                fail(at, format!("{name} is a piece. Only a berry that uses it can be here"))
+            }
+            None => {
+                let hint = guess(name, self.all.kinds.iter().map(|k| k.name.as_str()));
+                fail(at, format!("There is no berry called \"{name}\"{hint}"))
+            }
+        }
+    }
+
+    /// All kinds that use this piece. None if it is not a piece.
+    fn users(&self, name: &str) -> Option<Vec<usize>> {
+        let piece = self.all.pieces.iter().find(|p| p.name == name)?;
+        Some(piece.berries.iter().filter_map(|b| self.all.kinds.iter().position(|k| k.name == *b)).collect())
+    }
+
+    /// Works out what stands where in a map. Its place comes later, when it is made.
+    fn map(&mut self, size: f32, rows: &[(At, String)]) -> Result<usize> {
+        let letters: Vec<Vec<char>> = rows.iter().map(|r| r.1.chars().collect()).collect();
+        let found = cells(size, &letters, &self.all.tiles).or_else(|(row, letter)| {
+            fail(rows[row].0, format!("I do not know the tile \"{letter}\". Say what it is under \"game\", like: tile \"{letter}\" Ground"))
+        })?;
+        let mut groups: Vec<Group> = Vec::new();
+        for tile in &self.all.tiles {
+            let kind = self.all.kinds.iter().position(|k| k.name == tile.berry).expect("looked for before");
+            let look = ["frame", "row", "animate"].map(|name| column_of(&self.all.kinds[kind], name));
+            let look = if tile.edges || tile.frame.is_some() { Some(look.map(|c| c.expect("it has frames"))) } else { None };
+            groups.push(Group { kind, look, places: Vec::new() });
+        }
+        for cell in found {
+            let [frame, row] = cell.frame.unwrap_or_default();
+            groups[cell.tile].places.push([cell.x, cell.y, frame, row]);
+        }
+        groups.retain(|g| !g.places.is_empty());
+        self.all.maps.push(Map { groups });
+        Ok(self.all.maps.len() - 1)
+    }
+
+    fn column(&self, at: At, kind: usize, name: &str) -> Result<usize> {
+        let kind = &self.all.kinds[kind];
+        match column_of(kind, name) {
+            Some(c) => Ok(c),
+            None => {
+                let hint = guess(name, kind.columns.iter().map(|(n, _)| n.as_str()));
+                fail(at, format!("{} has no value called \"{name}\"{hint}", kind.name))
+            }
+        }
+    }
+
+    fn unknown<T>(&self, at: At, name: &str) -> Result<T> {
+        let mine = self.kind.iter().flat_map(|k| &self.all.kinds[*k].columns).map(|(n, _)| n.as_str());
+        let known = mine
+            .chain(self.all.shared.iter().map(|(n, _)| n.as_str()))
+            .chain(self.locals.iter().map(|(n, _)| n.as_str()))
+            .chain(["dt", "time", "width", "height", "level", "over", "clicked", "paused"]);
+        fail(at, format!("I do not know \"{name}\"{}", guess(name, known)))
+    }
+
+    fn other(&self, at: At) -> Result<usize> {
+        match self.other {
+            Some(kind) => Ok(kind),
+            None => fail(at, "\"other\" only works under \"touch\""),
+        }
+    }
+
+    fn yes(&mut self, at: At, e: &Expr) -> Result<Yes> {
+        Ok(match self.num(at, e)? {
+            Num::Flag(yes) => *yes,
+            number => Yes::Compare(Op::NotEqual, number, Num::Const(0.0)),
+        })
+    }
+
+    fn num(&mut self, at: At, e: &Expr) -> Result<Num> {
+        Ok(match e {
+            Expr::Number(n) => Num::Const(*n),
+            Expr::Name(name) => {
+                if let Some((_, i)) = self.locals.iter().rev().find(|(n, _)| n == name) {
+                    return Ok(Num::Local(*i));
+                }
+                if let Some(c) = self.kind.and_then(|k| column_of(&self.all.kinds[k], name)) {
+                    return Ok(Num::Me(c));
+                }
+                if let Some(i) = self.all.shared.iter().position(|(n, _)| n == name) {
+                    return Ok(Num::Shared(i));
+                }
+                match name.as_str() {
+                    "dt" => Num::Dt,
+                    "time" => Num::Time,
+                    "width" => Num::Const(self.all.game.size[0]),
+                    "height" => Num::Const(self.all.game.size[1]),
+                    "paused" => self.hidden("paused now", 0.0),
+                    "language" => self.hidden("language now", 0.0),
+                    _ if self.all.languages.iter().any(|l| l.0 == *name) => {
+                        Num::Const(self.all.languages.iter().position(|l| l.0 == *name).unwrap() as f32 + 1.0)
+                    }
+                    _ if self.kind.is_some_and(|k| self.all.kinds[k].states.contains(name)) => {
+                        Num::Const(self.all.kinds[self.kind.unwrap()].states.iter().position(|s| s == name).unwrap() as f32)
+                    }
+                    "level" if !self.all.levels.is_empty() => self.hidden("level number", 1.0),
+                    "over" if self.kind.is_some() => Num::Flag(self.over(self.kind.unwrap()).into()),
+                    "clicked" if self.kind.is_some() => {
+                        let button = KEYS.iter().position(|k| *k == "mouse").unwrap() + KEYS.len();
+                        let kind = self.kind.unwrap();
+                        let over = self.over(kind);
+                        let mut yes = Yes::And(over.into(), Yes::Key(button).into());
+                        if self.all.kinds[kind].choice {
+                            // Space is also the A button of a gamepad, and enter its start button.
+                            let key = |name| Yes::Key(KEYS.iter().position(|k| *k == name).unwrap() + KEYS.len());
+                            let chosen = Num::Me(column_of(&self.all.kinds[kind], "chosen").expect("every choice has it"));
+                            let chosen = Yes::Compare(Op::NotEqual, chosen, Num::Const(0.0));
+                            let press = Yes::Or(key("space").into(), key("enter").into());
+                            yes = Yes::Or(yes.into(), Yes::And(chosen.into(), press.into()).into());
+                        }
+                        Num::Flag(yes.into())
+                    }
+                    // Like `dark`: also there if the game part does not say anything about it.
+                    n if effects::SCREEN.iter().any(|s| s.0 == n) => self.hidden(format!("effect {n}"), 0.0),
+                    _ => return self.unknown(at, name),
+                }
+            }
+            Expr::Of(owner, name) => match owner.as_str() {
+                "other" => Num::Other(self.column(at, self.other(at)?, name)?),
+                "me" => match self.kind {
+                    Some(k) => Num::Me(self.column(at, k, name)?),
+                    None => return fail(at, "\"me\" only works inside a berry"),
+                },
+                "stick" | "stick2" | "trigger" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    let known = if owner == "trigger" { ["left", "right"] } else { ["x", "y"] };
+                    if !known.contains(&name.as_str()) {
+                        return fail(at, format!("\"{owner}\" has only: {}", known.join(", ")));
+                    }
+                    self.hidden(format!("{owner} {name}"), 0.0)
+                }
+                "area" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    if !["x", "y"].contains(&name.as_str()) {
+                        return fail(at, "\"area\" has only: x, y");
+                    }
+                    self.hidden(format!("area {name}"), 0.0)
+                }
+                "mouse" | "camera" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    let known: &[&str] = if owner == "mouse" { &["x", "y", "wheel"] } else { &["x", "y", "zoom"] };
+                    if !known.contains(&name.as_str()) {
+                        return fail(at, format!("The {owner} has only: {}", known.join(", ")));
+                    }
+                    if name == "wheel" {
+                        self.hidden("mouse wheel", 0.0)
+                    } else if owner == "mouse" {
+                        self.mouse(name)
+                    } else {
+                        self.hidden(format!("camera {name}"), (name == "zoom") as u8 as f32)
+                    }
+                }
+                _ => {
+                    let kind = self.kind_named(at, owner)?;
+                    let peek = (kind, self.column(at, kind, name)?);
+                    let known = self.all.peeks.iter().position(|p| *p == peek);
+                    Num::Peek(known.unwrap_or_else(|| {
+                        self.all.peeks.push(peek);
+                        self.all.peeks.len() - 1
+                    }))
+                }
+            },
+            Expr::Call(name, parts) => return self.call(at, name, parts),
+            Expr::Key(key, fresh) => {
+                Num::Flag(Yes::Key(key + if *fresh { crate::KEYS.len() } else { 0 }).into())
+            }
+            Expr::Minus(e) => Num::One(One::Minus, self.num(at, e)?.into()),
+            Expr::Not(e) => Num::Flag(Yes::Not(self.yes(at, e)?.into()).into()),
+            Expr::Op(op, a, b) => match op {
+                Op::And => Num::Flag(Yes::And(self.yes(at, a)?.into(), self.yes(at, b)?.into()).into()),
+                Op::Or => Num::Flag(Yes::Or(self.yes(at, a)?.into(), self.yes(at, b)?.into()).into()),
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => {
+                    match (self.num(at, a)?, self.num(at, b)?) {
+                        (Num::Const(a), Num::Const(b)) => Num::Const(apply(*op, a, b)),
+                        (a, b) => Num::Op(*op, a.into(), b.into()),
+                    }
+                }
+                _ => Num::Flag(Yes::Compare(*op, self.num(at, a)?, self.num(at, b)?).into()),
+            },
+        })
+    }
+
+    /// The kinds that a name means: one berry, or all that use a piece.
+    fn kinds_named(&self, at: At, name: &str) -> Result<Vec<usize>> {
+        self.users(name).map_or_else(|| Ok(vec![self.kind_named(at, name)?]), Ok)
+    }
+
+    /// `ray(x, y, x2, y2, Wall)`
+    fn ray(&mut self, at: At, parts: &[Expr]) -> Result<Num> {
+        let example = "Ray needs two places and what to look for, like: ray(x, y, x + 100, y, Wall)";
+        let Some((ends, names)) = parts.split_at_checked(4).filter(|p| !p.1.is_empty()) else {
+            return fail(at, example);
+        };
+        let mut kinds = Vec::new();
+        for name in names {
+            let Expr::Name(name) = name else { return fail(at, example) };
+            kinds.extend(self.kinds_named(at, name)?);
+        }
+        kinds.sort();
+        kinds.dedup();
+        self.rays.extend(&kinds);
+        let mut n = Vec::new();
+        for end in ends {
+            n.push(self.num(at, end)?);
+        }
+        self.all.rays.push(kinds);
+        Ok(Num::Ray(self.all.rays.len() - 1, Box::new(n.try_into().expect("four of them"))))
+    }
+
+    /// `tie to other rope 80`
+    fn tie(&mut self, at: At, knot: &crate::read::Knot) -> Result<Do> {
+        let new = knot.new.as_ref().map(|name| self.kind_named(at, name)).transpose()?;
+        let to = match knot.to.as_str() {
+            "me" if new.is_none() => return fail(at, "A berry can not be tied to itself. Under touch, write: tie to other rope 80"),
+            "me" if self.kind.is_none() => return fail(at, "\"me\" only works inside a berry. Use the name of a berry, like: tie to Hook rope 80"),
+            "me" => To::Me,
+            "other" => {
+                self.other(at)?;
+                To::Other
+            }
+            "last" if new.is_none() => return fail(at, "\"last\" only works under \"make\". There it is the berry that was made before"),
+            "last" => To::Last,
+            name => To::Nearest(self.kinds_named(at, name)?),
+        };
+        let Some(who) = new.or(self.kind) else {
+            return fail(at, "In the game part, write this under a \"make\", so it is clear what is tied");
+        };
+        let moves = |k: usize| self.all.kinds[k].body == Body::Physics;
+        let fine = moves(who)
+            || match &to {
+                To::Me => self.kind.is_some_and(moves),
+                To::Other => self.other.is_some_and(moves),
+                To::Last => true,
+                To::Nearest(kinds) => kinds.iter().any(|k| moves(*k)),
+            };
+        if !fine {
+            return fail(at, format!("One of the two must be able to move. Give {} one more line: physics", self.all.kinds[who].name));
+        }
+        self.all.ties.push(Tie { me: self.kind, other: self.other, new, to: Some(to), how: knot.how });
+        let place = self.all.ties.len() - 1;
+        let [x, y] = knot.at.as_ref().map_or([None, None], |[x, y]| [Some(x), Some(y)]);
+        let mut numbers = [const { Num::Const(f32::NAN) }; 4];
+        for (number, given) in numbers.iter_mut().zip([knot.long.as_ref(), knot.strength.as_ref(), x, y]) {
+            if let Some(given) = given {
+                *number = self.num(at, given)?;
+            }
+        }
+        Ok(Do::Tie(place, numbers))
+    }
+
+    fn call(&mut self, at: At, name: &str, parts: &[Expr]) -> Result<Num> {
+        if name == "ray" {
+            return self.ray(at, parts);
+        }
+        if name == "count" {
+            let [Expr::Name(kind)] = parts else {
+                return fail(at, "Count needs the name of a berry, like: count(Coin)");
+            };
+            if let Some(users) = self.users(kind) {
+                let add = |sum: Num, kind| Num::Op(Op::Add, sum.into(), Num::Count(kind).into());
+                return Ok(users.into_iter().fold(Num::Const(0.0), add));
+            }
+            return Ok(Num::Count(self.kind_named(at, kind)?));
+        }
+        let mut n = Vec::new();
+        for part in parts {
+            n.push(self.num(at, part)?);
+        }
+        let one = [
+            ("abs", One::Abs),
+            ("sqrt", One::Sqrt),
+            ("floor", One::Floor),
+            ("ceil", One::Ceil),
+            ("round", One::Round),
+            ("sign", One::Sign),
+            ("sin", One::Sin),
+            ("cos", One::Cos),
+        ];
+        let many = [("random", 2), ("min", 2), ("max", 2), ("clamp", 3), ("distance", 4)];
+        let wanted = one.iter().map(|(n, _)| (*n, 1)).chain(many);
+        let Some((_, wanted)) = wanted.clone().find(|(n, _)| *n == name) else {
+            let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray"]));
+            return fail(at, format!("I do not know \"{name}( )\"{hint}"));
+        };
+        if n.len() != wanted {
+            return fail(at, format!("{name}( ) needs {wanted} values, but got {}", n.len()));
+        }
+        if let Some((_, one)) = one.iter().find(|(n, _)| *n == name) {
+            return Ok(Num::One(*one, n.remove(0).into()));
+        }
+        let mut n = n.into_iter().map(Box::new);
+        let mut next = || n.next().unwrap();
+        Ok(match name {
+            "random" => Num::Random(next(), next()),
+            "min" => Num::Min(next(), next()),
+            "max" => Num::Max(next(), next()),
+            "clamp" => {
+                let (value, low, high) = (next(), next(), next());
+                Num::Min(Num::Max(value, low).into(), high)
+            }
+            _ => {
+                let (x1, y1, x2, y2) = (next(), next(), next(), next());
+                let square = |a, b| {
+                    let d = Box::new(Num::Op(Op::Sub, a, b));
+                    Num::Op(Op::Mul, d.clone(), d).into()
+                };
+                Num::One(One::Sqrt, Num::Op(Op::Add, square(x1, x2), square(y1, y2)).into())
+            }
+        })
+    }
+
+    fn new_local(&mut self, name: &str) -> usize {
+        self.locals.push((name.into(), self.local_count));
+        self.local_count += 1;
+        self.local_count - 1
+    }
+
+    fn lines(&mut self, lines: &[Line]) -> Result<Vec<Do>> {
+        let outside = self.locals.len();
+        let done = lines.iter().map(|line| self.line(line)).collect();
+        // Names made with `let` end with their block.
+        self.locals.truncate(outside);
+        done
+    }
+
+    fn line(&mut self, line: &Line) -> Result<Do> {
+        let at = line.at;
+        Ok(match &line.what {
+            What::Let(name, value) => {
+                let value = self.num(at, value)?;
+                Do::Local(self.new_local(name), value)
+            }
+            What::Set(owner, name, op, value) => {
+                let old = match owner {
+                    Some(owner) => Expr::Of(owner.clone(), name.clone()),
+                    None => Expr::Name(name.clone()),
+                };
+                let mut new = self.num(at, value)?;
+                if owner.as_deref() == Some("mouse") {
+                    return fail(at, "The mouse can not be moved by the game");
+                }
+                if matches!(owner.as_deref(), Some("stick" | "stick2" | "trigger")) {
+                    return fail(at, "The gamepad can not be moved by the game");
+                }
+                let old = self.num(at, &old)?;
+                if let Some(op) = op {
+                    new = Num::Op(*op, old.clone().into(), new.into());
+                }
+                match old {
+                    Num::Me(c) => Do::Me(c, new),
+                    Num::Other(c) => Do::Other(c, new),
+                    Num::Shared(i) => Do::Shared(i, new),
+                    Num::Local(i) => Do::Local(i, new),
+                    Num::Peek(_) => {
+                        return fail(
+                            at,
+                            "A berry can only change itself, or \"other\" when they touch. You can read this value, but not set it",
+                        );
+                    }
+                    _ => return fail(at, format!("\"{name}\" can not be changed")),
+                }
+            }
+            What::If(check, yes, no) => {
+                Do::If(self.yes(at, check)?, self.lines(yes)?, self.lines(no)?)
+            }
+            What::Repeat(times, lines) => Do::Repeat(self.num(at, times)?, self.lines(lines)?),
+            What::Make(name, values) => {
+                let kind = self.kind_named(at, name)?;
+                let mut set = Vec::new();
+                for (at, name, value) in values {
+                    set.push((self.column(*at, kind, name)?, self.num(*at, value)?));
+                }
+                Do::Make(kind, set)
+            }
+            What::Map(size, [x, y], rows) => {
+                let (x, y) = (self.num(at, x)?, self.num(at, y)?);
+                Do::Map(self.map(*size, rows)?, x, y)
+            }
+            What::Tie(knot) => self.tie(at, knot)?,
+            What::Untie(other) => {
+                if *other {
+                    self.other(at)?;
+                } else if self.kind.is_none() {
+                    return fail(at, "\"untie\" only works inside a berry");
+                }
+                let (me, new) = (if *other { None } else { self.kind }, None);
+                self.all.ties.push(Tie { me, other: self.other, new, to: None, how: crate::Tying::Rope });
+                Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; 4])
+            }
+            What::Remove(who) => match who.as_str() {
+                "me" if self.kind.is_some() => Do::RemoveMe,
+                "me" => return fail(at, "\"me\" only works inside a berry"),
+                "other" => {
+                    self.other(at)?;
+                    Do::RemoveOther
+                }
+                _ => return fail(at, format!("Write: remove me, remove other, or: remove all {who}")),
+            },
+            What::RemoveAll(name) if let Some(users) = self.users(name) => {
+                // Several things in the place of one.
+                Do::Repeat(Num::Const(1.0), users.into_iter().map(Do::RemoveAll).collect())
+            }
+            What::RemoveAll(name) => Do::RemoveAll(self.kind_named(at, name)?),
+            What::Show(pieces) => {
+                let (text, values) = self.text(at, pieces)?;
+                Do::Show(text, values)
+            }
+            What::Music(file, volume) => {
+                let known = self.all.songs.iter().position(|(_, s)| s == file);
+                let place = known.unwrap_or_else(|| {
+                    self.all.songs.push((at, file.clone()));
+                    self.all.songs.len() - 1
+                });
+                Do::Music(place, self.num(at, volume)?)
+            }
+            What::StopMusic => Do::StopMusic,
+            What::Animate(name, once) => {
+                if let Some(kind) = self.kind.filter(|k| !self.all.kinds[*k].clips.is_empty()) {
+                    let info = &self.all.kinds[kind];
+                    let Some(place) = info.clips.iter().position(|c| c.name == *name) else {
+                        let hint = guess(name, info.clips.iter().map(|c| c.name.as_str()));
+                        return fail(at, format!("{} has no clip called \"{name}\"{hint}", info.name));
+                    };
+                    let column = column_of(info, if *once { "clip once" } else { "clip loop" });
+                    return Ok(Do::Me(column.expect("every berry with clips has it"), Num::Const(place as f32)));
+                }
+                let kind = self.kind.filter(|k| matches!(self.all.kinds[*k].picture, Picture::Bones(_)));
+                let Some(kind) = kind else {
+                    return fail(at, "Only a berry with bones or clips can do this. Give it a character, like: bones \"hero.ost\". Or say which pictures it means, like: clip \"run\" 4 to 9 speed 12");
+                };
+                let known = self.all.animations.iter().position(|a| a.kind == kind && a.name == *name);
+                let place = known.unwrap_or_else(|| {
+                    self.all.animations.push(Animation { at, kind, name: name.clone() });
+                    self.all.animations.len() - 1
+                });
+                let column = column_of(&self.all.kinds[kind], if *once { "bones once" } else { "bones loop" });
+                Do::Me(column.expect("every berry with bones has it"), Num::Const(place as f32))
+            }
+            What::Ask(ask) => {
+                let effect = match ask {
+                    Ask::Burst { effect, .. } => effects::effect_named(self.all, at, effect)?,
+                    _ => 0,
+                };
+                effects::check_ask(ask, effect, self.kind.is_some(), |e| self.num(at, e))?
+            }
+            What::Restart(true) => Do::Go(Go::Game),
+            What::Restart(false) => {
+                self.level(at)?;
+                Do::Go(Go::Again)
+            }
+            What::NextLevel => {
+                self.level(at)?;
+                Do::Go(Go::Next)
+            }
+            What::GoTo(name) => {
+                self.level(at)?;
+                let Some(i) = self.all.levels.iter().position(|l| l == name) else {
+                    let hint = guess(name, self.all.levels.iter().map(String::as_str));
+                    return fail(at, format!("There is no level called \"{name}\"{hint}"));
+                };
+                Do::Go(Go::Level(i))
+            }
+            What::Play(sound, volume, pitch, here) => {
+                if let Sound::Ready(name) = sound
+                    && !SOUNDS.contains(&name.as_str())
+                {
+                    let hint = guess(name, SOUNDS.into_iter());
+                    let known = SOUNDS.join(", ");
+                    return fail(at, format!("There is no ready made sound \"{name}\"{hint}. There are: {known}. For a file, write: play \"{name}.wav\""));
+                }
+                let known = self.all.sounds.iter().position(|(_, s)| s == sound);
+                let place = known.unwrap_or_else(|| {
+                    self.all.sounds.push((at, sound.clone()));
+                    self.all.sounds.len() - 1
+                });
+                let from = match (here, self.kind) {
+                    (false, _) => [Num::Const(f32::NAN), Num::Const(f32::NAN)],
+                    (true, Some(_)) => [Num::Me(0), Num::Me(1)],
+                    (true, None) => return fail(at, "The game itself has no place. Only a berry can play a sound here"),
+                };
+                Do::Play(place, self.num(at, volume)?, self.num(at, pitch)?, from)
+            }
+            What::Glide(name, to, seconds, how) => {
+                let Some(kind) = self.kind else {
+                    return fail(at, "Only a value of a berry can glide");
+                };
+                let column = self.column(at, kind, name)?;
+                let (to, seconds) = (self.num(at, to)?, self.num(at, seconds)?);
+                let info = &mut self.all.kinds[kind];
+                let first = info.glides.iter().find(|g| g.0 == column).map(|g| g.1).unwrap_or_else(|| {
+                    let first = info.columns.len();
+                    info.columns.extend(GLIDE.iter().map(|(n, v)| (format!("{name} {n}"), *v)));
+                    info.glides.push((column, first));
+                    first
+                });
+                // Always true: three lines in the place of one.
+                let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
+                Do::If(always, vec![
+                    Do::Me(first, to),
+                    Do::Me(first + 1, seconds),
+                    Do::Me(first + 2, Num::Const(*how as u32 as f32)),
+                ], Vec::new())
+            }
+        })
+    }
+
+    /// Remembers the words of a text. Gives back their place and the values between them.
+    fn text(&mut self, at: At, pieces: &[Piece]) -> Result<(usize, Vec<Num>)> {
+        let mut text = vec![String::new()];
+        let mut values = Vec::new();
+        for piece in pieces {
+            match piece {
+                Piece::Text(t) => text.last_mut().unwrap().push_str(t),
+                Piece::Value(e) => {
+                    values.push(self.num(at, e)?);
+                    text.push(String::new());
+                }
+            }
+        }
+        let order: Vec<usize> = (0..values.len()).collect();
+        let mut all = vec![Words { parts: text, values: order }];
+        // The same text in every language that has it. Values can come in another order there.
+        let show = |pieces: &[Piece]| pieces.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>();
+        let mine = show(pieces);
+        let known: Vec<&String> = pieces.iter().zip(&mine).filter(|(p, _)| matches!(p, Piece::Value(_))).map(|p| p.1).collect();
+        for (language, words) in &self.all.languages {
+            let Some((at, _, new)) = words.iter().find(|w| show(&w.1) == mine) else {
+                all.push(all[0].clone());
+                continue;
+            };
+            let mut one = Words { parts: vec![String::new()], values: Vec::new() };
+            for piece in crate::read::pieces(*at, new)? {
+                match &piece {
+                    Piece::Text(t) => one.parts.last_mut().unwrap().push_str(t),
+                    Piece::Value(_) => {
+                        let Some(i) = known.iter().position(|k| **k == format!("{piece:?}")) else {
+                            return fail(*at, format!("In {language}, write the same values in {{ }} as in the words on the left"));
+                        };
+                        one.values.push(i);
+                        one.parts.push(String::new());
+                    }
+                }
+            }
+            all.push(one);
+        }
+        self.all.texts.push(all);
+        Ok((self.all.texts.len() - 1, values))
+    }
+}
+
+/// Can 4 berries do this at the same time? Only if each one just looks after itself.
+fn side_by_side(lines: &[Do]) -> bool {
+    fn num(n: &Num) -> bool {
+        match n {
+            Num::Random(..) | Num::Other(_) | Num::Ray(..) => false,
+            Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => num(a) && num(b),
+            Num::One(_, a) => num(a),
+            Num::Flag(y) => yes(y),
+            _ => true,
+        }
+    }
+    fn yes(y: &Yes) -> bool {
+        match y {
+            Yes::Compare(_, a, b) => num(a) && num(b),
+            Yes::And(a, b) | Yes::Or(a, b) => yes(a) && yes(b),
+            Yes::Not(a) => yes(a),
+            Yes::Key(_) => true,
+        }
+    }
+    lines.iter().all(|line| match line {
+        Do::Local(_, n) | Do::Me(_, n) => num(n),
+        Do::If(check, a, b) => yes(check) && side_by_side(a) && side_by_side(b),
+        Do::RemoveMe => true,
+        _ => false,
+    })
+}
+
+/// Columns of this berry and of the other one that the lines change.
+fn changes(lines: &[Do], mine: &mut Vec<usize>, others: &mut Vec<usize>) {
+    for line in lines {
+        match line {
+            Do::Me(c, _) => mine.push(*c),
+            Do::Other(c, _) => others.push(*c),
+            Do::If(_, a, b) => {
+                changes(a, mine, others);
+                changes(b, mine, others);
+            }
+            Do::Repeat(_, a) => changes(a, mine, others),
+            _ => {}
+        }
+    }
+    for list in [mine, others] {
+        list.sort();
+        list.dedup();
+    }
+}
+
+fn numbers<const N: usize>(at: At, name: &str, setting: &Setting, example: &str) -> Result<[f32; N]> {
+    if let Setting::Numbers(n) = setting
+        && let Ok(n) = <[f32; N]>::try_from(n.as_slice())
+    {
+        return Ok(n);
+    }
+    fail(at, format!("Write {name} like this: {example}"))
+}
+
+pub(crate) fn color(at: At, name: &str, setting: &Setting) -> Result<[u8; 4]> {
+    let example = "255 200 60";
+    let c = match setting {
+        Setting::Numbers(n) if n.len() == 4 => numbers(at, name, setting, example)?,
+        _ => {
+            let [r, g, b] = numbers(at, name, setting, example)?;
+            [r, g, b, 255.0]
+        }
+    };
+    if c.iter().any(|c| !(0.0..=255.0).contains(c)) {
+        return fail(at, "Colours go from 0 to 255");
+    }
+    Ok(c.map(|c| c as u8))
+}
+
+pub fn check(parts: &[Part]) -> Result<Checked> {
+    let (parts, together) = together(parts)?;
+    let mut all = Checked { pieces: together, ..Default::default() };
+    let mut parts = parts.into_owned();
+    for part in parts.extract_if(.., |p| p.language.is_some()) {
+        let name = part.name.unwrap_or_default();
+        let words = part.language.unwrap_or_default().into_iter();
+        let words = words.map(|(at, from, to)| Ok((at, pieces(at, &from)?, to))).collect::<Result<_>>()?;
+        all.languages.push((name, words));
+    }
+    let endless = parts.iter().any(|p| p.blocks.iter().any(|b| matches!(b.1, When::Area(_))));
+    let mut seen_game = false;
+
+    // First the names, so parts can use each other in any order.
+    for part in parts.iter().filter(|p| p.level) {
+        let name = part.name.clone().unwrap_or_default();
+        let berry = parts.iter().any(|p| !p.level && !p.effect && p.name == part.name);
+        if berry || all.levels.contains(&name) {
+            let what = if berry { "is already a berry" } else { "are two levels" };
+            return fail(part.at, format!("There {what} called \"{name}\". Choose another name"));
+        }
+        all.levels.push(name);
+    }
+    let (mut camera, mut saved, mut chases, mut tiles) = (None, Vec::new(), Vec::new(), Vec::new());
+    let mut ignores = Vec::new();
+    for part in parts.iter().filter(|p| p.effect) {
+        effects::check_effect(&mut all, part)?;
+    }
+    for part in parts.iter().filter(|p| !p.level && !p.effect) {
+        let Some(name) = &part.name else {
+            if std::mem::replace(&mut seen_game, true) {
+                return fail(part.at, "There are two \"game\" parts. A game has only one");
+            }
+            for (at, name, setting) in &part.settings {
+                match (name.as_str(), setting) {
+                    ("title", Setting::Text(t)) => all.game.title = t.clone(),
+                    ("title", _) => return fail(*at, "Write title like this: title \"My game\""),
+                    ("size", _) => {
+                        all.game.size = numbers(*at, name, setting, "size 960 640")?;
+                        if all.game.size.iter().any(|s| !(64.0..=8192.0).contains(s)) {
+                            return fail(*at, "The game size must be between 64 and 8192");
+                        }
+                    }
+                    ("pixels", Setting::Words(w)) if matches!(w[..], [ref w] if w == "sharp" || w == "smooth") => {
+                        all.game.sharp = w[0] == "sharp";
+                    }
+                    ("pixels", _) => return fail(*at, "Write: pixels sharp, or: pixels smooth"),
+                    ("background", _) => all.game.background = color(*at, name, setting)?,
+                    ("gravity", _) => [all.game.gravity] = numbers(*at, name, setting, "gravity 900")?,
+                    ("camera", Setting::Words(w)) if w.len() == 1 => camera = Some((*at, w[0].clone())),
+                    ("camera", _) => return fail(*at, "Write which berry the camera follows, like: camera Player"),
+                    ("world", _) => all.game.world = Some(numbers(*at, name, setting, "world 3000 640")?),
+                    ("save", Setting::Words(w)) => saved.extend(w.iter().map(|w| (*at, w.clone()))),
+                    ("tile", Setting::Tile(tile)) => tiles.push((*at, tile.clone())),
+                    ("tile", _) => return fail(*at, "Write a tile like this: tile \"#\" Ground"),
+                    ("save", _) => return fail(*at, "Write which values to keep, like: save best"),
+                    ("shader", _) => {}
+                    _ if effects::check_screen(&mut all, *at, name, setting)? => {}
+                    _ => {
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "world", "save", "tile", "shader", "tint"].into_iter().chain(effects::SCREEN.iter().map(|s| s.0)));
+                        return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
+                    }
+                }
+            }
+            for (at, name, value) in &part.values {
+                if all.shared.iter().any(|(n, _)| n == name) {
+                    return fail(*at, format!("\"{name}\" is already there"));
+                }
+                all.shared.push((name.clone(), constant(*at, value)?));
+            }
+            all.start += &part.start;
+            continue;
+        };
+        if all.kinds.iter().any(|k| k.name == *name) {
+            return fail(part.at, format!("There are two berries called \"{name}\""));
+        }
+        let mut kind = KindInfo { name: name.clone(), ..Default::default() };
+        let (mut reach, mut picture, mut file, mut frames, mut moving) = (None, None, None, None, None);
+        // A setting that needs a body, and whether it must be one that moves.
+        let mut bodily: Option<(At, &String, bool)> = None;
+        // Values that come with light and other things for the eye.
+        let mut eye = Vec::new();
+        for (at, name, setting) in &part.settings {
+            match (name.as_str(), setting) {
+                ("picture", Setting::Words(w)) if matches!(w[..], [ref w] if w == "ball" || w == "square") => {
+                    kind.picture = if w[0] == "ball" { Picture::Ball } else { Picture::Square };
+                    picture = Some(*at);
+                }
+                ("text", Setting::Text(_)) => {
+                    kind.text.get_or_insert_default();
+                }
+                ("text", _) => return fail(*at, "Write text like this: text \"Score {score}\""),
+                ("align", Setting::Words(w)) if matches!(w[..], [ref w] if ["left", "center", "right"].contains(&w.as_str())) => {
+                    kind.text = Some(match w[0].as_str() {
+                        "left" => Align::Left,
+                        "right" => Align::Right,
+                        _ => Align::Center,
+                    });
+                }
+                ("align", _) => return fail(*at, "Write align like this: align left, align center or align right"),
+                ("picture", Setting::Text(name)) => {
+                    (file, picture) = (Some((*at, name)), Some(*at));
+                }
+                (which @ ("bones" | "video"), Setting::Text(name)) => {
+                    let list = if which == "bones" { &mut all.bones } else { &mut all.videos };
+                    let place = list.iter().position(|p| p.name == *name).unwrap_or_else(|| {
+                        list.push(PictureFile { at: *at, name: name.clone(), frames: [1, 1] });
+                        list.len() - 1
+                    });
+                    kind.picture = if which == "bones" { Picture::Bones(place) } else { Picture::Video(place) };
+                    if moving.replace(*at).is_some() {
+                        return fail(*at, "A berry can only show one thing. Make two berries");
+                    }
+                }
+                ("skin", Setting::Text(name)) => kind.skin = Some(name.clone()),
+                ("skin", _) => return fail(*at, "Write which skin of the character, like: skin \"red\""),
+                ("bones", _) => return fail(*at, "Write which character, like: bones \"hero.ost\". You can make one with Osteon 2D"),
+                ("video", _) => return fail(*at, "Write which video, like: video \"intro.mp4\""),
+                ("frames", Setting::Numbers(n)) if matches!(n.len(), 1 | 2) => {
+                    let count = [n[0], *n.get(1).unwrap_or(&1.0)];
+                    if count.iter().any(|c| c.fract() != 0.0 || !(1.0..=1000.0).contains(c)) {
+                        return fail(*at, "The number of frames must be a whole number, like: frames 6");
+                    }
+                    frames = Some((*at, count.map(|c| c as u32)));
+                }
+                ("frames", _) => return fail(*at, "Write how many frames are side by side: frames 6. With 4 lines of them: frames 6 4"),
+                ("picture", _) => {
+                    return fail(*at, "Write picture like this: picture \"coin.png\", picture ball or picture square");
+                }
+                ("color", _) => kind.color = color(*at, name, setting)?,
+                ("size", Setting::Numbers(n)) if n.len() == 1 => {
+                    kind.size = [n[0]; 2];
+                    kind.wanted = Wanted::Longest(n[0]);
+                }
+                ("size", _) => {
+                    kind.size = numbers(*at, name, setting, "size 32, or: size 60 20")?;
+                    kind.wanted = Wanted::Exact;
+                }
+                ("layer", _) => [kind.layer] = numbers(*at, name, setting, "layer 2")?,
+                ("always", Setting::Words(w)) if w.is_empty() => kind.always = true,
+                ("choice", Setting::Words(w)) if w.is_empty() => kind.choice = true,
+                ("choice", _) => return fail(*at, "Write only: choice"),
+                ("label", Setting::Text(_)) => kind.label = true,
+                ("label", _) => return fail(*at, "Write the words on it like this: label \"Start\""),
+                ("clip", Setting::Clip(clip)) => {
+                    if kind.clips.iter().any(|c| c.name == clip.name) {
+                        return fail(*at, format!("There are two clips called \"{}\"", clip.name));
+                    }
+                    kind.clips.push(clip.clone());
+                }
+                ("clip", _) => return fail(*at, "Write which pictures it means, like: clip \"run\" 4 to 9 speed 12"),
+                ("states", Setting::Words(w)) => kind.states = w.clone(),
+                ("states", _) => return fail(*at, "Write the names of the states, like: states idle run jump"),
+                ("fixed", Setting::Words(w)) if !w.is_empty() => {
+                    let mut corner = [0.0; 2];
+                    for word in w {
+                        match word.as_str() {
+                            "left" => corner[0] = -1.0,
+                            "right" => corner[0] = 1.0,
+                            "top" => corner[1] = 1.0,
+                            "bottom" => corner[1] = -1.0,
+                            _ => return fail(*at, "Write a corner or an edge of the screen, like: fixed top left"),
+                        }
+                    }
+                    kind.fixed = true;
+                    kind.corner = Some(corner);
+                }
+                (flag @ ("solid" | "platform" | "physics" | "fixed"), Setting::Words(w)) if w.is_empty() => {
+                    let body = match flag {
+                        "solid" => Body::Solid,
+                        "platform" => Body::Platform,
+                        "physics" => Body::Physics,
+                        _ => {
+                            kind.fixed = true;
+                            continue;
+                        }
+                    };
+                    if kind.body != Body::None {
+                        return fail(*at, "A berry can only be one of these: solid, platform or physics");
+                    }
+                    kind.body = body;
+                }
+                ("solid" | "platform" | "physics" | "fixed" | "always", _) => return fail(*at, format!("Write only: {name}")),
+                ("turns", Setting::Words(w)) if w.is_empty() => kind.turns = true,
+                ("turns", _) => return fail(*at, "Write only: turns"),
+                ("shape", Setting::Numbers(n)) => {
+                    if kind.box_given {
+                        return fail(*at, "It can only have one shape. Keep one line: box, capsule or shape");
+                    }
+                    kind.corners = cut(n).or_else(|message| fail(*at, message))?;
+                    let far = |i: usize| kind.corners.iter().flatten().map(|c| c[i].abs()).fold(0.0, f32::max);
+                    (kind.half, kind.box_given) = (Some([far(0), far(1)]), true);
+                }
+                ("shape", _) => return fail(*at, "Write the corners of the shape, like: shape -20 -20, 20 -20, 0 30"),
+                ("ignore", Setting::Words(w)) if !w.is_empty() => {
+                    ignores.push((all.kinds.len(), *at, w.clone()));
+                    bodily = bodily.or(Some((*at, name, false)));
+                }
+                ("ignore", _) => return fail(*at, "Write which berries it goes through, like: ignore Coin"),
+                (shape @ ("box" | "capsule"), _) => {
+                    let example = if shape == "box" { "box 40 60" } else { "capsule 30 60" };
+                    let size: [f32; 2] = numbers(*at, name, setting, example)?;
+                    if kind.box_given {
+                        return fail(*at, "It can only have one shape. Keep one line: box, capsule or shape");
+                    }
+                    (kind.half, kind.box_given) = (Some(size.map(|s| s.abs() * 0.5)), true);
+                    kind.capsule = shape == "capsule";
+                }
+                ("bounce", _) => {
+                    [kind.bounce] = numbers(*at, name, setting, "bounce 0.5")?;
+                    if !(0.0..=1.0).contains(&kind.bounce) {
+                        return fail(*at, "Bounce goes from 0 (not at all) to 1 (it never stops)");
+                    }
+                    bodily = Some((*at, name, false));
+                }
+                ("friction", _) => {
+                    kind.friction = Some(numbers::<1>(*at, name, setting, "friction 0.5")?[0].max(0.0));
+                    bodily = Some((*at, name, false));
+                }
+                ("weight", _) => {
+                    [kind.weight] = numbers(*at, name, setting, "weight 2")?;
+                    if kind.weight <= 0.0 {
+                        return fail(*at, "The weight must be more than 0");
+                    }
+                    bodily = Some((*at, name, true));
+                }
+                ("gravity", _) => {
+                    [kind.gravity] = numbers(*at, name, setting, "gravity 0.5")?;
+                    bodily = Some((*at, name, true));
+                }
+                ("chase", Setting::Words(w)) if w.len() == 1 => chases.push((all.kinds.len(), *at, w[0].clone())),
+                ("chase", _) => return fail(*at, "Write which berry it runs after, like: chase Player. How fast: speed = 90"),
+                _ if effects::check_berry(&mut kind, &mut eye, *at, name, setting)? => {}
+                ("reach", _) => reach = Some(numbers::<1>(*at, name, setting, "reach 16")?[0]),
+                _ => {
+                    let known = [
+                        "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore",
+                    ];
+                    let hint = guess(name, known.into_iter());
+                    return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
+                }
+            }
+        }
+        if let Some((at, name)) = file {
+            let count = frames.map_or([1, 1], |f| f.1);
+            let known = all.pictures.iter().position(|p| p.name == *name && p.frames == count);
+            kind.picture = Picture::File(known.unwrap_or_else(|| {
+                all.pictures.push(PictureFile { at, name: name.clone(), frames: count });
+                all.pictures.len() - 1
+            }));
+            kind.frames = frames.map(|f| f.1);
+        } else if let Some((at, _)) = frames {
+            return fail(at, "\"frames\" needs a picture file, like: picture \"walk.png\"");
+        }
+        if !kind.clips.is_empty() && kind.frames.is_none() {
+            return fail(part.at, "A clip needs a picture with frames, like: picture \"hero.png\", and: frames 8 4");
+        }
+        if kind.label && kind.text.is_some() {
+            return fail(part.at, "This berry is a text already. Only other berries can have a label on them");
+        }
+        if kind.skin.is_some() && !matches!(kind.picture, Picture::Bones(_)) {
+            return fail(part.at, "Only a berry with bones has a skin, like: bones \"hero.ost\"");
+        }
+        if let Some(at) = moving
+            && (picture.is_some() || kind.text.is_some())
+        {
+            return fail(at, "A berry can only show one thing: a picture, a text, bones or a video. Make two berries");
+        }
+        if kind.text.is_some() {
+            if !part.settings.iter().any(|(_, name, _)| name == "text") {
+                return fail(part.at, "\"align\" is only for berries with text, like: text \"Hello\"");
+            }
+            if let Some(at) = picture {
+                return fail(at, "A berry has a picture or a text, not both. Make two berries");
+            }
+            if kind.size[0] != kind.size[1] {
+                return fail(part.at, "The size of a text is one number, like: size 32");
+            }
+        }
+        if let Some((at, name, moves)) = bodily {
+            if kind.body == Body::None {
+                return fail(at, format!("\"{name}\" needs one more line: physics{}", if moves { "" } else { ", or: solid" }));
+            }
+            if moves && kind.body != Body::Physics {
+                return fail(at, format!("\"{name}\" is only for berries with physics"));
+            }
+        }
+        if reach.is_some() && (kind.box_given || kind.body == Body::Platform) {
+            return fail(part.at, "It touches with a box or a capsule already. Take out the line with reach");
+        }
+        if kind.capsule && kind.body == Body::Platform {
+            return fail(part.at, "A platform is always a box, like: box 100 20");
+        }
+        if kind.text.is_some() && kind.body != Body::None && reach.is_none() && !kind.box_given {
+            return fail(part.at, "A text needs a box to be solid or to have physics, like: box 100 30");
+        }
+        kind.reach_given = reach.is_some();
+        kind.reach = reach.unwrap_or(0.0);
+        kind.shape_up();
+        for (name, value) in [("x", 0.0), ("y", 0.0), ("z", kind.layer), ("angle", 0.0)] {
+            kind.columns.push((name.into(), value));
+        }
+        if kind.frames.is_some() {
+            for (name, value) in MOVING {
+                kind.columns.push((name.into(), value));
+            }
+        }
+        let own: [(bool, &[(&str, f32)]); 4] = [
+            (kind.corner.is_some(), &[("corner x", 0.0), ("corner y", 0.0)]),
+            (!kind.clips.is_empty(), &CLIPS),
+            (!kind.states.is_empty(), &[("state", 0.0), ("lasted", 0.0), ("state before", 0.0)]),
+            (kind.choice, &[("chosen", 0.0)]),
+        ];
+        for (_, columns) in own.into_iter().filter(|o| o.0) {
+            kind.columns.extend(columns.iter().map(|(name, value)| (name.to_string(), *value)));
+        }
+        if let Some(animate) = kind.columns.iter_mut().find(|c| c.0 == "animate" && !kind.clips.is_empty()) {
+            // The clips know their own speed.
+            animate.1 = 0.0;
+        }
+        let more: &[(&str, f32)] = match kind.picture {
+            Picture::Bones(_) => &BONES,
+            Picture::Video(_) => &VIDEO,
+            _ => &[],
+        };
+        kind.columns.extend(more.iter().map(|(name, value)| (name.to_string(), *value)));
+        if kind.body == Body::Physics {
+            for (name, value) in PHYSICS {
+                kind.columns.push((name.into(), value));
+            }
+            if kind.turns {
+                kind.columns.push((SPIN.into(), 0.0));
+            }
+        }
+        let chasing = chases.last().is_some_and(|c: &(usize, At, String)| c.0 == all.kinds.len());
+        if chasing {
+            if matches!(kind.body, Body::Solid | Body::Platform) {
+                return fail(part.at, "Something solid can not chase. Take out that line, or write: physics");
+            }
+            kind.columns.push(("speed".into(), 100.0));
+        }
+        if kind.light.is_some() && !eye.iter().any(|e| e.0 == "bright") {
+            eye.push(("bright", 1.0));
+        }
+        kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
+        for (at, name, value) in &part.values {
+            let value = constant(*at, value)?;
+            match column_of(&kind, name) {
+                Some(c @ (X | Y | ANGLE)) => kind.columns[c].1 = value,
+                Some(c) if kind.frames.is_some() && MOVING.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
+                Some(c) if kind.body == Body::Physics && PHYSICS.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
+                Some(c) if kind.body == Body::Physics && kind.turns && name == SPIN => kind.columns[c].1 = value,
+                Some(c) if more.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
+                Some(c) if chasing && name == "speed" => kind.columns[c].1 = value,
+                Some(c) if eye.iter().any(|e| e.0 == name) => kind.columns[c].1 = value,
+                Some(Z) => return fail(*at, "To choose what is in front, write: layer 2"),
+                Some(_) => return fail(*at, format!("\"{name}\" is already there")),
+                None => kind.columns.push((name.clone(), value)),
+            }
+        }
+        debug_assert!(kind.columns.len() >= OWN);
+        if !all.levels.is_empty() {
+            // 1 for berries that stay when a level ends.
+            kind.columns.push(("stays always".into(), 0.0));
+        }
+        all.kinds.push(kind);
+    }
+    for (kind, at, names) in ignores {
+        let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+        let mut found = Vec::new();
+        for name in &names {
+            found.extend(if name == "me" { vec![kind] } else { scope.kinds_named(at, name)? });
+        }
+        all.kinds[kind].ignores.extend(found);
+    }
+    for (kind, at, name) in chases {
+        let Some(i) = all.kinds.iter().position(|k| k.name == name) else {
+            let hint = guess(&name, all.kinds.iter().map(|k| k.name.as_str()));
+            return fail(at, format!("There is no berry called \"{name}\"{hint}"));
+        };
+        if i == kind {
+            return fail(at, "A berry can not chase its own kind");
+        }
+        all.kinds[kind].chase = Some(i);
+    }
+    if let Some((at, name)) = camera {
+        let Some(i) = all.kinds.iter().position(|k| k.name == name) else {
+            let hint = guess(&name, all.kinds.iter().map(|k| k.name.as_str()));
+            return fail(at, format!("There is no berry called \"{name}\"{hint}"));
+        };
+        all.game.camera = Some(i);
+        for name in ["camera x", "camera y"] {
+            hidden(&mut all, name.into(), 0.0);
+        }
+    }
+    for (at, name) in saved {
+        let name = if name == "language" { "language now".into() } else { name };
+        if name == "language now" {
+            hidden(&mut all, name.clone(), 0.0);
+        }
+        let Some(i) = all.shared.iter().position(|(n, _)| *n == name) else {
+            let hint = guess(&name, all.shared.iter().map(|s| s.0.as_str()));
+            return fail(at, format!("The game has no value called \"{name}\"{hint}. Only values under \"game\" can be saved"));
+        };
+        if !all.saved.contains(&i) {
+            all.saved.push(i);
+        }
+    }
+
+    for (at, tile) in tiles {
+        if all.tiles.iter().any(|t| t.letter == tile.letter) {
+            return fail(at, format!("There are two tiles with the letter \"{}\"", tile.letter));
+        }
+        let Some(kind) = all.kinds.iter().find(|k| k.name == tile.berry) else {
+            let hint = guess(&tile.berry, all.kinds.iter().map(|k| k.name.as_str()));
+            return fail(at, format!("There is no berry called \"{}\"{hint}", tile.berry));
+        };
+        match (kind.frames, tile.edges) {
+            (Some([4, 4]), true) => {}
+            (_, true) => return fail(at, format!("For edges, {} needs a picture with 4 lines of 4 frames: frames 4 4", kind.name)),
+            (None, _) if tile.frame.is_some() => {
+                return fail(at, format!("{} has only one picture. For more, it needs a line like: frames 4", kind.name));
+            }
+            _ => {}
+        }
+        // The maps look different then.
+        all.start += &format!("{tile:?}\n");
+        all.tiles.push(tile);
+    }
+
+    effects::connect(&mut all, &parts)?;
+
+    // Then what they do. The game goes first, then the levels and the berries from top to bottom.
+    if endless {
+        // Everything knows which part of the world it was made for.
+        all.kinds.iter_mut().for_each(|k| k.columns.push(("area of".into(), 0.0)));
+    }
+    let mut ordered: Vec<&Part> = parts.iter().filter(|p| p.name.is_none()).collect();
+    ordered.extend(parts.iter().filter(|p| p.level));
+    ordered.extend(parts.iter().filter(|p| p.name.is_some() && !p.level && !p.effect));
+    for part in ordered {
+        if part.level {
+            all.start += &format!("{:?}\n{}", part.name, part.start);
+        }
+        let kind = part.name.as_ref().filter(|_| !part.level).map(|n| all.kinds.iter().position(|k| k.name == *n).unwrap());
+        for (at, name, setting) in &part.settings {
+            if let (Some(_), "text" | "label", Setting::Text(text)) = (kind, name.as_str(), setting) {
+                let mut scope =
+                    Scope { all: &mut all, kind, other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+                let (text, values) = scope.text(*at, &pieces(*at, text)?)?;
+                let rays = scope.rays;
+                all.blocks.push(Block {
+                    at: *at,
+                    kind,
+                    happens: Happens::Text,
+                    wide: false,
+                    changes_me: Vec::new(),
+                    changes_other: Vec::new(),
+                    rays,
+                });
+                all.code.push(Code { lines: vec![Do::Write(text, values)], locals: 0 });
+            }
+        }
+        for (at, when, lines) in &part.blocks {
+            let mut scope =
+                Scope { all: &mut all, kind, other: None, locals: Vec::new(), local_count: 0, rays: Vec::new() };
+            let level = part.name.as_ref().filter(|_| part.level);
+            let level = level.and_then(|n| scope.all.levels.iter().position(|l| l == n));
+            let happens = match when {
+                When::Start => level.map_or(Happens::Start, Happens::Level),
+                When::Frame | When::Seconds(_) => Happens::Frame,
+                When::Area(size) => {
+                    if kind.is_some() || part.level {
+                        return fail(*at, "\"every area\" belongs to the game, not to a berry");
+                    }
+                    if scope.all.game.area.replace(*size).is_some() {
+                        return fail(*at, "There can only be one \"every area\"");
+                    }
+                    Happens::Area
+                }
+                When::Touch(name) => {
+                    if kind.is_none() {
+                        return fail(*at, "\"touch\" belongs inside a berry");
+                    }
+                    let other = scope.kind_named(*at, name)?;
+                    scope.other = Some(other);
+                    Happens::Touch(other)
+                }
+            };
+            let code = scope.lines(lines);
+            let mut code = code.map_err(|e| explain(&scope.all.pieces, *at, part.name.as_ref(), e))?;
+            if let When::Seconds(seconds) = when {
+                // A hidden value counts the time. A name with a space can not be typed by a user.
+                let seconds = scope.num(*at, seconds)?;
+                let (get, set): (Num, fn(usize, Num) -> Do) = match kind {
+                    Some(k) => {
+                        let columns = &mut scope.all.kinds[k].columns;
+                        columns.push((format!("timer {} {}", at.file, at.line), 0.0));
+                        (Num::Me(columns.len() - 1), Do::Me)
+                    }
+                    None => {
+                        scope.all.shared.push((format!("timer {} {}", at.file, at.line), 0.0));
+                        (Num::Shared(scope.all.shared.len() - 1), Do::Shared)
+                    }
+                };
+                let slot = match get {
+                    Num::Me(i) | Num::Shared(i) => i,
+                    _ => unreachable!(),
+                };
+                let with = |op, n: Num| Num::Op(op, get.clone().into(), n.into());
+                code.insert(0, set(slot, with(Op::Sub, seconds.clone())));
+                let due = Yes::Compare(Op::MoreEqual, get.clone(), seconds);
+                code = vec![set(slot, with(Op::Add, Num::Dt)), Do::If(due, code, Vec::new())];
+            }
+            let (locals, rays) = (scope.local_count, scope.rays);
+            let (mut mine, mut others) = (Vec::new(), Vec::new());
+            changes(&code, &mut mine, &mut others);
+            let wide = kind.is_some() && !matches!(happens, Happens::Touch(_)) && side_by_side(&code);
+            all.blocks.push(Block { at: *at, kind, happens, wide, changes_me: mine, changes_other: others, rays });
+            all.code.push(Code { lines: code, locals });
+        }
+    }
+    Ok(all)
+}

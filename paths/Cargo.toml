@@ -1,0 +1,7 @@
+[package]
+name = "boltberry-paths"
+version.workspace = true
+edition.workspace = true
+description = "Finds ways on a grid of squares, for one or for thousands."
+
+[dependencies]

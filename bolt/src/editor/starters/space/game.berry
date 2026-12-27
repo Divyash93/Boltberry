@@ -1,0 +1,22 @@
+# Shoot everything that comes down. Arrow keys move, space shoots.
+
+game
+  title "TITLE"
+  size 960 640
+  background 12 14 30
+  save best
+  score = 0
+  best = 0
+
+  start
+    make Ship at 0, -240
+    make Score
+    repeat 60
+      make Star at random(-480, 480), random(-320, 320)
+        speed = random(20, 90)
+
+  every 0.6 seconds
+    # They get faster with every point.
+    if count(Ship) > 0
+      make Rock at random(-440, 440), 360
+        speed = random(120, 200) + score * 2

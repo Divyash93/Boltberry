@@ -1,0 +1,44 @@
+berry Player
+  picture square
+  color 255 205 60
+  size 34 46
+  layer 5
+  physics
+  friction 0
+  speed = 260
+  jump = 700
+
+  every frame
+    seconds += dt
+    vx = 0
+    if key left or key a
+      vx = -speed
+    if key right or key d
+      vx = speed
+    # ground is 1 while it stands on something.
+    if ground and (pressed space or pressed up or pressed w)
+      vy = jump
+      play jump
+    x = clamp(x, -1180, 1180)
+    if y < -400
+      play lose
+      restart level
+
+  touch Coin
+    coins += 1
+    play coin
+    remove other
+
+  touch Slime
+    # From above the slime is gone. From the side you start again.
+    if y > other.y + 18 and vy < 0
+      vy = 450
+      play pop
+      remove other
+    else
+      play lose
+      restart level
+
+  touch Flag
+    play win
+    next level

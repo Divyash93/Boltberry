@@ -1,0 +1,656 @@
+# Boltberry
+
+A very fast 2D game engine written in Rust, with its own fast and simple script language.
+It is built so 3D can be added later.
+
+## Run it
+
+Open a terminal in this folder.
+
+Play Catch, a tiny game written in it. Move with the arrow keys or A and D,
+catch the gold coins and stay away from the red rocks:
+
+    cargo run --release -p bolt -- games/catch
+
+Open the editor to change it, or to make your own game (see "The editor" below):
+
+    cargo run --release -p bolt -- edit
+
+While a game runs, open `games/catch/player.berry`, change a number and save. The game changes at once.
+
+Make one .exe file out of a game, to give to friends. In the editor it is the button "Make a game file (.exe)":
+
+    cargo run --release -p bolt -- export games/catch
+
+Watch 50,000 berries bounce, in 30 lines of script:
+
+    cargo run --release -p bolt -- games/storm
+
+Watch 50,000 moving sprites (close the window to stop):
+
+    cargo run --release -p speedtest -- 50000
+
+Run the full speed test, about 30 seconds (keep the window visible and do not use the computer):
+
+    cargo run --release -p speedtest
+
+The first run takes a few minutes because everything is being built. After that it is quick.
+Extra words: `size=8` makes smaller sprites, `cutout` gives them hard edges.
+
+## Speed so far
+
+Measured 27 December 2026 on an Intel i7-8565U laptop with built-in Intel UHD 620 graphics.
+Window 1280 x 720, sprites 16 x 16 pixels with soft edges, all moving and turning, screen sync off.
+Two full runs. The laptop was also running other programs, so results move up and down.
+
+| Moving sprites | Average FPS, run 1 | Average FPS, run 2 |
+|---:|---:|---:|
+| 10,000 | 656 | 433 |
+| 50,000 | 212 | 148 |
+| 100,000 | 116 | 78 |
+| 250,000 | 40 | 32 |
+| 500,000 | 22 | 18 |
+| 1,000,000 | 12 | 7 |
+
+Most of each frame is spent waiting for the graphics chip to paint pixels, not in our code.
+With tiny 2 pixel sprites, 1,000,000 ran at 61 and 77 FPS in two shorter tests.
+
+This table was measured before berries were added. Berries did not make drawing slower: 4.89 ms per
+frame at 50,000 sprites, 4.86 ms before. Giving every value its own list then made moving 1,000,000
+sprites about 19% faster (4.6 ms instead of 5.7 ms).
+
+Finding every pair of touching berries, same laptop, one CPU core:
+
+| Berries | Touching pairs | Time |
+|---:|---:|---:|
+| 1,000 | 981 | 0.04 ms |
+| 10,000 | 9,961 | 0.6 ms |
+| 50,000 | 49,942 | 2.9 ms |
+| 100,000 | 99,929 | 6.3 ms |
+| 250,000 | 250,824 | 17.9 ms |
+
+A game at 60 FPS has 16.7 ms for each frame. Measure it yourself, about 5 seconds:
+
+    cargo run --release -p boltberry --example touch_speed
+
+Physics, same laptop, one CPU core. This is the usual (middle) time for one frame. The first three
+columns stand in towers of ten. "Wild pile" is balls thrown on one big pile, which is the most work:
+
+| Things that move | Balls | Boxes | Capsules | Balls in a wild pile |
+|---:|---:|---:|---:|---:|
+| 1,000 | 0.3 ms | 0.4 ms | 0.4 ms | 0.8 ms |
+| 10,000 | 4.0 ms | 3.5 ms | 3.6 ms | 9.8 ms |
+| 30,000 | 11.6 ms | 10.7 ms | 8.8 ms | 23.7 ms |
+
+So 10,000 fit into a game at 60 FPS, and 30,000 in a pile do not. When other programs are busy it can
+take twice as long.
+
+Things with `turns` need up to about twice as long: 10,000 boxes in towers 7.7 ms, and in a wild pile
+about 20 ms (measured on a hot laptop).
+
+A whole script game, where every ball also runs its own `every frame` lines (without drawing), takes
+1.3 ms for each frame with 2,000 balls and 9.9 ms with 10,000.
+
+Measure it yourself, about half a minute:
+
+    cargo run --release -p boltberry --example physics_speed
+
+Particles, lights and screen effects, same laptop, window 1280 x 720, screen sync off. This is the
+usual time for one whole frame, middle of four rounds:
+
+| What is shown | Time | FPS |
+|---|---:|---:|
+| An empty window | 1.0 ms | 959 |
+| 100,000 particles, 8 pixels big | 3.1 ms | 320 |
+| 20,000 particles, 24 pixels big | 4.5 ms | 221 |
+| Darkness with 50 lights | 1.2 ms | 868 |
+| Vignette and scanlines | 1.1 ms | 926 |
+| Glow, grey and blocky | 2.4 ms | 415 |
+
+A game that uses none of them is as fast as before.
+
+    cargo run --release -p boltberry --example effect_speed
+
+Not compared with other engines yet.
+
+## The editor
+
+Pick a game or make a new one:
+
+    cargo run --release -p bolt -- edit
+
+Or open one game right away:
+
+    cargo run --release -p bolt -- games/catch edit
+
+The first page is the home page. On the left are New game, Open folder and the folder with your games.
+In the middle you choose how to begin: an empty game, or a small game that works already and that you
+can change. Below are your recent projects with a picture of each game. The search field finds one by
+its name. You can also drop a game's folder into the window. The × on a project only takes it off the
+list. It never deletes the game.
+
+You never have to leave the window. At the top you switch between two pages and play the game:
+
+- **Scene** shows the game. The berries are on the left. Click one, then click where it should be, or
+  drag it there. The right side shows everything about what you chose: name, picture, size, color,
+  text, animation, layer and values like `speed`.
+- **Script** shows the scripts, with colors. While you write, the game is tried again and again. A
+  mistake turns red and says what is wrong. The buttons on the right add ready lines.
+- **Play** starts the game in the same window. Esc comes back.
+
+Good to know:
+
+- **New berry**: the button "Berry" at the bottom left. Or drop a .png file into the window.
+- **Make it do something**: on the right side, one click writes a script for you, like "Move with
+  keys", "Follow ...", "Collect ..." or "Shoot ...". Look at the script afterwards to learn how it works.
+- **This one or every one**: click a berry in the scene, and the green part at the top changes only that
+  one. The rest changes every berry of that kind.
+- **− + ×**: move the mouse over a number to see these. × takes a value away again.
+- **Animations**: choose a picture that has all frames in it, then say how many are side by side.
+- **Body**: on the right side you choose if a berry is solid or has physics, and its shape: round, box
+  or capsule.
+- **Levels**: above the scene you choose which level you see, and make new ones.
+- **Characters with bones**: choose a berry, then "Person that walks" on the right for a ready person
+  that can stand, walk and jump, or "Own bones" to draw your own. "Change bones and moves" opens the
+  page for it. Under **Build** you drag new bones (+ Bone) and put pictures on them. Under **Move** you
+  choose a time below and turn the bones: each change is a key at this time. Drag a bone to turn it,
+  its start to move it, and its end to pull it: the bone before it helps, like in an arm. "End like
+  start" makes an animation that can play again and again. Everything is saved as an `.ost` file. For
+  soft skin, faces and much more, open the same file in
+  [Osteon 2D](https://github.com/Divyash93/Osteon2D/releases/latest). It is free.
+- **Draw**: the button on the right opens a small pixel editor for the picture of a berry, or makes a new
+  picture. It has a pencil, eraser, fill, line, rectangle, colour picker, selecting and a mirror. Below are
+  all frames: add, copy or delete them, and make clips like "run" out of them, with their speed. The onion
+  button shows the frame before. The picture is saved by itself.
+- **Tiles**: the button at the top opens the painter. Choose a berry as a tile, then paint with the
+  brush, a rectangle or fill. One stroke is one step for Ctrl+Z.
+- **Pieces**: what many berries share. Make one at the bottom left, or make one out of a berry on the
+  right side. Then click it in every berry that should use it.
+- **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
+  shader. Screen effects and your own particles are in "Game settings".
+- **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Game settings".
+
+| Do this | And this happens |
+|---|---|
+| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the grid at the top |
+| Drag a box, Ctrl+click, Ctrl+A | Chooses many, or all |
+| Arrow keys | Move by 1, with Shift by 10 |
+| Delete, Ctrl+D | Removes, copies |
+| Ctrl+Z, Ctrl+Y | Undo, and do it again. Works for everything |
+| Mouse wheel, right drag, Home | Closer, look around, back to normal |
+| F5, Esc | Play, back to the editor |
+| F3 | While playing: how fast the game is and all its values, live. Point at a berry to see its values |
+| F6, F7 | While playing: hold the game, and go on by one picture |
+
+Everything the editor does is written into the game's own scripts, and saved by itself. You can edit
+the scripts in another program at the same time: the editor shows your changes. If a change would
+break the game, the editor says why and leaves everything as it was. Berries that code makes, for
+example with `repeat` or `random`, only show when you play.
+
+## The script language
+
+A game is a folder with `.berry` files (older ones that end in `.bolt` work too). This is a whole coin:
+
+    berry Coin
+      picture "coin.png"
+      size 32
+      fall = 200
+
+      every frame
+        y -= fall * dt
+        if y < -360
+          remove me
+
+Everything in a game is a berry: the player, a coin, a rock. The middle of the screen is
+x 0, y 0, and y goes up. Lines that belong together start further to the right.
+
+| Write | What it does |
+|---|---|
+| `game` | Settings (`title "My game"`, `size 960 640`, `background 28 26 38`) and values everyone can use, like `score = 0` |
+| `berry Coin` | A new kind of berry |
+| `picture ball`, `color 255 205 60`, `size 32`, `layer 2` | How it looks, and what is in front. `picture square` works too |
+| `reach 14`, `box 40 60`, `capsule 30 60` | The shape that touches others: a circle, a box or a capsule. See "Walls and physics" |
+| `picture "coin.png"` | Your own picture from the game folder. Leave out `size` to use its real size. `size 48` makes the longer side 48, and `size 60 20` stretches it. `color` tints it |
+| `frames 6` | An animation: the picture has 6 frames side by side. `frames 6 4` has 4 lines of them. Then you can also change `animate = 10` (frames per second), `frame`, `row` (which line) and `flip = 1` (look the other way) |
+| `pixels sharp` | Under `game`: keeps pixel art sharp instead of smooth |
+| `bones "hero.ost"` | A character that moves with bones, made in the editor (see "Characters with bones"), with [Osteon 2D](https://github.com/Divyash93/Osteon2D/releases/latest) (free) or exported as Spine JSON. `animate "walk"` plays an animation again and again, `animate "jump" once` plays it one time and then goes back. `busy` is 1 as long as that takes. `flip = 1` looks the other way, `animate = 2` is twice as fast, and `skin "red"` chooses the clothes |
+| `video "intro.mp4"` | A berry that shows a video, with its sound. `loop = 1` plays it again and again, `playing = 0` stops it for a while, `volume = 0.5` makes it quieter, and `ended` is 1 when it is over |
+| `text "Score {score}"` | A berry that is a text instead of a picture. `{ }` always shows the newest value. `size 32` is its height, and `align left` or `align right` choose which end is at `x` |
+| `speed = 5` | A value that every berry of this kind has. All have `x`, `y` and `angle` (in degrees) |
+| `start` | Runs once, for the game or for each new berry |
+| `every frame`, `every 0.5 seconds` | Runs again and again |
+| `touch Coin` | Runs when this berry touches a Coin. `other` is that coin: `other.speed = 0` |
+| `if`, `else if`, `else`, `repeat 10` | Choices and repeats |
+| `let far = x * 2` | A helper value, only for the lines around it |
+| `make Coin at 100, -50` | Makes a berry at x 100, y -50. Set other values on the lines below: `speed = 5` |
+| `remove me`, `remove other`, `remove all Coin` | Takes berries away |
+| `play coin` | Plays a ready made sound: `coin` `jump` `hit` `shoot` `explode` `pop` `click` `win` `lose` |
+| `play "my.wav"` | Plays your own sound file from the game folder: .wav, .mp3 or .ogg |
+| `play music "song.mp3" volume 0.5`, `stop music` | Music, again and again until you stop it or start another song |
+| `play coin volume 0.5 pitch 1.2` | Quieter and higher |
+| `show "Score {score}"` | Shows text in the window title |
+| `Player.x` | Reads a value of the first Player |
+| `key left`, `pressed space` | Is the key down? Did it go down just now? `mouse` and `rightmouse` are the mouse buttons: `pressed mouse` |
+| `stick.x`, `stick.y`, `stick2.x`, `trigger.left` | Where the sticks and triggers of a gamepad are, from -1 to 1. Its buttons are `key padA`, `padB`, `padX`, `padY`, `padL1`, `padR1`, `padL2`, `padR2`, `padStart`, `padBack`. Its arrows, A and Start also count as the arrow keys, space and enter, so games for the keyboard work at once |
+| `dt`, `time`, `width`, `height` | Seconds since the last frame, seconds since the start, size of the game |
+| `random(1, 6)`, `clamp(x, 0, 9)`, `distance(x1, y1, x2, y2)`, `count(Coin)` | Also `min` `max` `abs` `sign` `sqrt` `floor` `ceil` `round` `sin` `cos` (degrees) |
+| `ray(x, y, x + 200, y, Wall)` | How far it is from the first point to the first Wall on the way to the second point. If nothing is in the way, it is the whole length, here 200. More kinds: `ray(x, y, x + 200, y, Wall, Crate)` |
+| `# words` | A note that the game ignores |
+
+A score on the screen is a berry with a text. Make it once under the game's `start` with `make Score`:
+
+    berry Score
+      text "Score {score}"
+      align left
+      size 36
+      layer 10
+      x = -460
+      y = 290
+
+Pictures are .png files. Save a changed picture while the game runs, and the game shows it at once.
+
+Texts can move and be removed like every berry. See the "+1" in `games/catch/texts.berry`.
+When you change the game's own `start` and save, the game starts again. Other changes keep it going.
+
+### Walls and physics
+
+One word makes a berry solid, and one word lets it fall. This is a small jump and run game:
+
+    game
+      camera Player
+      world 3000 640
+
+      start
+        make Player at 0, 0
+        make Ground at 0, -200
+        make Crate at 120, 0
+
+    berry Player
+      capsule 30 60
+      size 30 60
+      physics
+      friction 0
+
+      every frame
+        vx = 0
+        if key left
+          vx = -250
+        if key right
+          vx = 250
+        if pressed space and ground
+          vy = 500
+          play jump
+
+    berry Ground
+      picture square
+      size 900 40
+      solid
+
+    berry Crate
+      picture square
+      size 40
+      physics
+      bounce 0.2
+      weight 0.5
+
+| Write | What it does |
+|---|---|
+| `solid` | A wall or a floor. Nothing goes through it, and nothing can push it. If the script moves it, it takes along what stands on it |
+| `platform` | Solid only from above, so you can jump through it from below |
+| `physics` | It falls, is pushed by others and stops at walls |
+| `vx`, `vy` | The speed of a berry with physics. Change them to make it run and jump |
+| `ground` | 1 while a berry with physics stands on something, and 0 in the air |
+| `box 40 60` | Touches with a box: 40 wide, 60 high |
+| `capsule 30 60` | A box with round ends. The best shape for a player, because it does not get stuck at edges |
+| `chase Player` | It finds its way to the Player, around everything solid. How fast: `speed = 90`. Seen from above, with physics, also write `gravity 0` |
+| `shape -20 -20, 20 -20, 0 30` | Touches with your own shape. Write its corners one after the other, seen from the middle: x and y |
+| `reach 20` | Touches with a circle that goes 20 out from the middle |
+| `bounce 0.5` | 0 stops when it lands, 1 jumps back as fast as it came |
+| `friction 0.5` | 0 slides like on ice. The smoother one of two decides |
+| `weight 2` | Heavier ones push lighter ones away |
+| `gravity 0.5` | For a berry: falls half as fast, and 0 floats. Under `game`: how strong it is for all, normally `gravity 900` |
+| `turns` | With `physics`: it tips over, rolls and spins. `spin` is how fast, in degrees per second. Without `physics`: its shape turns with `angle` |
+| `ignore Coin` | They do not push each other, but `touch Coin` still works. `ignore me`: all of its own kind |
+| `tie to Hook rope 80` | Ties it to the nearest Hook. They are never more than 80 apart. See "Ropes and hinges" |
+
+Without a shape in the script, a berry with `solid` or `physics` is a box as big as its picture, and
+`picture ball` is a circle. `touch Ground` also works for berries that only stand next to each other.
+
+Without `turns`, a berry with physics stays upright: `angle` turns only its picture. That is right for
+players, and it is faster. Walls and platforms stand like their `angle`, so this is a slope:
+
+      make Ground at 300, -200
+        angle = 20
+
+### Ropes and hinges
+
+A berry with `physics` can be tied to another berry:
+
+    berry Lamp
+      picture ball
+      size 30
+      physics
+      start
+        tie to Hook rope 80
+
+    berry Hook
+      picture ball
+      size 12
+
+| Write | What it does |
+|---|---|
+| `tie to Hook rope 80` | A rope: never more than 80 apart, but closer is fine |
+| `tie to Hook rod 80` | A stiff rod: always 80 apart |
+| `tie to Hook spring 80 strength 2` | A spring: it pulls and pushes until they are 80 apart. More `strength` is stiffer |
+| `tie to Hook hinge` | They hang together at one point and can turn there. Choose the point with `hinge at x, y + 20` |
+| `tie to other rope` | Under `touch`: ties it to what it touches. Without a number, the rope is as long as they are apart now |
+| `untie`, `untie other` | Cuts all its ropes and hinges, or only those to the other one |
+
+Under `make`, the new berry is the one that is tied: `tie to me` ties it to the berry that makes it, and
+`tie to last` to the one that was made before it. This makes a chain:
+
+    start
+      repeat 8
+        make Link at 0, 200
+          tie to last rod 20
+
+If one of two is removed, the rope is gone too. Ropes are not drawn.
+
+### Mouse
+
+    berry Button
+      text "Play"
+      fixed
+
+      every frame
+        if clicked
+          play click
+
+    berry Star
+      every frame
+        x = mouse.x
+        y = mouse.y
+
+| Write | What it does |
+|---|---|
+| `mouse.x`, `mouse.y`, `mouse.wheel` | Where the mouse is in the game, and how far its wheel was turned |
+| `over`, `clicked` | Is the mouse over this berry? Was this berry clicked just now? |
+| `key mouse`, `pressed mouse`, `pressed rightmouse` | The mouse buttons, anywhere |
+
+### Camera
+
+| Write | What it does |
+|---|---|
+| `camera Player` | Under `game`: the camera follows the Player smoothly |
+| `world 3000 640` | Under `game`: how big the world is. The camera shows nothing outside of it |
+| `camera.x`, `camera.y`, `camera.zoom` | Move the camera yourself. `camera.zoom = 2` is twice as close |
+| `fixed` | This berry stays at its place on the screen, like a score |
+
+### Particles, light and screen effects
+
+    game
+      dark 0.8
+      vignette
+
+    berry Lamp
+      light 200 255 180 80
+
+    berry Rocket
+      stream smoke
+
+      touch Lamp
+        burst explosion
+        shake 12
+        remove me
+
+    effect Boom
+      amount 60
+      life 0.4 to 0.9
+      speed 60 to 300
+      size 14 to 2
+      color 255 210 90 to 255 80 20
+      glow
+
+| Write | What it does |
+|---|---|
+| `burst sparks` | Particles where the berry is. Ready made: `sparks` `explosion` `smoke` `fire` `dust` `magic` |
+| `burst sparks 50 at 100, 0 color 255 0 0` | How many, where, and in which colour. `direction 90` lets them fly up |
+| `stream smoke` | This berry leaves smoke behind. `stream = 0` stops it, `stream = 2` makes twice as much |
+| `effect Boom` | Your own particles, for `burst Boom`. Called `effect fire`, it begins as the ready made fire, so you only write what is different |
+| `amount`, `life`, `speed`, `size`, `color` | In an `effect`: how many, seconds, how fast, how big and which colour. `size 14 to 2` is from first to last |
+| `direction`, `spread`, `gravity`, `slow`, `spin`, `glow`, `picture`, `layer`, `fixed` | Also in an `effect`: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up |
+| `light 200` | This berry shines 200 far. `light 200 255 180 80` has a colour, `bright 2` is stronger. Scripts can change `light` and `bright` |
+| `dark 0.8` | Under `game`: how dark it is without a light. `fixed` berries in front of the world stay bright |
+| `glow`, `vignette`, `grey`, `scanlines`, `blocky 4` | Under `game`: bright things shine, dark corners, no colours, lines like an old television, big pixels |
+| `dark = 0.5`, `grey += dt` | All of them are values that every script can change while the game runs |
+| `tint 160 170 255` | Under `game`: the colour of the daylight |
+| `shake 12`, `shake on`, `shake off` | Shakes the camera |
+| `flash 0.2 seconds`, `fade out 1 seconds`, `fade in 1 seconds` | A bright flash, and to black and back. With another colour: `flash color 255 0 0` |
+
+### Your own shaders
+
+A shader works out the colour of every pixel. Write `shader "wave.wgsl"` in a berry, or under `game` for
+the whole screen. This is the whole file:
+
+    fn pixel(in: Pixel) -> vec4<f32> {
+        let wave = sin(in.time * 4.0 + in.uv.y * 12.0) * in.own.x;
+        return picture(in.uv + vec2(wave, 0.0)) * in.color;
+    }
+
+`shader "wave.wgsl" power` also gives it the value `power`, as `in.own.x`. Up to 4 values work. Save the
+file while the game runs, and it changes at once. With a mistake in it the old one stays, and you read
+in which line it is. Everything a shader knows and can use is at the top of `engine/src/shaders.rs`.
+
+You do not have to write anything: "Shader creator" on the right side of the editor makes shaders out of
+blocks that you connect with the mouse. The blocks are kept in the first line of the `.wgsl` file.
+
+### Levels, and saving
+
+    game
+      coins = 0
+      best = 0
+      save best
+
+      start
+        make Score
+
+    level Cave
+      make Player at -300, 0
+      make Door at 300, 0
+
+    level Castle
+      make Player at 0, 100
+
+    berry Player
+      touch Door
+        next level
+
+    berry Door
+      picture square
+
+    berry Score
+      text "Level {level}, best {best}"
+      fixed
+
+| Write | What it does |
+|---|---|
+| `level Cave` | What is in this level. The first level begins by itself |
+| `next level`, `go to Cave`, `restart level` | Changes the level. After the last one comes the first one again |
+| `restart game` | Everything from the beginning. Only saved values stay |
+| `level` | The number of the level, as a value |
+| `save best` | Under `game`: keeps this value when the game is closed. It is in `saved.txt` in the game's folder. Delete that file to begin again |
+
+Berries that the game's own `start` makes stay in every level. All others go when their level ends.
+
+### Menus and pause
+
+    berry Start
+      picture square
+      size 220 50
+      color 70 74 80
+      label "Start"
+      fixed
+      always
+      choice
+      every frame
+        if clicked
+          paused = 0
+          remove me
+
+| Write | What it does |
+|---|---|
+| `label "Start"` | Words on a berry, half as high as it is. `{ }` works in it too |
+| `choice` | It can be chosen with the arrow keys, a gamepad or the mouse. `chosen` is 1 then, and `clicked` also works with Space, Enter and the A button |
+| `paused = 1` | Everything stops, until `paused = 0`. The `game` part goes on |
+| `always` | This berry goes on in a pause, like a menu |
+| `fixed top left` | Like `fixed`, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle |
+
+### Smooth moves, animations and states
+
+| Write | What it does |
+|---|---|
+| `glide y to 100 in 0.5` | Moves a value of this berry there in half a second. At the end, write `straight`, `bounce` or `spring` for another way. It works with every value, also `angle` |
+| `clip "run" 4 to 9 speed 12` | An animation out of the frames 4 to 9, counted from 0 through all lines of the picture. `4 4 5` shows frame 4 longer |
+| `animate "run"`, `animate "jump" once` | Plays a clip, or an animation of `bones`. The first clip plays by itself. `busy` is 1 while something plays once |
+| `states idle run jump` | Names for what a berry is doing: `state = run`, `if state == jump`. `lasted` is how many seconds it is in this state |
+| `play coin here` | The sound comes from the place of the berry: from the left or right, and quieter far away |
+
+### Endless worlds
+
+    game
+      camera Player
+      every area 800 600
+        repeat 5
+          make Tree at area.x + random(-400, 400), area.y + random(-300, 300)
+      start
+        make Player
+
+    berry Player
+      every frame
+        if key right
+          x += 300 * dt
+
+    berry Tree
+      size 60
+
+`every area` runs once for each part of the world that the camera comes near to. `area.x` and `area.y` are its
+middle. What is far away is taken away again, so the game stays fast however far you go. When you come back,
+the same things are there again, also a coin that was already collected.
+
+### Other languages
+
+    language German
+      "Points: {points}" = "Punkte: {points}"
+      "Start" = "Los"
+
+Write the words as they are in the game, and then the new ones. `language = German` changes all texts at once,
+and `language = 0` goes back. Words that are missing stay as they are. `save language` under `game` remembers it.
+
+### Tile maps, and pieces
+
+    game
+      tile "#" Ground
+      tile "o" Coin
+
+    level Cave
+      map 32 at -160, 0
+        ".o..o."
+        "##..##"
+        "######"
+
+    piece Item
+      size 32
+      worth = 1
+
+    berry Ground
+      picture square
+      size 32
+      solid
+
+    berry Coin
+      use Item
+      worth = 5
+
+    berry Gem
+      use Item
+
+    berry Player
+      points = 0
+      touch Item
+        points += other.worth
+        remove other
+
+| Write | What it does |
+|---|---|
+| `tile "#" Ground` | Under `game`: in every map, the letter # is a Ground |
+| `tile "#" Ground 3` | It always shows frame 3 of its picture, counted from 0. `3 1` is frame 3 in line 1 |
+| `tile "#" Ground edges` | The picture is chosen by the tiles next to it. It needs `frames 4 4`: left end, middle, right end, alone, and the same from top to bottom |
+| `map 32 at -160, 0` | In a level or a `start`: a map with squares of 32. The place is its top left corner. Each line below is one row of tiles, and `.` is empty |
+| `piece Item` | Settings, values and blocks that many berries share. It is not a berry itself |
+| `use Item` | This berry gets everything from the piece. What the berry says itself counts more |
+| `touch Item`, `count(Item)`, `remove all Item` | Means every berry that uses this piece |
+
+Every tile is a normal berry, so it can be solid, be touched and be removed. A map with 100,000 tiles is
+ready in about 0.02 seconds, or 0.04 when they are solid. While playing, tiles that do nothing cost
+almost no time in the game itself: 0.0001 ms for each frame, and 0.25 ms when they are solid and a
+player with physics touches them. Drawing them comes on top.
+
+Look for mistakes without playing, and see how each part runs:
+
+    cargo run --release -p bolt -- games/catch check
+
+### Why it is fast
+
+Scripts are turned into real machine code when the game starts, in about 1.4 ms for a small script.
+When berries only change themselves, 4 of them are updated at the same time. Nobody has to ask for it.
+
+Milliseconds to update all berries once, on one CPU core, against the same work written by hand in Rust:
+
+| Work | Berries | Script | Rust |
+|---|---:|---:|---:|
+| Fall, remove at the bottom | 50,000 | 0.02 | 0.04 |
+| Fall, remove at the bottom | 1,000,000 | 0.44 | 0.74 |
+| Move and bounce off walls | 50,000 | 0.07 | 0.07 |
+| Move and bounce off walls | 1,000,000 | 1.66 | 1.88 |
+| Turn and move with sin and cos | 50,000 | 0.19 | 0.98 |
+| Turn and move with sin and cos | 1,000,000 | 3.48 | 16.65 |
+
+With only 1,000 berries, Rust won the first two (0.0009 against 0.0014 ms, and 0.0014 against 0.0015 ms).
+Rust was built with its normal release settings. Its sin and cos are more exact than those of the script, which
+is part of why they are slower. Run the race yourself, about 15 seconds:
+
+    cargo run --release -p boltberry-script --example race
+
+Parts that make berries, use `random`, change shared values like `score`, or react to touch run one
+berry at a time. That is still machine code. Not compared with other script languages yet.
+
+### Not there yet
+
+What professional 2D engines have and Boltberry does not have yet:
+
+- **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
+  tremble a little.
+- **Worlds**: layers that move slower far away.
+- **Looks**: shadows, shaders for texts.
+  See-through kinds are layered as a whole, so a player can not yet be behind one tree and in front
+  of another.
+- **Playing**: touch screens, games for several players over the internet.
+- **Making games**: games for phones, the web, Mac and Linux.
+- **Speed**: scripts and physics use one CPU core.
+- **3D** comes after 2D is complete.
+
+## What is where
+
+- `games/` has games written in Boltberry script. Start with `games/catch/`.
+- `script/` is the script language: it reads scripts and turns them into machine code.
+- `bolt/` plays games, updates them while you edit, and has the editor.
+- `engine/` is the engine: window, keyboard, mouse, camera, berries, touching, physics, drawing, text and sound.
+- `catch/` is the coin game written directly in Rust, to compare.
+- `speedtest/` is the speed test. `cargo run --release -p boltberry --example effect_speed` measures
+  particles, lights and screen effects.
+
+## Thanks
+
+Text is written in DejaVu Sans Bold, and scripts in the editor in DejaVu Sans Mono, two free fonts
+(https://dejavu-fonts.github.io, see its License page).
+On Windows the editor uses the fonts that Windows has: Segoe UI and Consolas.

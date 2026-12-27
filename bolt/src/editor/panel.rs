@@ -1,0 +1,1049 @@
+//! The right side: everything that can be changed about a berry or the game.
+
+use super::body::Form;
+use super::ready;
+use super::*;
+use boltberry_script::{Align as Side, Body, KindInfo};
+
+#[path = "effects_part.rs"]
+pub(super) mod effects_part;
+
+pub(super) const ROW: f32 = 19.0;
+const LABEL: f32 = 60.0;
+pub(super) const FAR: f32 = 4.0;
+/// The free program of the same makers for characters with bones.
+pub(super) const OSTEON: &str = "https://github.com/Divyash93/Osteon2D/releases/latest";
+
+/// Goes down line by line.
+pub(super) struct Flow {
+    pub x: f32,
+    pub y: f32,
+    pub wide: f32,
+}
+
+impl Flow {
+    pub fn row(&mut self, high: f32) -> Rect {
+        let r = Rect::new(self.x, self.y, self.wide, high);
+        self.y += high + FAR;
+        r
+    }
+
+    /// A name on the left, and the place next to it.
+    pub fn named(&mut self, ui: &mut Ui, name: &str) -> Rect {
+        self.with_cross(ui, name, false).0
+    }
+
+    /// The same. If `cross` is true, a × shows up next to the name under the mouse. The second
+    /// answer says if it was pressed.
+    fn with_cross(&mut self, ui: &mut Ui, name: &str, cross: bool) -> (Rect, bool) {
+        const CROSS: f32 = 13.0;
+        let r = self.row(ROW);
+        let shows = cross && ui.over(r);
+        let text = ui.fit(name, SMALL, LABEL - if shows { CROSS + 6.0 } else { 6.0 });
+        ui.text(&text, r.at.x, r.middle().y, SMALL, DIM, Align::Left);
+        let button = Rect::new(r.at.x + LABEL - CROSS - 4.0, r.at.y + 3.0, CROSS, r.size.y - 6.0);
+        let pressed = shows && ui.sign_button(button, Some(Sign::Cross), "", Style::Ghost);
+        (Rect::new(r.at.x + LABEL, r.at.y, r.size.x - LABEL, r.size.y), pressed)
+    }
+
+    /// The first line of a part.
+    pub fn head(&mut self, ui: &mut Ui, name: &str, color: Color) {
+        let r = self.row(16.0);
+        let text = ui.fit(name, 12.0, self.wide);
+        ui.strong(&text, r.at.x, r.middle().y, 12.0, color, Align::Left);
+    }
+
+    /// Between two parts.
+    pub fn line(&mut self, ui: &mut Ui) {
+        self.y += 7.0;
+        ui.rect(Rect::new(self.x - 12.0, self.y, self.wide + 24.0, 1.0), LINE);
+        self.y += 7.0;
+    }
+
+    pub fn title(&mut self, ui: &mut Ui, sign: Sign, name: &str) {
+        self.line(ui);
+        let r = self.row(15.0);
+        ui.sign(sign, r.at.x + 6.0, r.middle().y, false, DIM);
+        ui.strong(name, r.at.x + 18.0, r.middle().y, SMALL, TEXT, Align::Left);
+    }
+
+    pub fn note(&mut self, ui: &mut Ui, text: &str) {
+        self.y += ui.lines(text, self.x, self.y, TINY, self.wide, FAINT) + FAR;
+    }
+}
+
+/// Splits off a button on the right.
+fn with_button(r: Rect, wide: f32) -> (Rect, Rect) {
+    (
+        Rect::new(r.at.x, r.at.y, r.size.x - wide - 5.0, r.size.y),
+        Rect::new(r.end().x - wide, r.at.y, wide, r.size.y),
+    )
+}
+
+/// Places for buttons side by side. Longer words get more space.
+pub(super) fn share(ui: &Ui, r: Rect, words: &[&str]) -> Vec<Rect> {
+    const GAP: f32 = 4.0;
+    let wide: Vec<f32> = words.iter().map(|w| ui.width(w, SMALL)).collect();
+    let more = (r.size.x - GAP * (words.len() - 1) as f32 - wide.iter().sum::<f32>()) / words.len() as f32;
+    let mut x = r.at.x;
+    let one = |w: &f32| {
+        let place = Rect::new(x, r.at.y, w + more, r.size.y);
+        x += w + more + GAP;
+        place
+    };
+    wide.iter().map(one).collect()
+}
+
+/// Colours that go well together.
+pub(super) const COLORS: [[u8; 3]; 16] = [
+    [255, 255, 255], [170, 170, 185], [90, 92, 110], [30, 30, 40], [255, 90, 90], [255, 150, 70], [255, 205, 60], [190, 225, 80],
+    [90, 210, 120], [70, 210, 200], [90, 180, 255], [100, 120, 255], [170, 110, 255], [240, 110, 220], [255, 160, 190], [160, 110, 75],
+];
+
+fn numbers(setting: Option<&str>) -> Vec<f32> {
+    setting.unwrap_or("").split([' ', ',']).filter_map(|n| n.trim().parse().ok()).collect()
+}
+
+fn inside_quotes(setting: Option<&str>) -> &str {
+    setting.unwrap_or("").trim().trim_matches('"')
+}
+
+/// Values that every berry with physics has. They are shown in one line, or not at all.
+const PHYSICS: [&str; 3] = ["vx", "vy", "ground"];
+
+/// With what a berry touches, as its script says it.
+fn form_of(kind: &KindInfo) -> Form {
+    let two = kind.half.unwrap_or_default().map(|h| h * 2.0);
+    match (kind.box_given, kind.capsule, kind.reach_given) {
+        _ if !kind.corners.is_empty() => Form::Free,
+        (true, true, _) => Form::Capsule(two),
+        (true, false, _) => Form::Box(two),
+        (_, _, true) => Form::Circle(kind.reach),
+        _ => Form::Auto,
+    }
+}
+
+/// How much one click on + changes a value.
+fn step_of(value: f32) -> f32 {
+    if value.abs() >= 100.0 { 10.0 } else { 1.0 }
+}
+
+impl Editor {
+    pub(super) fn panel(&mut self) {
+        let size = self.ui.size;
+        let r = Rect::new(size.x - PANEL_WIDE, TOP, PANEL_WIDE, size.y - TOP - BAR);
+        self.ui.rect(r, PANEL);
+        self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
+        let down = self.ui.scroll("panel", r, self.panel_high);
+        self.ui.only_in(r);
+        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: PANEL_WIDE - 24.0 };
+        let top = f.y;
+        let part = self.outline.iter().find(|p| p.1.name == self.about && !p.1.effect).cloned();
+        let kind = self.about.as_ref().and_then(|n| self.program().kinds.iter().find(|k| k.name == *n).or(self.piece(n))).cloned();
+        match (part, kind) {
+            _ if self.broken.is_some() => f.note(&mut self.ui, "The script has a mistake. Correct it first, then you can go on here."),
+            _ if self.painter.on => self.painter_panel(&mut f),
+            (Some((path, part)), Some(kind)) => {
+                self.selected_part(&mut f, &kind);
+                self.berry_part(&mut f, path, &part, &kind);
+            }
+            (part, None) if self.about.is_none() => self.game_part(&mut f, part),
+            _ => {}
+        }
+        self.panel_high = f.y - top + 24.0;
+        self.ui.free();
+    }
+
+    /// The berries that are chosen in the scene.
+    fn selected_part(&mut self, f: &mut Flow, kind: &KindInfo) {
+        let count = self.selected.len();
+        if count == 0 {
+            return;
+        }
+        let title = if count == 1 { format!("This {}", kind.name) } else { format!("{count} berries") };
+        f.head(&mut self.ui, &title, LEMON);
+        if let [i] = self.selected[..] {
+            let values = self.shown[i].values.clone();
+            let set = self.scene.placed[i].values.clone();
+            let place = f.named(&mut self.ui, "Place");
+            for (half, (name, column)) in [("x", X), ("y", Y)].into_iter().enumerate() {
+                let r = place.column(half, 2);
+                if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], 1.0, false) {
+                    let (mut x, mut y) = (values[X], values[Y]);
+                    *if column == X { &mut x } else { &mut y } = new;
+                    self.later(move |e, g| {
+                        e.apply(g, "place", "Moved", false, |d| d.shift(&[(i, x, y)]));
+                    });
+                }
+            }
+            // Hidden values, like the time of an `every 1 seconds`, have a space in the name.
+            let own = kind.columns.iter().enumerate().filter(|(c, (name, _))| {
+                let physics = kind.body == Body::Physics && PHYSICS.contains(&name.as_str());
+                *c >= ANGLE && !name.contains(' ') && !physics
+            });
+            for (column, (name, _)) in own {
+                let given = set.iter().any(|v| v.0 == *name);
+                let (r, back) = f.with_cross(&mut self.ui, name, given);
+                if back {
+                    let name = name.clone();
+                    self.later(move |e, g| {
+                        let message = format!("{name} is like in all others again");
+                        e.apply(g, "", &message, false, |d| d.own_value(i, &name, None));
+                    });
+                }
+                let step = if column == ANGLE { 5.0 } else { step_of(values[column]) };
+                if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], step, !given) {
+                    let name = name.clone();
+                    self.later(move |e, g| {
+                        let message = format!("Only this one: {name} = {}", number_text(new));
+                        e.apply(g, &format!("this {name}"), &message, false, |d| d.own_value(i, &name, Some(new)));
+                    });
+                }
+            }
+        }
+        if let ([i], Body::Physics) = (&self.selected[..], kind.body) {
+            self.first_speed(f, *i, kind);
+        }
+        let r = f.row(ROW);
+        if self.ui.sign_button(r.column(0, 2), Some(Sign::Copy), "Copy", Style::Plain) {
+            self.later(|e, g| e.copy_selected(g));
+        }
+        if self.ui.sign_button(r.column(1, 2), Some(Sign::Trash), "Remove", Style::Plain) {
+            self.later(|e, g| e.remove_selected(g));
+        }
+        f.y += 7.0;
+        self.ui.rect(Rect::new(f.x - 12.0, f.y, f.wide + 24.0, 1.0), LINE);
+        f.y += 7.0;
+    }
+
+    /// How fast this one moves at the start.
+    fn first_speed(&mut self, f: &mut Flow, i: usize, kind: &KindInfo) {
+        let given = |name: &str| self.scene.placed[i].values.iter().any(|v| v.0 == name);
+        let any = given("vx") || given("vy");
+        let (r, back) = f.with_cross(&mut self.ui, "vx, vy", any);
+        if back {
+            self.later(move |e, g| {
+                let make = |d: &mut Draft| d.own_value(i, "vx", None).and_then(|_| d.own_value(i, "vy", None));
+                e.apply(g, "", "It starts like all others again", false, make);
+            });
+        }
+        for (half, name) in ["vx", "vy"].into_iter().enumerate() {
+            let Some(column) = kind.columns.iter().position(|c| c.0 == name) else { continue };
+            let value = self.shown[i].values[column];
+            if let Some(new) = self.ui.number(&format!("this {name}"), r.column(half, 2), value, 10.0, !any) {
+                self.later(move |e, g| {
+                    let message = format!("Only this one starts with {name} = {}", number_text(new));
+                    e.apply(g, &format!("this {name}"), &message, false, |d| d.own_value(i, name, Some(new)));
+                });
+            }
+        }
+        if self.ui.over(r) {
+            self.hint = "Its speed at the start: to the right, and up".into();
+        }
+    }
+
+    /// Changes one setting of a berry, or of the game.
+    fn set(&mut self, part: Option<&str>, name: &'static str, to: Option<String>) {
+        let part = part.map(String::from);
+        let message = match &to {
+            Some(to) => format!("{name} {to}"),
+            None => format!("{name} is automatic again"),
+        };
+        let group = format!("{} {name}", part.as_deref().unwrap_or("game"));
+        self.change(&group, message, move |d| d.put(part.as_deref(), name, to.as_deref()));
+    }
+
+    fn berry_part(&mut self, f: &mut Flow, path: PathBuf, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
+        let of = |what: &str| format!("{name} {what}");
+        let head = if part.piece { format!("Piece {name}") } else { format!("Every {name}") };
+        f.head(&mut self.ui, &head, TEXT);
+        let r = f.named(&mut self.ui, "Name");
+        if let Some(typed) = self.ui.field(&of("name"), r, &name, false)
+            && typed.done
+            && typed.text.trim() != name
+        {
+            let (old, new) = (name.clone(), typed.text.trim().to_string());
+            self.later(move |e, g| {
+                let message = format!("{old} is called {new} now, in all scripts");
+                let about = e.about.take();
+                if e.apply(g, "", &message, true, |d| d.rename_berry(&old, &new)) {
+                    e.about = Some(new);
+                } else {
+                    e.about = about;
+                }
+            });
+        }
+
+        if part.piece {
+            let users = self.outline.iter().filter(|p| p.1.uses().contains(&name.as_str())).filter_map(|p| p.1.name.as_deref());
+            let users: Vec<&str> = users.collect();
+            let words = if users.is_empty() { "No berry uses it yet.".into() } else { format!("Used by {}.", users.join(", ")) };
+            f.note(&mut self.ui, &words);
+        }
+        self.pieces_part(f, part);
+        self.looks_part(f, part, kind);
+        self.body_part(f, part, kind);
+        self.berry_eye_part(f, part, kind);
+
+        f.title(&mut self.ui, Sign::Values, "Values");
+        self.values_part(f, Some(&name), part);
+
+        f.title(&mut self.ui, Sign::Bolt, "Make it do something");
+        match self.asking {
+            None => {
+                let start = f.y;
+                let levels = !self.program().levels.is_empty();
+                // A piece can not be made, only a berry.
+                let all = ready::all(levels).into_iter().filter(|r| !part.piece || r.1.game.is_empty());
+                for (place, (i, ready)) in all.enumerate() {
+                    let line = Rect::new(f.x, start + (place / 2) as f32 * (ROW + FAR), f.wide, ROW);
+                    let r = line.column(place % 2, 2);
+                    f.y = line.end().y + FAR;
+                    if self.ui.sign_button(r, Some(ready.sign), ready.name, Style::Plain) {
+                        let berry = name.clone();
+                        self.later(move |e, g| {
+                            if ready.asks {
+                                e.asking = Some(i);
+                            } else {
+                                e.add_ready(g, &berry, i, "");
+                            }
+                        });
+                    }
+                    if self.ui.over(r) {
+                        self.hint = ready.help.into();
+                    }
+                }
+            }
+            Some(i) => {
+                let ready = ready_at(i);
+                f.note(&mut self.ui, &format!("{} Which berry?", ready.name));
+                let mut others: Vec<String> = self.program().kinds.iter().filter(|k| k.text.is_none()).map(|k| k.name.clone()).collect();
+                if ready.lines.starts_with("touch") {
+                    // Touching a piece means every berry that uses it.
+                    others.extend(self.pieces.iter().map(|p| p.name.clone()));
+                }
+                for other in others.into_iter().filter(|o| *o != name) {
+                    if self.ui.button(f.row(ROW), &other, Style::Plain) {
+                        let berry = name.clone();
+                        self.later(move |e, g| e.add_ready(g, &berry, i, &other));
+                    }
+                }
+                if self.ui.sign_button(f.row(ROW), Some(Sign::Back), "Back", Style::Plain) {
+                    self.asking = None;
+                }
+            }
+        }
+
+        f.title(&mut self.ui, Sign::More, "More");
+        let r = f.row(ROW);
+        let line = part.lines[0];
+        if self.ui.sign_button(r.column(0, 2), Some(Sign::Code), "Open script", Style::Plain) {
+            self.later(move |e, _| e.open_script(path, line));
+        }
+        let berry = name.clone();
+        if self.ui.sign_button(r.column(1, 2), Some(Sign::Copy), "Copy", Style::Plain) {
+            self.later(move |e, g| {
+                let mut new = String::new();
+                let done = e.apply(g, "", "", true, |d| {
+                    new = d.free_name(&berry);
+                    d.copy_berry(&berry, &new)
+                });
+                if done {
+                    e.message = format!("{new} is a copy of {berry}");
+                    (e.about, e.brush, e.selected) = (Some(new), None, Vec::new());
+                }
+            });
+        }
+        let (berry, piece) = (name.clone(), part.piece);
+        if self.ui.sign_button(f.row(ROW), Some(Sign::Trash), &format!("Delete {name}"), Style::Plain) {
+            self.later(move |e, g| {
+                let message = format!("{berry} is gone. Ctrl+Z brings it back");
+                let before = (e.about.take(), std::mem::take(&mut e.selected), e.brush.take());
+                if !e.apply(g, "", &message, true, |d| if piece { d.delete_piece(&berry) } else { d.delete_berry(&berry) }) {
+                    (e.about, e.selected, e.brush) = before;
+                }
+            });
+        }
+    }
+
+    fn add_ready(&mut self, engine: &mut Engine, berry: &str, i: usize, other: &str) {
+        let ready = ready_at(i);
+        self.asking = None;
+        let size = self.looks_big(berry);
+        let name = ready.name.replace("...", other);
+        let message = format!("{berry}: {name}. See its script for how it works, or change it there");
+        self.apply(engine, "", &message, true, |d| d.give(berry, ready, other, size));
+    }
+
+    /// Characters with bones, and videos.
+    fn moving_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let files: Vec<String> = self.media.iter().filter(|m| matches!(home::kind_of(m), Media::Bones | Media::Video)).cloned().collect();
+        for file in files {
+            let which = if home::kind_of(&file) == Media::Bones { "bones" } else { "video" };
+            let mine = part.setting(which).is_some_and(|s| s.trim_matches('"') == file);
+            let r = f.row(ROW);
+            let sign = if which == "bones" { Sign::Bones } else { Sign::Video };
+            if self.ui.sign_button(r, Some(sign), &file, if mine { Style::On } else { Style::Plain }) && !mine {
+                let berry = kind.name.clone();
+                self.change("", format!("{berry}: {file}"), move |d| d.moving(&berry, which, &file));
+            }
+        }
+        if let boltberry_script::Picture::Bones(i) = kind.picture
+            && let Some(puppet) = self.play.pictures.puppets.get(i)
+        {
+            let names: Vec<_> = puppet.rig.skeleton.animation_names().collect();
+            let skins: Vec<String> = puppet.rig.skeleton.skin_names().map(str::to_string).collect();
+            if let Some(first) = names.first() {
+                let text = format!("In the script: animate \"{first}\", or animate \"{first}\" once. It can: {}", names.join(", "));
+                f.note(&mut self.ui, &text);
+            }
+            if skins.len() > 1 {
+                f.note(&mut self.ui, "Skin");
+                for skin in skins {
+                    let mine = kind.skin.as_ref() == Some(&skin);
+                    let r = f.row(ROW);
+                    if self.ui.button(r, &skin, if mine { Style::On } else { Style::Plain }) {
+                        let berry = kind.name.clone();
+                        let to = (!mine).then(|| format!("\"{skin}\""));
+                        self.change("", format!("{berry}: {skin}"), move |d| d.put(Some(&berry), "skin", to.as_deref()));
+                    }
+                }
+            }
+            let file = inside_quotes(part.setting("bones")).to_string();
+            let r = f.row(ROW);
+            if self.ui.sign_button(r, Some(Sign::Bones), "Change bones and moves", Style::Main) {
+                self.later(move |e, _| e.open_rig(&file));
+            }
+            let r = f.row(ROW);
+            if self.ui.sign_button(r, Some(Sign::Bones), "Better animations: Osteon 2D", Style::Plain) {
+                home::show_page(OSTEON);
+            }
+        } else if !part.piece {
+            let r = f.row(ROW);
+            let places = share(&self.ui, r, &["Person that walks", "Own bones"]);
+            let help = ["A ready person with bones: it can stand, walk and jump. Change everything as you like", "A new character. You draw its bones and put your pictures on them"];
+            for (i, (name, r)) in ["Person that walks", "Own bones"].into_iter().zip(places).enumerate() {
+                if self.ui.over(r) {
+                    self.hint = help[i].into();
+                }
+                if self.ui.button(r, name, Style::Plain) {
+                    let berry = kind.name.clone();
+                    self.later(move |e, g| e.new_rig(g, &berry, i == 0));
+                }
+            }
+        }
+    }
+
+    fn looks_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
+        let of = |what: &str| format!("{name} {what}");
+        let is_text = kind.text.is_some();
+        f.title(&mut self.ui, Sign::Eye, "Looks");
+
+        // Ball, square, text, and all pictures in the folder.
+        const CELL: f32 = 33.2;
+        let now = part.setting("picture").unwrap_or("ball").to_string();
+        let moves = part.setting("bones").or(part.setting("video")).is_some();
+        let full = [0, 0, u16::MAX, u16::MAX];
+        let (ball, square) = (self.play.pictures.ball, self.play.pictures.square);
+        let simple = |texture| Some(Icon { texture, uv: full, size: Vec2::ONE });
+        let mut choices = vec![("ball".to_string(), simple(ball)), ("square".into(), simple(square)), ("text".into(), None)];
+        for file in &self.media {
+            if let Some(Thumb { icon: Some(icon), .. }) = self.thumbs.get(file) {
+                choices.push((format!("\"{file}\""), Some(*icon)));
+            }
+        }
+        let across = (f.wide / CELL) as usize;
+        let start = f.y;
+        for (i, (to, icon)) in choices.iter().enumerate() {
+            let r = Rect::new(f.x + (i % across) as f32 * CELL, start + (i / across) as f32 * CELL, CELL - 5.0, CELL - 5.0);
+            let mine = if is_text { to == "text" } else { *to == now && !moves };
+            let over = self.ui.over(r);
+            self.ui.framed(r, if mine { LEMON_DEEP } else { DEEP }, if mine { LEMON } else if over { LIT } else { LINE });
+            match icon {
+                Some(icon) => self.ui.icon(r.shrink(5.0), *icon, [255; 4]),
+                None => self.ui.text("Aa", r.middle().x, r.middle().y, 12.0, TEXT, Align::Center),
+            }
+            if over {
+                self.hint = to.trim_matches('"').into();
+            }
+            if self.ui.pressed(r) && !mine {
+                let (berry, to, size) = (name.clone(), to.clone(), self.looks_big(&name));
+                self.change("", format!("{berry}: {to}"), move |d| match to.as_str() {
+                    "text" => d.text(&berry, "Hello").and_then(|_| d.fit_text(&berry, size)),
+                    _ => d.picture(&berry, &to),
+                });
+            }
+        }
+        f.y = start + choices.len().div_ceil(across) as f32 * CELL + 4.0;
+        // Characters and videos would be lost.
+        if !is_text && !matches!(kind.picture, boltberry_script::Picture::Bones(_) | boltberry_script::Picture::Video(_)) {
+            self.draw_button(f, kind);
+        }
+        self.moving_part(f, part, kind);
+        if !is_text && now.starts_with('"') {
+            let [across, down] = kind.frames.unwrap_or([1, 1]);
+            let r = f.named(&mut self.ui, "Frames");
+            for (i, value) in [across, down].into_iter().enumerate() {
+                let new = self.ui.number(&of(&format!("frames {i}")), r.column(i, 2), value as f32, 1.0, kind.frames.is_none());
+                if let Some(new) = new {
+                    let mut count = [across, down];
+                    count[i] = new.round().clamp(1.0, 1000.0) as u32;
+                    let to = match count {
+                        [1, 1] => None,
+                        [a, 1] => Some(a.to_string()),
+                        [a, b] => Some(format!("{a} {b}")),
+                    };
+                    self.set(Some(&name), "frames", to);
+                }
+            }
+            if kind.frames.is_some() {
+                let speed = kind.columns.iter().find(|c| c.0 == "animate").map_or(10.0, |c| c.1);
+                let r = f.named(&mut self.ui, "Speed");
+                if let Some(new) = self.ui.number(&of("animate"), r, speed, 1.0, false) {
+                    let berry = name.clone();
+                    let message = format!("{} frames each second", number_text(new));
+                    self.change(&of("animate"), message, move |d| d.value(Some(&berry), "animate", Some(new)));
+                }
+            } else {
+                f.note(&mut self.ui, "For an animation: how many frames are side by side, and how many lines of them.");
+            }
+        }
+        if kind.text.is_none() && !part.piece {
+            let r = f.named(&mut self.ui, "Label");
+            let words = inside_quotes(part.setting("label")).to_string();
+            if self.ui.over(r) {
+                self.hint = "Words on this berry, like on a button. { } shows a value, like {score}".into();
+            }
+            if let Some(typed) = self.ui.field(&of("label"), r, &words, false)
+                && typed.text != words
+            {
+                if typed.text.contains('"') {
+                    self.message = "A label can not have a \" inside".into();
+                } else {
+                    self.set(Some(&name), "label", (!typed.text.is_empty()).then(|| format!("\"{}\"", typed.text)));
+                }
+            }
+        }
+        if let Some(align) = kind.text {
+            let r = f.named(&mut self.ui, "Text");
+            let words = inside_quotes(part.setting("text")).to_string();
+            if let Some(typed) = self.ui.field(&of("text"), r, &words, false)
+                && typed.text != words
+            {
+                let berry = name.clone();
+                self.change(&of("text"), "{ } shows a value, like {score}".into(), move |d| d.text(&berry, &typed.text));
+            }
+            let r = f.named(&mut self.ui, "Align");
+            for (i, (to, side)) in [("left", Side::Left), ("center", Side::Center), ("right", Side::Right)].into_iter().enumerate() {
+                let style = if align == side { Style::On } else { Style::Plain };
+                if self.ui.button(r.column(i, 3), to, style) && align != side {
+                    self.set(Some(&name), "align", (side != Side::Center).then(|| to.into()));
+                }
+            }
+        }
+
+        // Size.
+        let given = numbers(part.setting("size"));
+        let shown = kind.size.map(|s| s.round());
+        let (mut r, back) = f.with_cross(&mut self.ui, "Size", !given.is_empty());
+        if !is_text {
+            let (field, button) = with_button(r, 48.0);
+            r = field;
+            let two = given.len() == 2;
+            if self.ui.button(button, "Stretch", if two { Style::On } else { Style::Plain }) {
+                let to = if two { number_text(shown[0].max(shown[1])) } else { format!("{} {}", shown[0], shown[1]) };
+                self.set(Some(&name), "size", Some(to));
+            }
+        }
+        if let [w, h] = given[..] {
+            for (i, value) in [w, h].into_iter().enumerate() {
+                if let Some(new) = self.ui.number(&of(&format!("size {i}")), r.column(i, 2), value, 1.0, false) {
+                    let mut size = [w, h];
+                    size[i] = new;
+                    self.set(Some(&name), "size", Some(format!("{} {}", number_text(size[0]), number_text(size[1]))));
+                }
+            }
+        } else {
+            let value = given.first().copied().unwrap_or(shown[0].max(shown[1]));
+            if let Some(new) = self.ui.number(&of("size"), r, value, 1.0, given.is_empty()) {
+                self.set(Some(&name), "size", Some(number_text(new)));
+            }
+        }
+        if back {
+            self.set(Some(&name), "size", None);
+        }
+        self.colors(f, Some(&name), kind.color);
+        self.one_number(f, Some(part), "Layer", "layer", kind.layer, 1.0, [f32::MIN, f32::MAX]);
+    }
+
+    /// A setting that is one number. It is dim while the script does not say it.
+    fn one_number(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &'static str, value: f32, step: f32, [low, high]: [f32; 2]) {
+        let berry = part.and_then(|p| p.name.clone());
+        let given = part.is_some_and(|p| p.setting(setting).is_some());
+        let (r, back) = f.with_cross(&mut self.ui, label, given);
+        if back {
+            self.set(berry.as_deref(), setting, None);
+        }
+        let id = format!("{} {setting}", berry.as_deref().unwrap_or("game"));
+        if let Some(new) = self.ui.number(&id, r, value, step, !given) {
+            let new = new.clamp(low, high);
+            if new != value {
+                self.set(berry.as_deref(), setting, Some(number_text(new)));
+            }
+        }
+    }
+
+    /// How big a berry looks. For a text that is measured on one that is placed, or guessed.
+    fn looks_big(&self, name: &str) -> [f32; 2] {
+        let world = self.play.world.as_ref().unwrap();
+        let Some(i) = world.program().kinds.iter().position(|k| k.name == name) else {
+            return self.piece(name).map_or([32.0; 2], |p| p.size.map(f32::abs));
+        };
+        let kind = &world.program().kinds[i];
+        if kind.text.is_none() {
+            return kind.size.map(f32::abs);
+        }
+        let wide = world.text_widths.iter().find(|t| t.0 == i).map_or(kind.size[0] * 3.0, |t| t.2);
+        [wide.round().max(1.0), (kind.size[1] * 1.2).round()]
+    }
+
+    /// If others can go through it, how it falls and bounces, and with what shape it touches.
+    fn body_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
+        let size = self.looks_big(&name);
+        f.title(&mut self.ui, Sign::Body, "Body");
+        let bodies = [
+            (Body::None, "None", "Others go through it. It can still touch them"),
+            (Body::Solid, "Solid", "Nothing with physics can go through it. For walls and floors"),
+            (Body::Platform, "Platform", "Solid only from above. You can jump through it from below"),
+            (Body::Physics, "Physics", "It falls, is pushed and bounces"),
+        ];
+        let places = share(&self.ui, f.row(ROW), &bodies.map(|b| b.1));
+        for (r, (to, word, help)) in places.into_iter().zip(bodies) {
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            let on = kind.body == to;
+            if self.ui.button(r, word, if on { Style::On } else { Style::Plain }) && !on {
+                let berry = name.clone();
+                self.change("", format!("{name}: {help}"), move |d| d.body(&berry, to, size));
+            }
+        }
+
+        // A platform is always a box, and a text with a body always needs a shape.
+        let now = form_of(kind);
+        let half = kind.half.unwrap_or([kind.reach; 2]);
+        let two = if kind.half.is_none() && kind.reach == 0.0 { size } else { half.map(|h| h * 2.0) };
+        let new = if kind.box_given { two } else { two.map(f32::round) };
+        // From a round or square thing a capsule would be a circle again. Players are higher than wide.
+        let slim = if (new[0] - new[1]).abs() < 1.0 { [(new[0] * 0.6).round(), new[1]] } else { new };
+        let mut choices = Vec::new();
+        if kind.text.is_none() || kind.body == Body::None {
+            choices.push((Form::Auto, "Auto", "The shape that fits its picture best"));
+        }
+        if kind.body != Body::Platform {
+            choices.push((Form::Circle((new[0].min(new[1]) * 0.5).round().max(1.0)), "Circle", "It touches with a circle"));
+        }
+        choices.push((Form::Box(new), "Box", "It touches with a box"));
+        if kind.body != Body::Platform {
+            choices.push((Form::Capsule(slim), "Capsule", "A box with round ends. Good for players: it does not get stuck on edges"));
+        }
+        let words: Vec<&str> = choices.iter().map(|c| c.1).collect();
+        let places = share(&self.ui, f.row(ROW), &words);
+        for (r, (to, word, help)) in places.into_iter().zip(choices) {
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            let on = std::mem::discriminant(&to) == std::mem::discriminant(&now);
+            if self.ui.button(r, word, if on { Style::On } else { Style::Plain }) && !on {
+                let berry = name.clone();
+                self.change("", format!("{name}: {help}"), move |d| d.form(&berry, to, size));
+            }
+        }
+        match kind.half {
+            None => self.one_number(f, Some(part), "Reach", "reach", (kind.reach * 100.0).round() / 100.0, 1.0, [0.0, f32::MAX]),
+            Some(_) if now == Form::Free => {}
+            Some(_) => {
+                let given = kind.box_given;
+                let (r, back) = f.with_cross(&mut self.ui, if kind.capsule { "Capsule" } else { "Box" }, given);
+                if back {
+                    let berry = name.clone();
+                    self.change("", "The shape is automatic again".into(), move |d| d.form(&berry, Form::Auto, size));
+                }
+                for i in 0..2 {
+                    let shown = (two[i] * 100.0).round() / 100.0;
+                    if let Some(new) = self.ui.number(&format!("{name} box {i}"), r.column(i, 2), shown, 1.0, !given) {
+                        let mut two = two;
+                        two[i] = new.max(0.1);
+                        let to = if kind.capsule { Form::Capsule(two) } else { Form::Box(two) };
+                        let berry = name.clone();
+                        let message = format!("{} {} {}", if kind.capsule { "capsule" } else { "box" }, number_text(two[0]), number_text(two[1]));
+                        self.change(&format!("{name} box"), message, move |d| d.form(&berry, to, size));
+                    }
+                }
+            }
+        }
+        if kind.body != Body::None {
+            // The same as in world.rs: balls roll on, boxes stop.
+            let friction = kind.friction.unwrap_or(if kind.half.is_some() || kind.turns { 0.5 } else { 0.05 });
+            self.one_number(f, Some(part), "Bounce", "bounce", kind.bounce, 0.1, [0.0, 1.0]);
+            self.one_number(f, Some(part), "Friction", "friction", friction, 0.1, [0.0, 100.0]);
+        }
+        if kind.body == Body::Physics {
+            self.one_number(f, Some(part), "Weight", "weight", kind.weight, 0.5, [0.01, 1e6]);
+            self.one_number(f, Some(part), "Gravity", "gravity", kind.gravity, 0.1, [-100.0, 100.0]);
+            let r = f.row(ROW);
+            if self.ui.over(r) {
+                self.hint = "It can tip over, roll and spin. Leave it off for players".into();
+            }
+            if self.ui.sign_button(r, Some(Sign::Turn), "Tips over and rolls", if kind.turns { Style::On } else { Style::Plain }) {
+                let (berry, on) = (name.clone(), kind.turns);
+                let message = if on { "It stays upright again" } else { "It can tip over, roll and spin" };
+                self.change("", message.into(), move |d| {
+                    if on {
+                        d.not_from_piece(&berry, &["turns"])?;
+                    }
+                    d.put(Some(&berry), "turns", (!on).then_some(""))
+                });
+            }
+        }
+        let r = f.row(ROW);
+        if self.ui.over(r) {
+            self.hint = "It stays at its place on the screen when the camera moves. For scores and buttons".into();
+        }
+        let style = if kind.fixed { Style::On } else { Style::Plain };
+        if self.ui.sign_button(r, Some(Sign::Screen), "Fixed on screen", style) {
+            let (berry, to) = (name.clone(), (!kind.fixed).then_some(""));
+            let message = if kind.fixed { "It moves with the world again" } else { "It stays on the screen when the camera moves" };
+            self.change("", message.into(), move |d| {
+                if to.is_none() {
+                    d.not_from_piece(&berry, &["fixed"])?;
+                }
+                d.put(Some(&berry), "fixed", to)
+            });
+        }
+        let r = f.row(ROW);
+        let flags = [
+            ("choice", kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked"),
+            ("always", kind.always, Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1"),
+        ];
+        for (i, (word, on, sign, label, help)) in flags.into_iter().enumerate() {
+            let r = r.column(i, 2);
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            if self.ui.sign_button(r, Some(sign), label, if on { Style::On } else { Style::Plain }) {
+                let (berry, to) = (name.clone(), (!on).then_some(""));
+                self.change("", help.into(), move |d| {
+                    if to.is_none() {
+                        d.not_from_piece(&berry, &[word])?;
+                    }
+                    d.put(Some(&berry), word, to)
+                });
+            }
+        }
+    }
+
+    /// Writes a colour of a berry, or the background, into the script.
+    pub(super) fn set_color(&mut self, berry: Option<&str>, [r, g, b, a]: [u8; 4]) {
+        let to = if a == 255 { format!("{r} {g} {b}") } else { format!("{r} {g} {b} {a}") };
+        self.set(berry, if berry.is_some() { "color" } else { "background" }, Some(to));
+    }
+
+    /// Small fields of colour, and one slider for each part of it.
+    fn colors(&mut self, f: &mut Flow, berry: Option<&str>, now: [u8; 4]) {
+        let start = f.y;
+        let cell = (f.wide + 5.0) / 8.0;
+        for (i, [r, g, b]) in COLORS.into_iter().enumerate() {
+            let place = Rect::new(f.x + (i % 8) as f32 * cell, start + (i / 8) as f32 * 18.0, cell - 5.0, 13.0);
+            if now[..3] == [r, g, b] {
+                self.ui.round(place.shrink(-2.0), LEMON, ROUND + 1.0);
+                self.ui.round(place.shrink(-1.0), PANEL, ROUND);
+            }
+            if r.max(g).max(b) < 60 {
+                // Too dark to see on the panel without a line around it.
+                self.ui.framed(place, [r, g, b, 255], FAINT);
+            } else {
+                self.ui.round(place, [r, g, b, 255], ROUND - 1.0);
+            }
+            if self.ui.pressed(place) {
+                self.set_color(berry, [r, g, b, now[3]]);
+            }
+        }
+        f.y = start + 39.0;
+        for (i, label) in ["Red", "Green", "Blue", "Visible"].into_iter().enumerate().take(if berry.is_some() { 4 } else { 3 }) {
+            let r = f.named(&mut self.ui, label);
+            // Closer together than the other lines, because they belong together.
+            f.y -= FAR;
+            let bar = Rect::new(r.at.x, r.at.y, r.size.x - 34.0, r.size.y);
+            self.ui.text(&now[i].to_string(), r.end().x, r.middle().y, SMALL, DIM, Align::Right);
+            if let Some(value) = self.ui.slider(&format!("{} {label}", berry.unwrap_or("game")), bar, now[i]) {
+                let mut color = now;
+                color[i] = value;
+                // Written into the script when the slider is let go.
+                let berry = berry.map(String::from);
+                self.painting = Some((berry.clone(), color));
+                self.later(move |e, g| {
+                    e.play.world.as_mut().unwrap().paint(&mut g.berries, berry.as_deref(), color);
+                });
+            }
+        }
+        f.y += FAR;
+    }
+
+    /// Values like `speed = 5`, and a field for a new one.
+    fn values_part(&mut self, f: &mut Flow, berry: Option<&str>, part: &Part) {
+        let of = berry.unwrap_or("game").to_string();
+        let berry = berry.map(String::from);
+        let saves = part.settings.iter().filter(|s| s.0 == "save");
+        let saved: Vec<String> = saves.flat_map(|s| s.1.split_whitespace().map(String::from)).collect();
+        for (name, value) in &part.values {
+            if name == "animate" && berry.is_some() && part.setting("frames").is_some() {
+                continue; // It has its own field.
+            }
+            let (mut r, away) = f.with_cross(&mut self.ui, name, true);
+            if berry.is_none() {
+                let (field, button) = with_button(r, 22.0);
+                r = field;
+                let on = saved.contains(name);
+                if self.ui.over(button) {
+                    self.hint = if on { "Saved when the game is closed. Click to stop that" } else { "Click to keep it when the game is closed" }.into();
+                }
+                if self.ui.sign_button(button, Some(Sign::Keep), "", if on { Style::On } else { Style::Ghost }) {
+                    let message = if on { format!("{name} starts from the beginning each time") } else { format!("{name} is saved") };
+                    let name = name.clone();
+                    self.change("", message, move |d| d.save_value(&name, !on));
+                }
+            }
+            if let Some(new) = self.ui.number(&format!("{of} value {name}"), r, *value, step_of(*value), false) {
+                let (berry, name) = (berry.clone(), name.clone());
+                let message = format!("{name} = {}", number_text(new));
+                self.change(&format!("{of} value {name}"), message, move |d| d.value(berry.as_deref(), &name, Some(new)));
+            }
+            if away {
+                let (berry, name) = (berry.clone(), name.clone());
+                self.change("", format!("{name} is gone"), move |d| d.remove_value(berry.as_deref(), &name));
+            }
+        }
+        // What comes from a piece is dim. Changing it here changes only this berry.
+        for (name, value) in self.given_values(part) {
+            let r = f.named(&mut self.ui, &name);
+            if self.ui.over(r) {
+                self.hint = "From a piece. Change it here to make it different in this berry".into();
+            }
+            if let Some(new) = self.ui.number(&format!("{of} value {name}"), r, value, step_of(value), true) {
+                let berry = berry.clone();
+                let message = format!("{name} = {}", number_text(new));
+                self.change(&format!("{of} value {name}"), message, move |d| d.value(berry.as_deref(), &name, Some(new)));
+            }
+        }
+        let r = f.row(ROW);
+        let (field, button) = with_button(r, 24.0);
+        let value = self.new_value.clone();
+        let mut add = false;
+        if let Some(typed) = self.ui.field(&format!("{of} new value"), field, &value, false) {
+            self.new_value = typed.text;
+            add = typed.enter;
+        } else if value.is_empty() && self.ui.focus.as_ref() != Some(&format!("{of} new value")) {
+            self.ui.text("New value", field.at.x + 8.0, field.middle().y, SMALL, FAINT, Align::Left);
+        }
+        if self.ui.sign_button(button, Some(Sign::Plus), "", Style::Plain) || add {
+            let name = self.new_value.trim().to_string();
+            self.later(move |e, g| {
+                if e.apply(g, "", &format!("{name} = 0"), true, |d| d.new_value(berry.as_deref(), &name)) {
+                    e.new_value.clear();
+                }
+            });
+        }
+    }
+
+    fn game_part(&mut self, f: &mut Flow, part: Option<(PathBuf, Part)>) {
+        let game = self.program().game.clone();
+        f.head(&mut self.ui, "Game settings", TEXT);
+        let r = f.named(&mut self.ui, "Title");
+        if let Some(typed) = self.ui.field("game title", r, &game.title, false)
+            && typed.text != game.title
+        {
+            if typed.text.contains('"') {
+                self.message = "A title can not have a \" inside".into();
+            } else {
+                self.set(None, "title", Some(format!("\"{}\"", typed.text)));
+            }
+        }
+        let r = f.named(&mut self.ui, "Screen");
+        for i in 0..2 {
+            // Only when it is done: a half written size is a wrong size.
+            if let Some(typed) = self.ui.field(&format!("game size {i}"), r.column(i, 2), &number_text(game.size[i]), false)
+                && typed.done
+                && let Ok(new) = typed.text.trim().parse::<f32>()
+                && new != game.size[i]
+            {
+                let mut size = game.size;
+                size[i] = new;
+                self.set(None, "size", Some(format!("{} {}", number_text(size[0]), number_text(size[1]))));
+            }
+        }
+        let r = f.named(&mut self.ui, "Pictures");
+        for (i, (to, sharp)) in [("smooth", false), ("sharp", true)].into_iter().enumerate() {
+            let style = if game.sharp == sharp { Style::On } else { Style::Plain };
+            if self.ui.button(r.column(i, 2), to, style) && game.sharp != sharp {
+                self.set(None, "pixels", Some(to.into()));
+            }
+        }
+        f.title(&mut self.ui, Sign::Drop, "Background");
+        self.colors(f, None, game.background);
+        self.world_part(f, part.as_ref().map(|p| &p.1));
+        self.game_eye_part(f, part.as_ref().map(|p| &p.1));
+
+        f.title(&mut self.ui, Sign::Values, "Values for everyone");
+        f.note(&mut self.ui, "Like score = 0. Every berry can read and change them.");
+        match &part {
+            Some((_, part)) => self.values_part(f, None, part),
+            None => self.values_part(f, None, &empty_part()),
+        }
+
+        let title = self.level.as_ref().map_or("Music at the start".into(), |level| format!("Music of level {level}"));
+        f.title(&mut self.ui, Sign::Music, &title);
+        let now = self.scene.music.clone();
+        let songs: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Sound).cloned().collect();
+        if songs.is_empty() {
+            f.note(&mut self.ui, "Drop an .mp3, .ogg or .wav file into this window.");
+        }
+        for song in songs {
+            let mine = now.as_ref() == Some(&song);
+            let r = f.row(ROW);
+            let (r, listen) = with_button(r, 62.0);
+            if self.ui.button(r, &song, if mine { Style::On } else { Style::Plain }) {
+                let song = song.clone();
+                let when = if self.level.is_some() { "this level" } else { "the game" };
+                let message = if mine { format!("No music when {when} starts") } else { format!("{song} plays when {when} starts") };
+                self.change("", message, move |d| d.music((!mine).then_some(&song)));
+            }
+            let (sign, word) = if self.listens { (Sign::Stop, "Stop") } else { (Sign::Play, "Listen") };
+            if self.ui.sign_button(listen, Some(sign), word, Style::Plain) {
+                self.later(move |e, g| e.listen(g, &song));
+            }
+        }
+
+        f.title(&mut self.ui, Sign::More, "More");
+        let r = f.row(ROW);
+        if self.ui.sign_button(r.column(0, 2), Some(Sign::Code), "Open script", Style::Plain)
+            && let Some((path, part)) = part
+        {
+            self.later(move |e, _| e.open_script(path, part.lines[0]));
+        }
+        if self.ui.sign_button(r.column(1, 2), Some(Sign::Folder), "Open folder", Style::Plain) {
+            let folder = self.folder();
+            let folder = folder.canonicalize().unwrap_or(folder);
+            // The long form of a path, which Explorer does not know.
+            let folder = folder.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            if std::process::Command::new("explorer").arg(folder).spawn().is_err() {
+                self.message = "I can not open the folder".into();
+            }
+        }
+        self.export_button(f.row(ROW));
+        f.note(&mut self.ui, "Drop pictures and sounds from your computer into this window to use them. A picture becomes a new berry.");
+    }
+
+    /// Gravity, the camera, and how big the world is.
+    fn world_part(&mut self, f: &mut Flow, part: Option<&Part>) {
+        let game = self.program().game.clone();
+        f.title(&mut self.ui, Sign::World, "World");
+        self.one_number(f, part, "Gravity", "gravity", game.gravity, 50.0, [-1e5, 1e5]);
+
+        let kinds = &self.program().kinds;
+        let now = game.camera.map(|i| kinds[i].name.clone());
+        let others: Vec<String> = kinds.iter().filter(|k| !k.fixed).map(|k| k.name.clone()).collect();
+        let r = f.named(&mut self.ui, "Camera");
+        let word = now.as_ref().map_or("Stands still".to_string(), |n| format!("Follows {n}"));
+        if self.ui.over(r) {
+            self.hint = "Which berry the camera goes after".into();
+        }
+        if self.ui.sign_button(r, Some(Sign::Follow), &word, if now.is_some() { Style::On } else { Style::Plain }) {
+            self.asking = if self.asking.is_some() { None } else { Some(0) };
+        }
+        if self.asking.is_some() {
+            // The berries to choose from, two in a line.
+            let choices: Vec<Option<String>> = [None].into_iter().chain(others.into_iter().map(Some)).collect();
+            for pair in choices.chunks(2) {
+                let r = f.row(ROW);
+                for (i, to) in pair.iter().enumerate() {
+                    let style = if *to == now { Style::On } else { Style::Plain };
+                    if self.ui.button(r.column(i, 2), to.as_deref().unwrap_or("Stand still"), style) {
+                        let to = to.clone();
+                        self.asking = None;
+                        if to != now {
+                            let message = to.as_ref().map_or("The camera stands still".into(), |n| format!("The camera follows {n}"));
+                            self.change("", message, move |d| d.put(None, "camera", to.as_deref()));
+                        }
+                    }
+                }
+            }
+        }
+
+        let (r, back) = f.with_cross(&mut self.ui, "Size", game.world.is_some());
+        if self.ui.over(r) {
+            self.hint = "The camera shows nothing outside of the world".into();
+        }
+        let Some(world) = game.world else {
+            if self.ui.button(r, "Without an end", Style::Plain) {
+                self.set(None, "world", Some(format!("{} {}", number_text(game.size[0] * 3.0), number_text(game.size[1]))));
+            }
+            return;
+        };
+        if back {
+            self.change("", "The world has no end".into(), |d| d.put(None, "world", None));
+            return;
+        }
+        for i in 0..2 {
+            // Only when it is done: a half written size is a wrong size.
+            if let Some(typed) = self.ui.field(&format!("world size {i}"), r.column(i, 2), &number_text(world[i]), false)
+                && typed.done
+                && let Ok(new) = typed.text.trim().parse::<f32>()
+                && new != world[i]
+                && new > 0.0
+            {
+                let mut size = world;
+                size[i] = new;
+                self.set(None, "world", Some(format!("{} {}", number_text(size[0]), number_text(size[1]))));
+            }
+        }
+    }
+
+    fn listen(&mut self, engine: &mut Engine, song: &str) {
+        if self.listens {
+            return self.quiet(engine);
+        }
+        match std::fs::read(self.folder().join(song)).map_err(|e| e.to_string()).and_then(Song::new) {
+            Ok(song) => {
+                engine.speaker.play_music(&song, 1.0);
+                self.listens = true;
+            }
+            Err(e) => self.message = format!("I can not play {song}: {e}"),
+        }
+    }
+}
+
+/// The ready made thing with this number.
+fn ready_at(i: usize) -> &'static ready::Ready {
+    ready::all(true)[i].1
+}
+
+fn empty_part() -> Part {
+    parts("game\n").unwrap().remove(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_understood() {
+        assert_eq!(numbers(Some("10 20.5")), [10.0, 20.5]);
+        assert_eq!(numbers(Some("10, 20")), [10.0, 20.0]);
+        assert!(numbers(None).is_empty());
+        assert_eq!(inside_quotes(Some("\"a b\" ")), "a b");
+    }
+}

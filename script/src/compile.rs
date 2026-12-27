@@ -1,0 +1,1098 @@
+//! Turns checked scripts into machine code with Cranelift.
+//!
+//! Every block becomes one function that walks over the rows of a table itself. When the
+//! checker says berries only look after themselves, the function is made twice: once for 4
+//! berries at a time and once for the last few. In the first one an `if` can not jump, since
+//! the 4 berries may disagree, so both sides are worked out and each berry keeps its own.
+
+use crate::effects::{Asked, EffectInfo};
+use crate::check::{Checked, Code, Do, Num, One, Yes, check};
+use crate::read::{Op, Sound, read};
+use crate::tiles::Map;
+use crate::{Animation, PictureFile, At, Block, Error, GameInfo, Happens, KEYS, KindInfo, Tie, Words};
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::immediates::Ieee32;
+use cranelift_codegen::ir::{AbiParam, FuncRef, InstBuilder, MemFlagsData, Type, Value, types::*};
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use std::fmt::Write;
+use std::mem::offset_of;
+use std::ops::Range;
+
+/// The most berries one block may make, so a mistake does not eat all memory.
+const MOST_MADE: usize = 2_000_000;
+
+/// What compiled scripts read. They get a pointer to this.
+#[repr(C)]
+pub struct Ctx {
+    shared: *mut f32,
+    peeks: *const f32,
+    counts: *const f32,
+    keys: *const u8,
+    pub dt: f32,
+    pub time: f32,
+    pub host: Host,
+}
+
+/// What a script asked for. The one who runs it carries this out afterwards.
+pub struct Host {
+    /// Values from the `game` part.
+    pub shared: Vec<f32>,
+    /// First berry's value for every entry of [`Program::peeks`].
+    pub peeks: Vec<f32>,
+    /// How many berries of each kind there are.
+    pub counts: Vec<f32>,
+    /// First all keys that are down, then all that were pressed just now.
+    pub keys: [u8; KEYS.len() * 2],
+    /// Rows to remove, with true for a row of the other kind.
+    pub removed: Vec<(bool, u32)>,
+    /// Kinds that must be emptied.
+    pub emptied: Vec<usize>,
+    pub made: Vec<Made>,
+    /// The columns of all made berries behind each other.
+    pub made_values: Vec<f32>,
+    /// Maps to put into the world: place in [`Program::maps`], and the top left corner.
+    pub maps: Vec<(usize, f32, f32)>,
+    /// What should be tied together.
+    pub ties: Vec<Wish>,
+    /// Answers `ray( )`. The one who runs the script sets this before.
+    pub ray: Option<Ray>,
+    pub too_many: bool,
+    pub shown: Option<String>,
+    /// Row and words of every text berry, after a [`Happens::Text`] block.
+    pub written: Vec<(u32, Range<usize>)>,
+    /// All words that `written` points into.
+    pub words: String,
+    /// Place in [`Program::sounds`], volume and pitch.
+    /// Sound, volume, pitch, and the place, or not a number.
+    pub played: Vec<(u32, f32, f32, [f32; 2])>,
+    /// The last thing said about music: place in [`Program::songs`] and volume, or stop.
+    pub music: Option<Option<(u32, f32)>>,
+    /// The last thing said about levels.
+    pub go: Option<Go>,
+    /// Particles, shake, flash and fade, in the order they were asked for.
+    pub asked: Vec<Asked>,
+    pub random: u32,
+    values: Vec<f32>,
+    first_values: Vec<Vec<f32>>,
+    texts: Vec<Vec<Words>>,
+    /// The shared value with the language.
+    language: Option<usize>,
+}
+
+impl Host {
+    /// The words of this text in the language that is chosen now.
+    fn text(&self, text: u32) -> usize {
+        let language = self.language.map_or(0, |i| self.shared[i].max(0.0) as usize);
+        if language < self.texts[text as usize].len() { language } else { 0 }
+    }
+}
+
+/// Where a script wants to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+    Level(usize),
+    Next,
+    /// The same level from its beginning.
+    Again,
+    /// The whole game from its beginning.
+    Game,
+}
+
+/// Something to tie, or to cut.
+#[derive(Clone, Copy, Debug)]
+pub struct Wish {
+    /// Place in [`Program::ties`].
+    pub tie: usize,
+    pub row: usize,
+    pub other_row: usize,
+    /// How many berries are in [`Host::made`] so far.
+    pub made: usize,
+    /// Length, strength, x and y. NaN if the script does not say it.
+    pub numbers: [f32; 4],
+}
+
+/// A function that finds out how far a line goes: it gets `world`, the place in [`Program::rays`],
+/// the row of this berry, and both ends.
+#[derive(Clone, Copy)]
+pub struct Ray {
+    pub ask: unsafe fn(*const (), usize, usize, [f32; 4]) -> f32,
+    pub world: *const (),
+}
+
+/// A berry that a script made. Its columns start at `at` in [`Host::made_values`].
+#[derive(Clone, Copy, Debug)]
+pub struct Made {
+    pub kind: usize,
+    pub at: usize,
+}
+
+impl Ctx {
+    pub fn new(program: &Program, random: u32) -> Box<Self> {
+        let host = Host {
+            shared: program.shared.iter().map(|(_, v)| *v).collect(),
+            peeks: vec![0.0; program.peeks.len()],
+            counts: vec![0.0; program.kinds.len()],
+            keys: [0; KEYS.len() * 2],
+            removed: Vec::new(),
+            emptied: Vec::new(),
+            made: Vec::new(),
+            made_values: Vec::new(),
+            maps: Vec::new(),
+            ties: Vec::new(),
+            ray: None,
+            too_many: false,
+            shown: None,
+            written: Vec::new(),
+            words: String::new(),
+            played: Vec::new(),
+            music: None,
+            go: None,
+            asked: Vec::new(),
+            random: random | 1,
+            values: Vec::new(),
+            first_values: program.kinds.iter().map(|k| k.columns.iter().map(|c| c.1).collect()).collect(),
+            texts: program.texts.clone(),
+            language: program.find("language now"),
+        };
+        let none = std::ptr::null_mut();
+        Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host })
+    }
+}
+
+unsafe extern "C" fn host_remove(ctx: *mut Ctx, other: u32, row: u64) {
+    unsafe { (*ctx).host.removed.push((other != 0, row as u32)) }
+}
+
+/// Removes some of 4 rows: bit 0 stands for `row`, bit 1 for the next one.
+unsafe extern "C" fn host_remove_four(ctx: *mut Ctx, row: u64, bits: u32) {
+    let removed = unsafe { &mut (*ctx).host.removed };
+    removed.extend((0..4).filter(|i| bits >> i & 1 != 0).map(|i| (false, row as u32 + i)));
+}
+
+unsafe extern "C" fn host_remove_all(ctx: *mut Ctx, kind: u32) {
+    unsafe { (*ctx).host.emptied.push(kind as usize) }
+}
+
+/// Gives back a place where the script can write the new berry's values.
+unsafe extern "C" fn host_make(ctx: *mut Ctx, kind: u32) -> *mut f32 {
+    let host = unsafe { &mut (*ctx).host };
+    if host.made.len() >= MOST_MADE {
+        // Forget the last one, so there is still a place to write to.
+        host.too_many = true;
+        let last = host.made.pop().unwrap();
+        host.made_values.truncate(last.at);
+    }
+    let at = host.made_values.len();
+    host.made.push(Made { kind: kind as usize, at });
+    host.made_values.extend_from_slice(&host.first_values[kind as usize]);
+    unsafe { host.made_values.as_mut_ptr().add(at) }
+}
+
+unsafe extern "C" fn host_map(ctx: *mut Ctx, map: u32, x: f32, y: f32) {
+    let maps = unsafe { &mut (*ctx).host.maps };
+    if maps.len() < MOST_MADE {
+        maps.push((map as usize, x, y));
+    }
+}
+
+unsafe extern "C" fn host_tie(ctx: *mut Ctx, tie: u32, row: u64, other: u64, long: f32, strength: f32, x: f32, y: f32) {
+    let host = unsafe { &mut (*ctx).host };
+    if host.ties.len() < MOST_MADE {
+        let (row, other_row, made) = (row as usize, other as usize, host.made.len());
+        host.ties.push(Wish { tie: tie as usize, row, other_row, made, numbers: [long, strength, x, y] });
+    }
+}
+
+unsafe extern "C" fn host_ray(ctx: *mut Ctx, ray: u32, row: u64, x: f32, y: f32, x2: f32, y2: f32) -> f32 {
+    match unsafe { (*ctx).host.ray } {
+        Some(r) => unsafe { (r.ask)(r.world, ray as usize, row as usize, [x, y, x2, y2]) },
+        None => ((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y)).sqrt(),
+    }
+}
+
+unsafe extern "C" fn host_value(ctx: *mut Ctx, value: f32) {
+    unsafe { (*ctx).host.values.push(value) }
+}
+
+/// Puts the words of a text and the waiting values together.
+fn join(line: &mut String, words: &Words, values: &mut Vec<f32>) {
+    for (i, part) in words.parts.iter().enumerate() {
+        line.push_str(part);
+        if let Some(value) = words.values.get(i).map(|v| values[*v]) {
+            // At most 2 digits after the point, and never "-0".
+            let tidy = (value as f64 * 100.0).round() / 100.0 + 0.0;
+            let _ = write!(line, "{tidy}");
+        }
+    }
+    values.clear();
+}
+
+unsafe extern "C" fn host_show(ctx: *mut Ctx, text: u32) {
+    let host = unsafe { &mut (*ctx).host };
+    let mut line = host.shown.take().unwrap_or_default();
+    line.clear();
+    let language = host.text(text);
+    join(&mut line, &host.texts[text as usize][language], &mut host.values);
+    host.shown = Some(line);
+}
+
+unsafe extern "C" fn host_write(ctx: *mut Ctx, text: u32, row: u64) {
+    let host = unsafe { &mut (*ctx).host };
+    let start = host.words.len();
+    let language = host.text(text);
+    join(&mut host.words, &host.texts[text as usize][language], &mut host.values);
+    host.written.push((row as u32, start..host.words.len()));
+}
+
+unsafe extern "C" fn host_play(ctx: *mut Ctx, sound: u32, volume: f32, pitch: f32, x: f32, y: f32) {
+    unsafe { (*ctx).host.played.push((sound, volume, pitch, [x, y])) }
+}
+
+unsafe extern "C" fn host_music(ctx: *mut Ctx, song: u32, volume: f32) {
+    unsafe { (*ctx).host.music = Some((song != NO_SONG).then_some((song, volume))) }
+}
+
+const NO_SONG: u32 = u32::MAX;
+
+unsafe extern "C" fn host_go(ctx: *mut Ctx, to: i32) {
+    let go = match to {
+        -1 => Go::Next,
+        -2 => Go::Again,
+        -3 => Go::Game,
+        level => Go::Level(level as usize),
+    };
+    unsafe { (*ctx).host.go = Some(go) }
+}
+
+unsafe extern "C" fn host_ask(ctx: *mut Ctx, what: u32) {
+    let host = unsafe { &mut (*ctx).host };
+    host.asked.push(Asked::new(what, &host.values));
+    host.values.clear();
+}
+
+/// A new random number from 0 up to, but not including, 1.
+unsafe extern "C" fn host_random(ctx: *mut Ctx) -> f32 {
+    let r = unsafe { &mut (*ctx).host.random };
+    *r ^= *r << 13;
+    *r ^= *r >> 17;
+    *r ^= *r << 5;
+    (*r >> 8) as f32 / (1u32 << 24) as f32
+}
+
+type Compiled = unsafe extern "C" fn(*mut Ctx, *const *mut f32, *const *mut f32, u64, u64);
+
+/// A compiled game.
+pub struct Program {
+    pub game: GameInfo,
+    pub shared: Vec<(String, f32)>,
+    pub kinds: Vec<KindInfo>,
+    pub blocks: Vec<Block>,
+    /// Kind and column of every value that is read from the first berry of a kind.
+    pub peeks: Vec<(usize, usize)>,
+    /// Every sound the game plays, and where the script says so.
+    pub sounds: Vec<(At, Sound)>,
+    /// Every song the game plays, and where the script says so.
+    pub songs: Vec<(At, String)>,
+    /// Every picture file a berry uses.
+    pub pictures: Vec<PictureFile>,
+    /// Every character with bones, and every video.
+    pub bones: Vec<PictureFile>,
+    pub videos: Vec<PictureFile>,
+    /// The animations that `bones loop` and `bones once` count.
+    pub animations: Vec<Animation>,
+    /// How the particles look, for every effect the game uses.
+    pub effects: Vec<EffectInfo>,
+    /// Every shader file, and where the script says so.
+    pub shaders: Vec<(At, String)>,
+    /// How the game's `start` is written. When this changes, the game must start again.
+    pub start: String,
+    pub levels: Vec<String>,
+    /// Shared values that are kept when the game is closed.
+    pub saved: Vec<usize>,
+    /// Every map that is drawn with letters.
+    pub maps: Vec<Map>,
+    /// Every `tie` and `untie`.
+    pub ties: Vec<Tie>,
+    /// The kinds that each `ray( )` looks for.
+    pub rays: Vec<Vec<usize>>,
+    texts: Vec<Vec<Words>>,
+    functions: Vec<Compiled>,
+    /// Owns the machine code. Only None while it is being dropped.
+    module: Option<JITModule>,
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        // Safe: the functions are private to this program and never leave it.
+        unsafe { self.module.take().unwrap().free_memory() }
+    }
+}
+
+impl Program {
+    /// Compiles all files of a game together.
+    pub fn new(files: &[impl AsRef<str>]) -> Result<Self, Error> {
+        let mut parts = Vec::new();
+        for (i, text) in files.iter().enumerate() {
+            parts.extend(read(i, text.as_ref())?);
+        }
+        let checked = check(&parts)?;
+        let (module, functions) = compile(&checked)
+            .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
+        let Checked { game, shared, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, .. } = checked;
+        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, start, levels, saved, maps, ties, rays, texts, functions, module: Some(module) })
+    }
+
+    /// The place of a shared value, if the game uses it.
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.shared.iter().position(|s| s.0 == name)
+    }
+
+    /// Runs a block for all rows from `start` up to `end`. For a touch block, `start` is
+    /// the row of this berry and `end` the row of the other one.
+    ///
+    /// # Safety
+    /// `me` and `other` must point to the columns of the right kinds, all long enough for the
+    /// rows, and nothing else may use those columns meanwhile. `ctx` must be from this program.
+    pub unsafe fn run(
+        &self,
+        block: usize,
+        ctx: &mut Ctx,
+        me: &[*mut f32],
+        other: &[*mut f32],
+        start: usize,
+        end: usize,
+    ) {
+        ctx.shared = ctx.host.shared.as_mut_ptr();
+        ctx.peeks = ctx.host.peeks.as_ptr();
+        ctx.counts = ctx.host.counts.as_ptr();
+        ctx.keys = ctx.host.keys.as_ptr();
+        unsafe {
+            self.functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HostIds<T> {
+    remove: T,
+    remove_four: T,
+    remove_all: T,
+    make: T,
+    map: T,
+    tie: T,
+    ray: T,
+    value: T,
+    show: T,
+    write: T,
+    play: T,
+    music: T,
+    go: T,
+    ask: T,
+    random: T,
+}
+
+fn compile(all: &Checked) -> Result<(JITModule, Vec<Compiled>), String> {
+    let mut flags = settings::builder();
+    for (name, value) in [
+        ("opt_level", "speed"),
+        ("is_pic", "false"),
+        ("use_colocated_libcalls", "false"),
+        ("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }),
+    ] {
+        flags.set(name, value).map_err(|e| e.to_string())?;
+    }
+    let isa = cranelift_native::builder()?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())?;
+    let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+    builder.symbol("remove", host_remove as *const u8);
+    builder.symbol("remove_four", host_remove_four as *const u8);
+    builder.symbol("remove_all", host_remove_all as *const u8);
+    builder.symbol("make", host_make as *const u8);
+    builder.symbol("map", host_map as *const u8);
+    builder.symbol("tie", host_tie as *const u8);
+    builder.symbol("ray", host_ray as *const u8);
+    builder.symbol("value", host_value as *const u8);
+    builder.symbol("show", host_show as *const u8);
+    builder.symbol("write", host_write as *const u8);
+    builder.symbol("play", host_play as *const u8);
+    builder.symbol("music", host_music as *const u8);
+    builder.symbol("go", host_go as *const u8);
+    builder.symbol("ask", host_ask as *const u8);
+    builder.symbol("random", host_random as *const u8);
+    let mut module = JITModule::new(builder);
+
+    let mut import = |name: &str, takes: &[Type], gives: Option<Type>| {
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(I64));
+        signature.params.extend(takes.iter().map(|t| AbiParam::new(*t)));
+        signature.returns.extend(gives.map(AbiParam::new));
+        module.declare_function(name, Linkage::Import, &signature).map_err(|e| e.to_string())
+    };
+    let host = HostIds {
+        remove: import("remove", &[I32, I64], None)?,
+        remove_four: import("remove_four", &[I64, I32], None)?,
+        remove_all: import("remove_all", &[I32], None)?,
+        make: import("make", &[I32], Some(I64))?,
+        map: import("map", &[I32, F32, F32], None)?,
+        tie: import("tie", &[I32, I64, I64, F32, F32, F32, F32], None)?,
+        ray: import("ray", &[I32, I64, F32, F32, F32, F32], Some(F32))?,
+        value: import("value", &[F32], None)?,
+        show: import("show", &[I32], None)?,
+        write: import("write", &[I32, I64], None)?,
+        play: import("play", &[I32, F32, F32, F32, F32], None)?,
+        music: import("music", &[I32, F32], None)?,
+        go: import("go", &[I32], None)?,
+        ask: import("ask", &[I32], None)?,
+        random: import("random", &[], Some(F32))?,
+    };
+
+    let mut context = module.make_context();
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut ids = Vec::new();
+    for (i, (block, code)) in all.blocks.iter().zip(&all.code).enumerate() {
+        context.func.signature.params.extend([AbiParam::new(I64); 5]);
+        let id = module
+            .declare_function(&format!("block{i}"), Linkage::Local, &context.func.signature)
+            .map_err(|e| e.to_string())?;
+        let b = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        write_block(b, &mut module, host, block, code);
+        module.define_function(id, &mut context).map_err(|e| format!("{e:?}"))?;
+        module.clear_context(&mut context);
+        ids.push(id);
+    }
+    module.finalize_definitions().map_err(|e| e.to_string())?;
+    let functions = ids
+        .into_iter()
+        .map(|id| {
+            let code = module.get_finalized_function(id);
+            // Safe: every block was given exactly this signature above.
+            unsafe { std::mem::transmute::<*const u8, Compiled>(code) }
+        })
+        .collect();
+    Ok((module, functions))
+}
+
+/// Values that stay the same during a block, read once before the loop.
+#[derive(Default)]
+struct Fixed {
+    dt: Option<Value>,
+    time: Option<Value>,
+    peeks: Vec<(usize, Value)>,
+    counts: Vec<(usize, Value)>,
+    keys: Vec<(usize, Value)>,
+    shared: Vec<(usize, Value)>,
+}
+
+struct Writer<'a> {
+    b: FunctionBuilder<'a>,
+    host: HostIds<FuncRef>,
+    ctx: Value,
+    /// Column number and where that column starts.
+    me: Vec<(usize, Value)>,
+    other: Vec<(usize, Value)>,
+    fixed: Fixed,
+    wide: bool,
+    /// Wide only: which of the 4 berries are inside the current `if`. None means all.
+    mask: Option<Value>,
+    row: Value,
+    other_row: Value,
+    mine: Vec<(usize, Variable)>,
+    locals: Vec<Variable>,
+}
+
+fn find<T: Copy>(list: &[(usize, T)], wanted: usize) -> T {
+    list.iter().find(|(i, _)| *i == wanted).expect("prepared before the loop").1
+}
+
+/// Goes through every number that the lines use.
+fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(usize)) {
+    fn num(n: &Num, visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(usize)) {
+        visit(n);
+        match n {
+            Num::Random(a, b) | Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => {
+                num(a, visit, keys);
+                num(b, visit, keys);
+            }
+            Num::One(_, a) => num(a, visit, keys),
+            Num::Ray(_, ends) => ends.iter().for_each(|n| num(n, visit, keys)),
+            Num::Flag(y) => yes(y, visit, keys),
+            _ => {}
+        }
+    }
+    fn yes(y: &Yes, visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(usize)) {
+        match y {
+            Yes::Compare(_, a, b) => {
+                num(a, visit, keys);
+                num(b, visit, keys);
+            }
+            Yes::And(a, b) | Yes::Or(a, b) => {
+                yes(a, visit, keys);
+                yes(b, visit, keys);
+            }
+            Yes::Not(a) => yes(a, visit, keys),
+            Yes::Key(k) => keys(*k),
+        }
+    }
+    for line in lines {
+        match line {
+            Do::Local(_, n) | Do::Me(_, n) | Do::Other(_, n) | Do::Shared(_, n) => num(n, visit, keys),
+            Do::If(y, a, b) => {
+                yes(y, visit, keys);
+                each_num(a, visit, keys);
+                each_num(b, visit, keys);
+            }
+            Do::Repeat(n, a) => {
+                num(n, visit, keys);
+                each_num(a, visit, keys);
+            }
+            Do::Make(_, set) => set.iter().for_each(|(_, n)| num(n, visit, keys)),
+            Do::Map(_, x, y) => {
+                num(x, visit, keys);
+                num(y, visit, keys);
+            }
+            Do::Tie(_, set) => set.iter().for_each(|n| num(n, visit, keys)),
+            Do::Show(_, set) | Do::Write(_, set) | Do::Ask(_, set) => set.iter().for_each(|n| num(n, visit, keys)),
+            Do::Play(_, volume, pitch, from) => {
+                from.iter().for_each(|n| num(n, visit, keys));
+                num(volume, visit, keys);
+                num(pitch, visit, keys);
+            }
+            Do::Music(_, volume) => num(volume, visit, keys),
+            Do::RemoveMe | Do::RemoveOther | Do::RemoveAll(_) | Do::StopMusic | Do::Go(_) => {}
+        }
+    }
+}
+
+fn write_block(
+    mut b: FunctionBuilder,
+    module: &mut JITModule,
+    host: HostIds<FuncId>,
+    block: &Block,
+    code: &Code,
+) {
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let &[ctx, me, other, start, end] = b.block_params(entry) else { unreachable!() };
+    let mut link = |id| module.declare_func_in_func(id, b.func);
+    let host = HostIds {
+        remove: link(host.remove),
+        remove_four: link(host.remove_four),
+        remove_all: link(host.remove_all),
+        make: link(host.make),
+        map: link(host.map),
+        tie: link(host.tie),
+        ray: link(host.ray),
+        value: link(host.value),
+        show: link(host.show),
+        write: link(host.write),
+        play: link(host.play),
+        music: link(host.music),
+        go: link(host.go),
+        ask: link(host.ask),
+        random: link(host.random),
+    };
+
+    // Find out what the block needs.
+    let (mut mine, mut others) = (block.changes_me.clone(), block.changes_other.clone());
+    let (mut peeks, mut counts, mut shared, mut keys) = (vec![], vec![], vec![], vec![]);
+    let (mut dt, mut time) = (false, false);
+    each_num(
+        &code.lines,
+        &mut |n| match n {
+            Num::Me(c) => mine.push(*c),
+            Num::Other(c) => others.push(*c),
+            Num::Peek(i) => peeks.push(*i),
+            Num::Count(i) => counts.push(*i),
+            Num::Shared(i) => shared.push(*i),
+            Num::Dt => dt = true,
+            Num::Time => time = true,
+            _ => {}
+        },
+        &mut |k| keys.push(k),
+    );
+    for list in [&mut mine, &mut others, &mut peeks, &mut counts, &mut shared, &mut keys] {
+        list.sort();
+        list.dedup();
+    }
+
+    let trusted = MemFlagsData::trusted();
+    let mut from_ctx = |at: usize, t: Type| b.ins().load(t, trusted, ctx, at as i32);
+    let mut fixed = Fixed {
+        dt: dt.then(|| from_ctx(offset_of!(Ctx, dt), F32)),
+        time: time.then(|| from_ctx(offset_of!(Ctx, time), F32)),
+        ..Default::default()
+    };
+    let mut list = |wanted: &[usize], at: usize, t: Type| -> Vec<(usize, Value)> {
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let base = b.ins().load(I64, trusted, ctx, at as i32);
+        let load = |i: &usize| (*i, b.ins().load(t, trusted, base, *i as i32 * t.bytes() as i32));
+        wanted.iter().map(load).collect()
+    };
+    fixed.peeks = list(&peeks, offset_of!(Ctx, peeks), F32);
+    fixed.counts = list(&counts, offset_of!(Ctx, counts), F32);
+    fixed.keys = list(&keys, offset_of!(Ctx, keys), I8);
+    if block.wide {
+        // Wide blocks never change shared values, so reading them once is enough.
+        fixed.shared = list(&shared, offset_of!(Ctx, shared), F32);
+    }
+    let mut starts = |wanted: &[usize], table: Value| -> Vec<(usize, Value)> {
+        wanted.iter().map(|c| (*c, b.ins().load(I64, trusted, table, *c as i32 * 8))).collect()
+    };
+    let me = starts(&mine, me);
+    let other = starts(&others, other);
+
+    let mut w = Writer {
+        b,
+        host,
+        ctx,
+        me,
+        other,
+        fixed,
+        wide: false,
+        mask: None,
+        row: start,
+        other_row: end,
+        mine: Vec::new(),
+        locals: Vec::new(),
+    };
+    if block.kind.is_none() || matches!(block.happens, Happens::Touch(_)) {
+        w.one_row(block, code);
+    } else {
+        let row = if block.wide { w.rows(block, code, start, end, true) } else { start };
+        w.rows(block, code, row, end, false);
+    }
+    w.b.ins().return_(&[]);
+    w.b.seal_all_blocks();
+    w.b.finalize(module.target_config());
+}
+
+impl Writer<'_> {
+    /// A loop over rows, 4 at a time when `wide`. Gives back the first row that is left over.
+    fn rows(&mut self, block: &Block, code: &Code, start: Value, end: Value, wide: bool) -> Value {
+        let step = if wide { 4 } else { 1 };
+        let (check, body, after) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let row = self.b.append_block_param(check, I64);
+        // Rows before `last` can be the first of a full step.
+        let last = self.b.ins().iadd_imm_s(end, 1 - step);
+        self.b.ins().jump(check, &[start.into()]);
+        self.b.switch_to_block(check);
+        let more = self.b.ins().icmp(IntCC::SignedLessThan, row, last);
+        self.b.ins().brif(more, body, &[], after, &[]);
+        self.b.switch_to_block(body);
+        self.wide = wide;
+        self.row = row;
+        self.one_row(block, code);
+        let next = self.b.ins().iadd_imm_s(row, step);
+        self.b.ins().jump(check, &[next.into()]);
+        self.b.switch_to_block(after);
+        row
+    }
+
+    fn number_type(&self) -> Type {
+        if self.wide { F32X4 } else { F32 }
+    }
+
+    /// Columns are only sure to be aligned for single numbers.
+    fn flags(&self) -> MemFlagsData {
+        if self.wide { MemFlagsData::new().with_notrap() } else { MemFlagsData::trusted() }
+    }
+
+    fn spread(&mut self, v: Value) -> Value {
+        if self.wide { self.b.ins().splat(F32X4, v) } else { v }
+    }
+
+    fn constant(&mut self, n: f32) -> Value {
+        let v = self.b.ins().f32const(Ieee32::with_float(n));
+        self.spread(v)
+    }
+
+    fn address(&mut self, start: Value, row: Value) -> Value {
+        let bytes = self.b.ins().ishl_imm_u(row, 2);
+        self.b.ins().iadd(start, bytes)
+    }
+
+    fn one_row(&mut self, block: &Block, code: &Code) {
+        let t = self.number_type();
+        self.mask = None;
+        self.mine.clear();
+        for (column, start) in self.me.clone() {
+            let from = self.address(start, self.row);
+            let flags = self.flags();
+            let value = self.b.ins().load(t, flags, from, 0);
+            let variable = self.b.declare_var(t);
+            self.b.def_var(variable, value);
+            self.mine.push((column, variable));
+        }
+        self.locals = (0..code.locals).map(|_| self.b.declare_var(t)).collect();
+        let zero = self.constant(0.0);
+        for i in 0..self.locals.len() {
+            self.b.def_var(self.locals[i], zero);
+        }
+        self.lines(&code.lines);
+        for column in &block.changes_me {
+            let value = self.b.use_var(find(&self.mine, *column));
+            let to = self.address(find(&self.me, *column), self.row);
+            let flags = self.flags();
+            self.b.ins().store(flags, value, to, 0);
+        }
+    }
+
+    fn choose(&mut self, check: Value, yes: Value, no: Value) -> Value {
+        if self.wide {
+            let check = self.b.ins().bitcast(F32X4, MemFlagsData::new().with_endianness(cranelift_codegen::ir::Endianness::Little), check);
+            self.b.ins().bitselect(check, yes, no)
+        } else {
+            self.b.ins().select(check, yes, no)
+        }
+    }
+
+    /// Changes a variable, but only for the berries that are inside the current `if`.
+    fn set(&mut self, variable: Variable, mut value: Value) {
+        if let Some(mask) = self.mask {
+            let old = self.b.use_var(variable);
+            value = self.choose(mask, value, old);
+        }
+        self.b.def_var(variable, value);
+    }
+
+    fn shared_place(&mut self) -> Value {
+        self.b.ins().load(I64, MemFlagsData::trusted(), self.ctx, offset_of!(Ctx, shared) as i32)
+    }
+
+    fn lines(&mut self, lines: &[Do]) {
+        for line in lines {
+            self.line(line);
+        }
+    }
+
+    fn line(&mut self, line: &Do) {
+        let trusted = MemFlagsData::trusted();
+        match line {
+            Do::Local(i, n) => {
+                let value = self.num(n);
+                self.set(self.locals[*i], value);
+            }
+            Do::Me(c, n) => {
+                let value = self.num(n);
+                self.set(find(&self.mine, *c), value);
+            }
+            Do::Other(c, n) => {
+                let value = self.num(n);
+                let to = self.address(find(&self.other, *c), self.other_row);
+                self.b.ins().store(trusted, value, to, 0);
+            }
+            Do::Shared(i, n) => {
+                let value = self.num(n);
+                let place = self.shared_place();
+                self.b.ins().store(trusted, value, place, *i as i32 * 4);
+            }
+            Do::If(check, yes, no) if self.wide => {
+                let check = self.yes(check);
+                let outside = self.mask;
+                self.mask = Some(match outside {
+                    Some(outside) => self.b.ins().band(outside, check),
+                    None => check,
+                });
+                self.lines(yes);
+                if !no.is_empty() {
+                    let not = self.b.ins().bnot(check);
+                    self.mask = Some(match outside {
+                        Some(outside) => self.b.ins().band(outside, not),
+                        None => not,
+                    });
+                    self.lines(no);
+                }
+                self.mask = outside;
+            }
+            Do::If(check, yes, no) => {
+                let check = self.yes(check);
+                let blocks = [(); 3].map(|_| self.b.create_block());
+                self.b.ins().brif(check, blocks[0], &[], blocks[1], &[]);
+                for (lines, block) in [yes, no].into_iter().zip(blocks) {
+                    self.b.switch_to_block(block);
+                    self.lines(lines);
+                    self.b.ins().jump(blocks[2], &[]);
+                }
+                self.b.switch_to_block(blocks[2]);
+            }
+            Do::Repeat(times, lines) => {
+                let times = self.num(times);
+                let counter = self.b.declare_var(F32);
+                let zero = self.constant(0.0);
+                self.b.def_var(counter, zero);
+                let [check, body, after] = [(); 3].map(|_| self.b.create_block());
+                self.b.ins().jump(check, &[]);
+                self.b.switch_to_block(check);
+                let done = self.b.use_var(counter);
+                let more = self.b.ins().fcmp(FloatCC::LessThan, done, times);
+                self.b.ins().brif(more, body, &[], after, &[]);
+                self.b.switch_to_block(body);
+                self.lines(lines);
+                let (done, one) = (self.b.use_var(counter), self.constant(1.0));
+                let next = self.b.ins().fadd(done, one);
+                self.b.def_var(counter, next);
+                self.b.ins().jump(check, &[]);
+                self.b.switch_to_block(after);
+            }
+            Do::Make(kind, set) => {
+                // Work out all values first: they may still use the old berry.
+                let values: Vec<_> = set.iter().map(|(c, n)| (*c, self.num(n))).collect();
+                let kind = self.b.ins().iconst(I32, *kind as i64);
+                let call = self.b.ins().call(self.host.make, &[self.ctx, kind]);
+                let place = self.b.inst_results(call)[0];
+                for (column, value) in values {
+                    self.b.ins().store(trusted, value, place, column as i32 * 4);
+                }
+            }
+            Do::Map(map, x, y) => {
+                let (x, y) = (self.num(x), self.num(y));
+                let map = self.b.ins().iconst(I32, *map as i64);
+                self.b.ins().call(self.host.map, &[self.ctx, map, x, y]);
+            }
+            Do::Tie(tie, numbers) => {
+                let tie = self.b.ins().iconst(I32, *tie as i64);
+                let mut all = vec![self.ctx, tie, self.row, self.other_row];
+                all.extend(numbers.iter().map(|n| self.num(n)));
+                self.b.ins().call(self.host.tie, &all);
+            }
+            Do::RemoveMe if self.wide => {
+                let bits = match self.mask {
+                    Some(mask) => self.b.ins().vhigh_bits(I32, mask),
+                    None => self.b.ins().iconst(I32, 15),
+                };
+                // Nearly always nobody is removed, so skip the call then.
+                let [some, after] = [(); 2].map(|_| self.b.create_block());
+                self.b.ins().brif(bits, some, &[], after, &[]);
+                self.b.set_cold_block(some);
+                self.b.switch_to_block(some);
+                self.b.ins().call(self.host.remove_four, &[self.ctx, self.row, bits]);
+                self.b.ins().jump(after, &[]);
+                self.b.switch_to_block(after);
+            }
+            Do::RemoveMe | Do::RemoveOther => {
+                let other = matches!(line, Do::RemoveOther);
+                let row = if other { self.other_row } else { self.row };
+                let other = self.b.ins().iconst(I32, other as i64);
+                self.b.ins().call(self.host.remove, &[self.ctx, other, row]);
+            }
+            Do::RemoveAll(kind) => {
+                let kind = self.b.ins().iconst(I32, *kind as i64);
+                self.b.ins().call(self.host.remove_all, &[self.ctx, kind]);
+            }
+            Do::Go(go) => {
+                let to = match go {
+                    Go::Level(i) => *i as i64,
+                    Go::Next => -1,
+                    Go::Again => -2,
+                    Go::Game => -3,
+                };
+                let to = self.b.ins().iconst(I32, to);
+                self.b.ins().call(self.host.go, &[self.ctx, to]);
+            }
+            Do::Music(..) | Do::StopMusic => {
+                let (song, volume) = match line {
+                    Do::Music(song, volume) => (*song as u32, self.num(volume)),
+                    _ => (NO_SONG, self.b.ins().f32const(0.0)),
+                };
+                let song = self.b.ins().iconst(I32, song as i64);
+                self.b.ins().call(self.host.music, &[self.ctx, song, volume]);
+            }
+            Do::Play(sound, volume, pitch, from) => {
+                let (volume, pitch) = (self.num(volume), self.num(pitch));
+                let [x, y] = [self.num(&from[0]), self.num(&from[1])];
+                let sound = self.b.ins().iconst(I32, *sound as i64);
+                self.b.ins().call(self.host.play, &[self.ctx, sound, volume, pitch, x, y]);
+            }
+            Do::Ask(what, values) => {
+                for n in values {
+                    let value = self.num(n);
+                    self.b.ins().call(self.host.value, &[self.ctx, value]);
+                }
+                let what = self.b.ins().iconst(I32, *what as i64);
+                self.b.ins().call(self.host.ask, &[self.ctx, what]);
+            }
+            Do::Show(text, values) | Do::Write(text, values) => {
+                for n in values {
+                    let value = self.num(n);
+                    self.b.ins().call(self.host.value, &[self.ctx, value]);
+                }
+                let text = self.b.ins().iconst(I32, *text as i64);
+                if matches!(line, Do::Show(..)) {
+                    self.b.ins().call(self.host.show, &[self.ctx, text]);
+                } else {
+                    self.b.ins().call(self.host.write, &[self.ctx, text, self.row]);
+                }
+            }
+        }
+    }
+
+    fn yes(&mut self, y: &Yes) -> Value {
+        match y {
+            Yes::Compare(op, a, b) => {
+                let (a, b) = (self.num(a), self.num(b));
+                let how = match op {
+                    Op::Less => FloatCC::LessThan,
+                    Op::LessEqual => FloatCC::LessThanOrEqual,
+                    Op::More => FloatCC::GreaterThan,
+                    Op::MoreEqual => FloatCC::GreaterThanOrEqual,
+                    Op::Equal => FloatCC::Equal,
+                    _ => FloatCC::NotEqual,
+                };
+                self.b.ins().fcmp(how, a, b)
+            }
+            Yes::And(a, b) => {
+                let (a, b) = (self.yes(a), self.yes(b));
+                self.b.ins().band(a, b)
+            }
+            Yes::Or(a, b) => {
+                let (a, b) = (self.yes(a), self.yes(b));
+                self.b.ins().bor(a, b)
+            }
+            Yes::Not(a) => {
+                let a = self.yes(a);
+                if self.wide { self.b.ins().bnot(a) } else { self.b.ins().bxor_imm_u(a, 1) }
+            }
+            Yes::Key(k) => {
+                let key = find(&self.fixed.keys, *k);
+                if self.wide {
+                    let key = self.b.ins().uextend(I32, key);
+                    let all = self.b.ins().ineg(key);
+                    self.b.ins().splat(I32X4, all)
+                } else {
+                    key
+                }
+            }
+        }
+    }
+
+    fn num(&mut self, n: &Num) -> Value {
+        match n {
+            Num::Const(n) => self.constant(*n),
+            Num::Me(c) => self.b.use_var(find(&self.mine, *c)),
+            Num::Local(i) => self.b.use_var(self.locals[*i]),
+            Num::Other(c) => {
+                let from = self.address(find(&self.other, *c), self.other_row);
+                self.b.ins().load(F32, MemFlagsData::trusted(), from, 0)
+            }
+            Num::Shared(i) if self.fixed.shared.is_empty() => {
+                let place = self.shared_place();
+                self.b.ins().load(F32, MemFlagsData::trusted(), place, *i as i32 * 4)
+            }
+            Num::Shared(i) => self.spread(find(&self.fixed.shared, *i)),
+            Num::Peek(i) => self.spread(find(&self.fixed.peeks, *i)),
+            Num::Count(i) => self.spread(find(&self.fixed.counts, *i)),
+            Num::Dt => self.spread(self.fixed.dt.unwrap()),
+            Num::Time => self.spread(self.fixed.time.unwrap()),
+            Num::Random(low, high) => {
+                let (low, high) = (self.num(low), self.num(high));
+                let call = self.b.ins().call(self.host.random, &[self.ctx]);
+                let part = self.b.inst_results(call)[0];
+                let range = self.b.ins().fsub(high, low);
+                let more = self.b.ins().fmul(part, range);
+                self.b.ins().fadd(low, more)
+            }
+            Num::Op(op, a, b) => {
+                let (a, b) = (self.num(a), self.num(b));
+                match op {
+                    Op::Add => self.b.ins().fadd(a, b),
+                    Op::Sub => self.b.ins().fsub(a, b),
+                    Op::Mul => self.b.ins().fmul(a, b),
+                    Op::Div => self.b.ins().fdiv(a, b),
+                    _ => {
+                        let times = self.b.ins().fdiv(a, b);
+                        let times = self.b.ins().floor(times);
+                        let part = self.b.ins().fmul(b, times);
+                        self.b.ins().fsub(a, part)
+                    }
+                }
+            }
+            Num::Min(a, b) | Num::Max(a, b) => {
+                let (a, b) = (self.num(a), self.num(b));
+                let how = if matches!(n, Num::Min(..)) { FloatCC::LessThan } else { FloatCC::GreaterThan };
+                let first = self.b.ins().fcmp(how, a, b);
+                self.choose(first, a, b)
+            }
+            Num::One(one, a) => {
+                let a = self.num(a);
+                self.one(*one, a)
+            }
+            Num::Ray(ray, ends) => {
+                let ray = self.b.ins().iconst(I32, *ray as i64);
+                let mut all = vec![self.ctx, ray, self.row];
+                all.extend(ends.iter().map(|n| self.num(n)));
+                let call = self.b.ins().call(self.host.ray, &all);
+                self.b.inst_results(call)[0]
+            }
+            Num::Flag(y) => {
+                let check = self.yes(y);
+                let (one, zero) = (self.constant(1.0), self.constant(0.0));
+                self.choose(check, one, zero)
+            }
+        }
+    }
+
+    fn one(&mut self, one: One, a: Value) -> Value {
+        match one {
+            One::Minus => self.b.ins().fneg(a),
+            One::Abs => self.b.ins().fabs(a),
+            One::Sqrt => self.b.ins().sqrt(a),
+            One::Floor => self.b.ins().floor(a),
+            One::Ceil => self.b.ins().ceil(a),
+            One::Round => {
+                let half = self.constant(0.5);
+                let more = self.b.ins().fadd(a, half);
+                self.b.ins().floor(more)
+            }
+            One::Sign => {
+                let (zero, one, minus) = (self.constant(0.0), self.constant(1.0), self.constant(-1.0));
+                let above = self.b.ins().fcmp(FloatCC::GreaterThan, a, zero);
+                let below = self.b.ins().fcmp(FloatCC::LessThan, a, zero);
+                let rest = self.choose(below, minus, zero);
+                self.choose(above, one, rest)
+            }
+            One::Sin | One::Cos => self.wave(a, matches!(one, One::Cos)),
+        }
+    }
+
+    /// Sine or cosine of an angle in degrees, exact at every quarter turn.
+    fn wave(&mut self, degrees: Value, cos: bool) -> Value {
+        // The last number of the sum below is a hair off, so that sin(90) is exactly 1.
+        // Take away half turns until -90 to 90 degrees are left. Each half turn flips the sign.
+        let half_turn = self.constant(180.0);
+        let turns = self.b.ins().fdiv(degrees, half_turn);
+        let half = self.constant(0.5);
+        let turns = if cos { self.b.ins().fsub(turns, half) } else { turns };
+        let turns = self.b.ins().nearest(turns);
+        let middle = if cos { self.b.ins().fadd(turns, half) } else { turns };
+        let away = self.b.ins().fmul(middle, half_turn);
+        let rest = self.b.ins().fsub(degrees, away);
+        let to_radians = self.constant(std::f32::consts::PI / 180.0);
+        let r = self.b.ins().fmul(rest, to_radians);
+
+        let square = self.b.ins().fmul(r, r);
+        let mut sum = self.constant(-2.388_985_9e-8);
+        for part in [2.752_556_2e-6, -1.984_087_4e-4, 8.333_331e-3, -1.666_666_6e-1] {
+            let part = self.constant(part);
+            let more = self.b.ins().fmul(sum, square);
+            sum = self.b.ins().fadd(more, part);
+        }
+        // Adding the small part last keeps the rounding error smallest.
+        let small = self.b.ins().fmul(sum, square);
+        let small = self.b.ins().fmul(small, r);
+        let wave = self.b.ins().fadd(r, small);
+
+        let pairs = self.b.ins().fmul(turns, half);
+        let whole = self.b.ins().floor(pairs);
+        let how = if cos { FloatCC::Equal } else { FloatCC::NotEqual };
+        let flip = self.b.ins().fcmp(how, pairs, whole);
+        let flipped = self.b.ins().fneg(wave);
+        self.choose(flip, flipped, wave)
+    }
+}

@@ -1,0 +1,157 @@
+//! What people see of their game with F3: how fast it is, and all its values while it runs.
+//! F6 holds the game, and F7 lets it go on by one picture.
+
+use boltberry::{Align, Blend, Engine, Font, Key, Kind, KindId, Look, Vec2, View, Writing, X, Y};
+
+use crate::world::{Pictures, World};
+
+const WHITE: [u8; 4] = [222, 222, 222, 255];
+const DIM: [u8; 4] = [150, 150, 150, 255];
+const LEMON: [u8; 4] = [198, 240, 60, 255];
+/// The most lines with values.
+const MOST: usize = 28;
+/// Seconds between two new numbers for the speed. Faster is hard to read.
+const EVERY: f32 = 0.4;
+const SIZE: f32 = 13.0;
+
+#[derive(Default)]
+pub struct Monitor {
+    pub shown: bool,
+    pub held: bool,
+    /// The engine's tables for the box and for the letters.
+    tables: Option<[KindId; 2]>,
+    /// Times of all pictures since the last new numbers: count, total, script, drawing, slowest.
+    sums: [f32; 5],
+    speed: [String; 2],
+}
+
+fn number(n: f32) -> String {
+    let n = (n as f64 * 100.0).round() / 100.0 + 0.0;
+    format!("{n}")
+}
+
+/// The names and values of the berry under the mouse.
+fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Vec<(String, f32)>)> {
+    let window = engine.size().max(Vec2::ONE);
+    for (info, kind) in world.program().kinds.iter().zip(world.kinds()).rev() {
+        let view = views[info.fixed as usize];
+        let mouse = view.center + (engine.mouse() - window * 0.5) * Vec2::new(1.0, -1.0) * view.width / window.x;
+        let half = Vec2::from(info.size).abs() * 0.5;
+        let table = engine.berries.table(*kind);
+        let (xs, ys) = (table.column(X), table.column(Y));
+        let hit = (0..table.len()).rev().find(|&i| (Vec2::new(xs[i], ys[i]) - mouse).abs().cmple(half).all());
+        if let Some(row) = hit {
+            let own = |(i, c): (usize, &(String, f32))| (!c.0.contains(' ')).then(|| (c.0.clone(), table.column(i)[row]));
+            return Some((info.name.clone(), info.columns.iter().enumerate().filter_map(own).collect()));
+        }
+    }
+    None
+}
+
+impl Monitor {
+    /// After the engine's tables were made again.
+    pub fn forget(&mut self) {
+        self.tables = None;
+    }
+
+    /// How long the game goes on now. 0 while it is held.
+    pub fn time(&mut self, engine: &Engine, dt: f32) -> f32 {
+        if engine.key_pressed(Key::F3) {
+            self.shown = !self.shown;
+        }
+        if engine.key_pressed(Key::F6) {
+            self.held = !self.held;
+        }
+        if engine.key_pressed(Key::F7) {
+            self.held = true;
+            return 1.0 / 60.0;
+        }
+        if self.held { 0.0 } else { dt }
+    }
+
+    fn measure(&mut self, engine: &Engine) {
+        let t = engine.times();
+        let new = [1.0, t.total, t.update, t.draw];
+        self.sums.iter_mut().zip(new).for_each(|(sum, new)| *sum += new);
+        self.sums[4] = self.sums[4].max(t.total);
+        let [count, total, script, draw, slowest] = self.sums;
+        if total >= EVERY {
+            let ms = |sum: f32| sum / count * 1000.0;
+            self.speed = [
+                format!("{:.0} pictures each second, slowest {:.1} ms", count / total, slowest * 1000.0),
+                format!("game {:.2} ms   drawing {:.2} ms", ms(script), ms(draw)),
+            ];
+            self.sums = [0.0; 5];
+        }
+    }
+
+    pub fn draw(&mut self, engine: &mut Engine, world: &World, pictures: &Pictures, views: [View; 2]) {
+        if self.shown {
+            self.measure(engine);
+        }
+        if !self.shown && !self.held {
+            if let Some(tables) = self.tables {
+                tables.iter().for_each(|t| engine.berries.table_mut(*t).clear());
+            }
+            return;
+        }
+        let [boxes, letters] = *self.tables.get_or_insert_with(|| {
+            [(pictures.square, 998.0), (pictures.letters, 999.0)].map(|(texture, layer)| {
+                engine.berries.add_kind(Kind {
+                    texture,
+                    blend: Blend::Soft,
+                    layer,
+                    look: Look::new(Vec2::ONE),
+                    reach: 0.0,
+                    fields: Vec::new(),
+                    half: None,
+                    visible: true,
+                    fixed: true,
+                })
+            })
+        });
+        let mut lines: Vec<(String, [u8; 4])> = Vec::new();
+        if self.held {
+            lines.push(("Held.  F7: next picture   F6: go on".into(), LEMON));
+        }
+        if self.shown {
+            lines.extend(self.speed.iter().map(|s| (s.clone(), WHITE)));
+            let program = world.program();
+            let counts = program.kinds.iter().zip(world.kinds());
+            let counts: Vec<_> = counts.map(|(k, id)| (&k.name, engine.berries.table(*id).staying())).collect();
+            lines.push((format!("{} berries", counts.iter().map(|c| c.1).sum::<usize>()), WHITE));
+            let mut values = vec![("Berries".to_string(), counts.into_iter().map(|(n, c)| (n.clone(), c as f32)).collect::<Vec<_>>())];
+            let shared = program.shared.iter().zip(&world.ctx.host.shared).filter(|(s, _)| !s.0.contains(' '));
+            values.push(("Game".into(), shared.map(|(s, v)| (s.0.clone(), *v)).collect()));
+            values.extend(under(world, engine, views));
+            for (name, values) in values.into_iter().filter(|v| !v.1.is_empty()) {
+                lines.push((name, LEMON));
+                let more = values.len().saturating_sub(MOST);
+                lines.extend(values.into_iter().take(MOST).map(|(n, v)| (format!("{n}  {}", number(v)), DIM)));
+                if more > 0 {
+                    lines.push((format!("and {more} more"), DIM));
+                }
+            }
+        }
+        // Everything is as big as in the editor, whatever size the game has.
+        let window = engine.size().max(Vec2::ONE);
+        let one = views[1].width / window.x * engine.scale();
+        let corner = Vec2::new(-window.x, window.y) * 0.5 * views[1].width / window.x + Vec2::new(8.0, -8.0) * one;
+        let high = SIZE * 1.35;
+        let table = engine.berries.table_mut(letters);
+        table.clear();
+        let mut wide: f32 = 0.0;
+        for (i, (text, color)) in lines.iter().enumerate() {
+            let place = corner + Vec2::new(8.0, -(6.0 + high * (i as f32 + 0.5))) * one;
+            let writing =
+                Writing { text, place, angle: 0.0, size: SIZE * one, color: *color, align: Align::Left, font: Font::Plain };
+            wide = wide.max(engine.letters.write(table, views[1], writing));
+        }
+        let size = Vec2::new(wide + 16.0 * one, (high * lines.len() as f32 + 12.0) * one);
+        let table = engine.berries.table_mut(boxes);
+        table.clear();
+        table.add_values(&[corner.x + size.x * 0.5, corner.y - size.y * 0.5, 998.0, 0.0]);
+        table.set_color([24, 24, 24, 225]);
+        table.looks_mut()[0].size = size;
+    }
+}

@@ -1,0 +1,51 @@
+berry Floor
+  picture square
+  color 90 84 130
+  size 560 40
+  solid
+
+berry Wall
+  picture square
+  color 90 84 130
+  size 20 900
+  solid
+
+berry Title
+  text "Pop the balls!"
+  size 56
+  layer 10
+
+berry Play
+  text "PLAY"
+  size 40
+  color 190 240 80
+  layer 10
+
+  every frame
+    angle = 0
+    if over
+      angle = sin(time * 500) * 5
+    if clicked
+      play click
+      go to Game
+
+berry Score
+  text "Score {score}"
+  align left
+  size 24
+  layer 10
+  x = -465
+  y = 290
+
+berry Best
+  text "Best {best}"
+  align left
+  size 24
+  layer 10
+  x = -465
+  y = 255
+
+berry Result
+  text "Score {score}   Best {best}"
+  size 44
+  layer 10

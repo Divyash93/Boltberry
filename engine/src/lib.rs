@@ -1,0 +1,57 @@
+//! Boltberry: a small, very fast 2D engine core.
+//!
+//! How it stays fast:
+//! * Every value has its own list, so moving things only touches the memory it needs.
+//! * Only lists that changed are sent to the graphics card: 8 bytes for a berry that
+//!   moves, nothing for one that stands still.
+//! * All berries of one kind sit together in one table, and each table is one draw call.
+//! * Touch checks and physics only look at berries that are near each other.
+//!
+//! How it stays ready for 3D: positions are x, y, z, the camera is a normal 4x4 matrix,
+//! and there is a depth buffer. 2D is a flat camera looking at that 3D space.
+
+mod berries;
+mod camera;
+mod effects;
+mod eye;
+mod form;
+mod gamepad;
+mod gpu;
+mod letters;
+mod lights;
+mod mesh;
+mod music;
+mod physics;
+mod picture;
+mod rays;
+mod run;
+mod screen;
+pub mod shaders;
+mod sound;
+mod sprites;
+mod touch;
+mod video;
+
+pub use berries::{ANGLE, Berries, Berry, Kind, KindId, OWN, Table, X, Y, Z};
+pub use camera::Camera;
+pub use effects::{Burst, Effect, Effects};
+pub use eye::Sight;
+pub use gamepad::{Gamepad, Pad};
+pub use glam::{Mat4, Vec2, Vec3};
+pub use gpu::{Blend, Filter, GpuInfo, TextureId};
+pub use letters::{Align, Font, Letters, View, Writing};
+pub use lights::{Light, Lights};
+pub use mesh::{Mesh, MeshPart, MeshVertex, Mix};
+pub use music::Song;
+pub use form::CORNERS;
+pub use physics::{Body, Moves, Shape, Tie};
+pub use picture::{Frames, Picture};
+pub use rays::Rays;
+pub use run::{Config, Engine, FrameTimes, Game, Press, run};
+pub use screen::Screen;
+pub use shaders::ShaderId;
+pub use sound::{Sounding, Clip, SOUNDS, SoundId, Speaker};
+pub use sprites::Look;
+pub use video::VideoPicture;
+pub use winit::event::MouseButton as Mouse;
+pub use winit::keyboard::KeyCode as Key;

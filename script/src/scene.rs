@@ -1,0 +1,474 @@
+//! Finds the berries that a game places in its `start`, and changes them in the script's text.
+//!
+//! The editor uses this. The script stays the only place where a game is kept: everything else
+//! in it, like comments and empty lines, stays exactly as the person wrote it.
+
+use crate::Error;
+use crate::check::constant;
+use crate::grid::Grid;
+use crate::patch::{Patch, comment_of, space_of, tidy};
+use crate::read::{Reader, Row, Token, rows};
+
+/// One `make` in the game's `start` that always happens, at a place written in plain numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub kind: String,
+    /// All values it gets that are plain numbers. Without x or y, the berry's own are used.
+    pub values: Vec<(String, f32)>,
+    /// First and last line. Lines count from 0 here.
+    lines: [usize; 2],
+    /// The lines that set a value.
+    set: Vec<(String, usize)>,
+    /// The line of its `start`.
+    start: usize,
+}
+
+/// What a game has at the start.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scene {
+    pub placed: Vec<Placed>,
+    /// Maps that are drawn with letters, at a place in plain numbers.
+    pub maps: Vec<Grid>,
+    /// How many more `make` and `map` there are whose place is worked out by code.
+    pub by_code: usize,
+    /// The file of the music that plays at the start.
+    pub music: Option<String>,
+    music_line: usize,
+    /// The line of each `start`, and how many things are directly inside.
+    starts: Vec<(usize, usize)>,
+    /// New lines go before this line.
+    end: usize,
+    /// What must be written before the first berry, and the space in front of each berry.
+    lead: String,
+    space: String,
+}
+
+fn starts_with(row: &Row, word: &str) -> bool {
+    matches!(row.tokens.first(), Some(Token::Name(n)) if n == word)
+}
+
+/// How many of these rows are further to the right than `indent`.
+fn inside(rows: &[Row], indent: usize) -> usize {
+    rows.iter().take_while(|r| r.indent > indent).count()
+}
+
+impl Scene {
+    /// What the game's `start` places. None if this text has no `game` part.
+    pub fn read(text: &str) -> Result<Option<Self>, Error> {
+        Self::read_level(text, None)
+    }
+
+    /// What a level places, or without a name the game's `start`. None if it is not in this text.
+    pub fn read_level(text: &str, level: Option<&str>) -> Result<Option<Self>, Error> {
+        let rows = rows(0, text)?;
+        let lines: Vec<&str> = text.lines().collect();
+        let space = |row: &Row| space_of(lines[row.at.line - 1]);
+        let top = rows.first().map_or(0, |r| r.indent);
+        let wanted = |r: &Row| match (level, &r.tokens[..]) {
+            (None, _) => starts_with(r, "game"),
+            (Some(level), [Token::Name(word), Token::Name(name)]) => word == "level" && name == level,
+            (Some(level), [Token::Name(word), Token::Number(n)]) => word == "level" && n.to_string() == level,
+            _ => false,
+        };
+        let Some(game) = rows.iter().position(|r| r.indent == top && wanted(r)) else {
+            return Ok(None);
+        };
+        let body = &rows[game + 1..];
+        let body = &body[..inside(body, top)];
+        let deep = body.first().map_or_else(|| space(&rows[game]) + "  ", space);
+        let mut scene = Self {
+            end: body.last().unwrap_or(&rows[game]).at.line,
+            lead: format!("{deep}start"),
+            space: format!("{deep}  "),
+            ..Default::default()
+        };
+        if level.is_some() {
+            // Everything in a level is what happens at its start.
+            (scene.lead, scene.space) = (String::new(), deep);
+            if let Some(first) = body.first() {
+                scene.look(body, first.indent, usize::MAX);
+            }
+            return Ok(Some(scene));
+        }
+        for (i, start) in body.iter().enumerate() {
+            if start.indent != body[0].indent || start.tokens != [Token::Name("start".into())] {
+                continue;
+            }
+            let all = &body[i + 1..];
+            let all = &all[..inside(all, start.indent)];
+            let (Some(first), Some(last)) = (all.first(), all.last()) else { continue };
+            if !scene.lead.is_empty() {
+                (scene.end, scene.lead, scene.space) = (last.at.line, String::new(), space(first));
+            }
+            let start_line = start.at.line - 1;
+            scene.starts.push((start_line, all.iter().filter(|r| r.indent == first.indent).count()));
+            scene.look(all, first.indent, start_line);
+        }
+        Ok(Some(scene))
+    }
+
+    /// Finds everything that is placed by the lines of one start.
+    fn look(&mut self, all: &[Row], indent: usize, start_line: usize) {
+        let scene = self;
+        let songs = all.iter().filter(|r| r.indent == indent).filter_map(|r| match &r.tokens[..] {
+            [Token::Name(a), Token::Name(b), Token::Text(file), ..] if a == "play" && b == "music" => {
+                Some((file.clone(), r.at.line - 1))
+            }
+            _ => None,
+        });
+        if let Some((file, line)) = songs.last() {
+            (scene.music, scene.music_line) = (Some(file), line);
+        }
+        for (j, row) in all.iter().enumerate().filter(|(_, r)| starts_with(r, "make")) {
+            let deeper = &all[j + 1..];
+            let deeper = &deeper[..inside(deeper, row.indent)];
+            let found = if row.indent == indent { placed(row, deeper) } else { None };
+            match found {
+                Some(mut found) => {
+                    found.start = start_line;
+                    scene.placed.push(found);
+                }
+                None => scene.by_code += 1,
+            }
+        }
+        for (j, row) in all.iter().enumerate().filter(|(_, r)| matches!(r.tokens[..], [Token::Name(ref n), Token::Number(_), ..] if n == "map")) {
+            let deeper = &all[j + 1..];
+            let deeper = &deeper[..inside(deeper, row.indent)];
+            match if row.indent == indent { grid(row, deeper) } else { None } {
+                Some(found) => scene.maps.push(Grid { start: start_line, ..found }),
+                None => scene.by_code += 1,
+            }
+        }
+    }
+
+    fn insert(&self, text: &str, lines: Vec<String>) -> String {
+        let mut p = Patch::default();
+        p.before.insert(self.end, self.lead.lines().map(Into::into).chain(lines).collect());
+        p.apply(text)
+    }
+
+    /// The text with one more map.
+    pub fn add_map(&self, text: &str, new: &Grid) -> String {
+        if new.is_empty() { text.into() } else { self.insert(text, new.text(&self.space)) }
+    }
+
+    /// The text with a map as it is now. Without any tile left, the map goes away.
+    pub fn write_map(&self, text: &str, i: usize, new: &Grid) -> String {
+        let old = &self.maps[i];
+        let mut p = Patch::default();
+        if new.is_empty() {
+            p.gone.extend(old.all_lines());
+            self.drop_empty(&mut p, |start| (start == old.start) as usize);
+        } else {
+            new.write(old, text, &mut p);
+        }
+        p.apply(text)
+    }
+
+    /// Takes the line of a `start` out too when nothing would be left inside it.
+    fn drop_empty(&self, p: &mut Patch, gone: impl Fn(usize) -> usize) {
+        p.gone.extend(self.starts.iter().filter(|(line, count)| gone(*line) == *count).map(|(line, _)| *line));
+    }
+
+    /// The text with one more berry.
+    pub fn add(&self, text: &str, kind: &str, x: f32, y: f32) -> String {
+        self.insert(text, vec![format!("{}make {kind} at {}, {}", self.space, tidy(x), tidy(y))])
+    }
+
+    fn make_line(&self, line: &str, i: usize, x: f32, y: f32) -> String {
+        format!("{}make {} at {}, {}{}", space_of(line), self.placed[i].kind, tidy(x), tidy(y), comment_of(line))
+    }
+
+    /// The text with these berries at other places.
+    pub fn shift(&self, text: &str, all: &[(usize, f32, f32)]) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut p = Patch::default();
+        for &(i, x, y) in all {
+            let line = self.placed[i].lines[0];
+            p.new.insert(line, self.make_line(lines[line], i, x, y));
+            p.gone.extend(self.placed[i].set.iter().filter(|s| s.0 == "x" || s.0 == "y").map(|s| s.1));
+        }
+        p.apply(text)
+    }
+
+    /// The text with a second berry like each of these, at other places. They come right after
+    /// the last one of these.
+    pub fn copy(&self, text: &str, all: &[(usize, f32, f32)]) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut new = Vec::new();
+        for &(i, x, y) in all {
+            let Placed { lines: [first, last], set, .. } = &self.placed[i];
+            let place = |n: usize| set.iter().any(|s| s.1 == n && (s.0 == "x" || s.0 == "y"));
+            new.push(self.make_line(lines[*first], i, x, y));
+            new.extend((first + 1..=*last).filter(|n| !place(*n)).map(|n| lines[n].to_string()));
+        }
+        let mut p = Patch::default();
+        if let Some(last) = all.iter().map(|a| self.placed[a.0].lines[1]).max() {
+            p.before.insert(last + 1, new);
+        }
+        p.apply(text)
+    }
+
+    /// The text without these berries.
+    pub fn remove(&self, text: &str, all: &[usize]) -> String {
+        let mut p = Patch::default();
+        for i in all {
+            let [first, last] = self.placed[*i].lines;
+            p.gone.extend(first..=last);
+        }
+        self.drop_empty(&mut p, |start| all.iter().filter(|i| self.placed[**i].start == start).count());
+        p.apply(text)
+    }
+
+    /// The text with another value for one berry. None takes the line out, so it is like all others.
+    pub fn set(&self, text: &str, i: usize, name: &str, value: Option<f32>) -> String {
+        let placed = &self.placed[i];
+        let lines: Vec<&str> = text.lines().collect();
+        let mut p = Patch::default();
+        let known = placed.set.iter().find(|s| s.0 == name).map(|s| s.1);
+        match (known, value) {
+            (Some(line), Some(value)) => {
+                let old = lines[line];
+                p.new.insert(line, format!("{}{name} = {}{}", space_of(old), tidy(value), comment_of(old)));
+            }
+            (Some(line), None) => {
+                p.gone.insert(line);
+            }
+            (None, Some(value)) => {
+                let space = match placed.set.first() {
+                    Some((_, line)) => space_of(lines[*line]),
+                    None => space_of(lines[placed.lines[0]]) + "  ",
+                };
+                p.before.insert(placed.lines[1] + 1, vec![format!("{space}{name} = {}", tidy(value))]);
+            }
+            (None, None) => {}
+        }
+        p.apply(text)
+    }
+
+    /// The text with other music at the start of the game, or with none.
+    pub fn set_music(&self, text: &str, file: Option<&str>) -> String {
+        let new = file.map(|f| format!("play music \"{f}\""));
+        let mut p = Patch::default();
+        match (&self.music, new) {
+            (None, Some(new)) => return self.insert(text, vec![self.space.clone() + &new]),
+            (Some(old), Some(_)) => {
+                let line = text.lines().nth(self.music_line).unwrap_or("");
+                p.new.insert(self.music_line, line.replace(&format!("\"{old}\""), &format!("\"{}\"", file.unwrap())));
+            }
+            (Some(_), None) => {
+                p.gone.insert(self.music_line);
+                let start = self.starts.iter().map(|s| s.0).filter(|s| *s < self.music_line).max();
+                self.drop_empty(&mut p, |line| (Some(line) == start) as usize);
+            }
+            (None, None) => {}
+        }
+        p.apply(text)
+    }
+}
+
+/// Reads one `make` with the lines inside it. None if its place is not in plain numbers.
+fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
+    let mut r = Reader { at: row.at, tokens: &row.tokens[1..] };
+    let kind = r.any_name("").ok()?;
+    let mut values = Vec::new();
+    let mut set = Vec::new();
+    if r.word("at") {
+        for name in ["x", "y"] {
+            values.push((name.to_string(), constant(row.at, &r.expr().ok()?).ok()?));
+            r.sign(",");
+        }
+    }
+    for row in deeper {
+        let mut r = Reader { at: row.at, tokens: &row.tokens };
+        let name = r.any_name("").ok()?;
+        r.sign("=");
+        let value = constant(row.at, &r.expr().ok()?);
+        set.push((name.clone(), row.at.line - 1));
+        if name == "x" || name == "y" {
+            values.push((name, value.ok()?));
+        } else if let Ok(value) = value {
+            values.push((name, value));
+        }
+    }
+    let last = deeper.last().unwrap_or(row).at.line - 1;
+    Some(Placed { kind, values, lines: [row.at.line - 1, last], set, start: 0 })
+}
+
+/// Reads one `map` with its rows. None if its place is not in plain numbers.
+fn grid(row: &Row, deeper: &[Row]) -> Option<Grid> {
+    let [_, Token::Number(size), rest @ ..] = &row.tokens[..] else { return None };
+    let mut r = Reader { at: row.at, tokens: rest };
+    let mut found = Grid { size: *size, line: row.at.line - 1, ..Default::default() };
+    if r.word("at") {
+        for i in 0..2 {
+            found.at[i] = constant(row.at, &r.expr().ok()?).ok()?;
+            r.sign(",");
+        }
+    }
+    for row in deeper {
+        let [Token::Text(letters)] = &row.tokens[..] else { return None };
+        found.rows.push(letters.chars().collect());
+        found.lines.push(Some(row.at.line - 1));
+    }
+    Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Program;
+
+    const GAME: &str = "# My game
+game
+  title \"Hi\"  # name
+
+  start
+    make Hero   # the player
+    make Coin
+      x = 10
+      # how much it is worth
+      worth = 5
+      y = -20 + 5
+    repeat 3
+      make Coin
+    make Coin
+      x = random(0, 5)
+
+    make Coin at 1, 2
+
+  every frame
+    let a = 1
+
+berry Hero
+  y = 7
+berry Coin
+  worth = 1
+";
+
+    fn scene(text: &str) -> Scene {
+        // Whatever was changed, it must still be a working game.
+        if let Err(e) = Program::new(&[text]) {
+            panic!("{}: {}\n{text}", e.at.line, e.message);
+        }
+        Scene::read(text).unwrap().unwrap()
+    }
+
+    fn values(scene: &Scene, i: usize) -> Vec<(&str, f32)> {
+        scene.placed[i].values.iter().map(|(n, v)| (n.as_str(), *v)).collect()
+    }
+
+    #[test]
+    fn finds_berries_placed_in_plain_numbers() {
+        let s = scene(GAME);
+        let kinds: Vec<_> = s.placed.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, ["Hero", "Coin", "Coin"]);
+        assert_eq!(values(&s, 0), []);
+        assert_eq!(values(&s, 1), [("x", 10.0), ("worth", 5.0), ("y", -15.0)]);
+        assert_eq!(values(&s, 2), [("x", 1.0), ("y", 2.0)]);
+        assert_eq!(s.by_code, 2);
+        assert_eq!(Scene::read("berry A\n").unwrap(), None);
+    }
+
+    #[test]
+    fn moving_changes_only_that_berry() {
+        let s = scene(GAME);
+        let moved = s.shift(GAME, &[(0, 5.0, -6.5)]);
+        assert_eq!(moved, GAME.replace("make Hero   # the player", "make Hero at 5, -6.5  # the player"));
+        let moved = s.shift(GAME, &[(1, -0.001, 30.0)]);
+        let wanted = GAME
+            .replace("    make Coin\n      x = 10\n", "    make Coin at 0, 30\n")
+            .replace("      y = -20 + 5\n", "");
+        assert_eq!(moved, wanted);
+        assert_eq!(values(&scene(&moved), 1), [("x", 0.0), ("y", 30.0), ("worth", 5.0)]);
+        // The same with Windows line ends.
+        let windows = GAME.replace('\n', "\r\n");
+        assert_eq!(scene(&windows).shift(&windows, &[(1, -0.001, 30.0)]), wanted.replace('\n', "\r\n"));
+    }
+
+    #[test]
+    fn adding_copying_and_removing_fit_together() {
+        let s = scene(GAME);
+        let more = s.add(GAME, "Coin", 7.0, 8.0);
+        assert_eq!(more, GAME.replace("at 1, 2\n", "at 1, 2\n    make Coin at 7, 8\n"));
+        assert_eq!(scene(&more).remove(&more, &[3]), GAME);
+
+        let copied = s.copy(GAME, &[(1, 3.0, 4.0)]);
+        let c = scene(&copied);
+        assert_eq!(c.placed.len(), 4);
+        assert_eq!(values(&c, 1), values(&s, 1), "the first one stays");
+        assert_eq!(values(&c, 2), [("x", 3.0), ("y", 4.0), ("worth", 5.0)]);
+        assert_eq!(c.remove(&copied, &[2]), GAME);
+
+        let fewer = s.remove(GAME, &[1]);
+        assert_eq!(scene(&fewer).placed.len(), 2);
+    }
+
+    #[test]
+    fn many_berries_change_together() {
+        let text = "game\n  start\n    make A at 1, 1\n      v = 2\n    make A at 2, 2\n    make A at 3, 3\nberry A\n  v = 1\n";
+        let s = scene(text);
+        let places = |text: &str| scene(text).placed.iter().map(|p| p.values[0].1).collect::<Vec<_>>();
+        assert_eq!(places(&s.shift(text, &[(0, 8.0, 1.0), (2, 9.0, 1.0)])), [8.0, 2.0, 9.0]);
+        assert_eq!(places(&s.copy(text, &[(0, 8.0, 1.0), (1, 9.0, 1.0)])), [1.0, 2.0, 8.0, 9.0, 3.0]);
+        assert_eq!(places(&s.remove(text, &[0, 2])), [2.0]);
+        assert_eq!(s.remove(text, &[2, 0, 1]), "game\nberry A\n  v = 1\n");
+    }
+
+    #[test]
+    fn one_berry_can_have_its_own_values() {
+        let s = scene(GAME);
+        let set = s.set(GAME, 1, "worth", Some(9.5));
+        assert_eq!(set, GAME.replace("worth = 5", "worth = 9.5"));
+        assert_eq!(s.set(GAME, 1, "worth", None), GAME.replace("      worth = 5\n", ""));
+        let set = s.set(GAME, 2, "worth", Some(3.0));
+        assert_eq!(set, GAME.replace("at 1, 2\n", "at 1, 2\n      worth = 3\n"));
+        assert_eq!(scene(&set).set(&set, 2, "worth", None), GAME);
+    }
+
+    #[test]
+    fn music_is_added_changed_and_removed() {
+        for text in [GAME, "game\nberry A\n"] {
+            let one = scene(text).set_music(text, Some("a.mp3"));
+            assert_eq!(scene(&one).music.as_deref(), Some("a.mp3"));
+            let two = scene(&one).set_music(&one, Some("b.ogg"));
+            assert_eq!(two, one.replace("a.mp3", "b.ogg"));
+            assert_eq!(scene(&two).set_music(&two, None), text);
+        }
+    }
+
+    #[test]
+    fn levels_are_changed_the_same_way() {
+        let text = "game\n  start\n    make A at 1, 1\n\nlevel Cave\n  make A at 5, 5\n    v = 3\n\nlevel 2\n\nberry A\n  v = 1\n";
+        let read = |text: &str, level: &str| {
+            assert!(Program::new(&[text]).is_ok(), "{text}");
+            Scene::read_level(text, Some(level)).unwrap().unwrap()
+        };
+        let cave = read(text, "Cave");
+        assert_eq!(values(&cave, 0), [("x", 5.0), ("y", 5.0), ("v", 3.0)]);
+        assert_eq!(cave.shift(text, &[(0, 6.0, 7.0)]), text.replace("5, 5", "6, 7"));
+        assert_eq!(cave.add(text, "A", 8.0, 9.0), text.replace("v = 3\n", "v = 3\n  make A at 8, 9\n"));
+        assert_eq!(cave.remove(text, &[0]), text.replace("  make A at 5, 5\n    v = 3\n", ""));
+        let two = read(text, "2");
+        assert!(two.placed.is_empty());
+        let more = two.add(text, "A", 1.0, 2.0);
+        assert_eq!(more, text.replace("level 2\n", "level 2\n  make A at 1, 2\n"));
+        assert_eq!(read(&more, "2").set_music(&more, Some("a.mp3")).matches("  play music \"a.mp3\"").count(), 1);
+        assert_eq!(Scene::read_level(text, Some("3")).unwrap(), None);
+        // The game's own start is still found.
+        assert_eq!(scene(text).placed.len(), 1);
+    }
+
+    #[test]
+    fn works_without_a_start_and_leaves_none_empty() {
+        for game in ["game\nberry A\n", "game", "game\n  score = 1\n\nberry A\n", "game\r\n\tscore = 1"] {
+            let with = |t: &str| if t.contains("berry A") { t.to_string() } else { format!("{t}\nberry A\n") };
+            let more = scene(&with(game)).add(game, "A", 1.0, 2.0);
+            let s = scene(&with(&more));
+            assert_eq!(values(&s, 0), [("x", 1.0), ("y", 2.0)]);
+            let none = s.remove(&more, &[0]);
+            assert_eq!(none.trim_end(), game.trim_end(), "start goes away with its last berry");
+            assert_eq!(scene(&with(&none)).placed.len(), 0);
+        }
+    }
+}

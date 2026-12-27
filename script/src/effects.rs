@@ -1,0 +1,469 @@
+//! Everything for the eye: particles, lights, screen effects and shaders.
+
+use crate::check::{Checked, Do, Num};
+use crate::read::{At, Expr, Part, Reader, Setting, Token};
+use crate::{Error, KindInfo, Picture, PictureFile, X, Y};
+
+/// Ready made effects. The first ones are what most games need.
+pub const EFFECTS: [&str; 6] = ["sparks", "explosion", "smoke", "fire", "dust", "magic"];
+
+/// Screen effects that are one number: the name, the number if only the word is written, and
+/// the biggest number. Scripts can change them while the game runs.
+pub const SCREEN: [(&str, f32, f32); 6] = [
+    ("dark", 0.8, 1.0),
+    ("glow", 0.6, 4.0),
+    ("vignette", 0.5, 1.0),
+    ("grey", 1.0, 1.0),
+    ("scanlines", 0.3, 1.0),
+    ("blocky", 4.0, 64.0),
+];
+
+/// How the particles of an effect look and move.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectInfo {
+    pub name: String,
+    /// How many at once. For a berry with a `stream`: how many each second.
+    pub amount: f32,
+    /// Seconds. Every particle gets something between the two.
+    pub life: [f32; 2],
+    pub speed: [f32; 2],
+    /// Where they fly to, in degrees: 0 is right, 90 is up.
+    pub direction: f32,
+    /// How wide they spread around the direction. 360 is everywhere.
+    pub spread: f32,
+    /// At the beginning and at the end.
+    pub size: [f32; 2],
+    pub color: [[u8; 4]; 2],
+    /// How strongly they fall. 1 is like berries, less than 0 goes up.
+    pub gravity: f32,
+    /// How quickly the air stops them.
+    pub slow: f32,
+    /// Degrees each second.
+    pub spin: f32,
+    /// None is a soft dot.
+    pub picture: Option<Picture>,
+    /// Bright, like fire: colours add up.
+    pub glow: bool,
+    pub layer: f32,
+    /// Stays on the screen when the camera moves.
+    pub fixed: bool,
+}
+
+impl Default for EffectInfo {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            amount: 30.0,
+            life: [0.4, 0.8],
+            speed: [60.0, 200.0],
+            direction: 90.0,
+            spread: 360.0,
+            size: [10.0; 2],
+            color: [[255; 4], [255, 255, 255, 0]],
+            gravity: 0.0,
+            slow: 0.0,
+            spin: 0.0,
+            picture: None,
+            glow: false,
+            layer: 0.0,
+            fixed: false,
+        }
+    }
+}
+
+impl EffectInfo {
+    /// One of [`EFFECTS`].
+    pub fn ready_made(name: &str) -> Option<Self> {
+        let [r, g, b] = [[255, 225, 130, 255], [255, 90, 20, 0], [255, 60, 10, 0]];
+        let base = Self { name: name.into(), ..Self::default() };
+        Some(match name {
+            "sparks" => Self { life: [0.3, 0.7], speed: [80.0, 320.0], size: [8.0, 2.0], color: [r, g], gravity: 0.5, slow: 1.0, glow: true, ..base },
+            "explosion" => Self { amount: 80.0, life: [0.3, 0.9], speed: [20.0, 420.0], size: [34.0, 8.0], color: [r, b], slow: 3.0, glow: true, ..base },
+            "smoke" => Self {
+                amount: 20.0,
+                life: [1.0, 2.0],
+                speed: [20.0, 60.0],
+                spread: 50.0,
+                size: [16.0, 56.0],
+                color: [[165, 165, 172, 150], [110, 110, 120, 0]],
+                gravity: -0.02,
+                slow: 0.6,
+                ..base
+            },
+            "fire" => Self { amount: 60.0, life: [0.35, 0.9], speed: [40.0, 120.0], spread: 36.0, size: [30.0, 6.0], color: [[255, 190, 70, 220], b], gravity: -0.1, glow: true, ..base },
+            "dust" => Self { amount: 12.0, life: [0.3, 0.6], speed: [20.0, 90.0], spread: 160.0, size: [8.0, 22.0], color: [[200, 185, 160, 140], [200, 185, 160, 0]], slow: 3.0, ..base },
+            "magic" => Self { amount: 25.0, life: [0.6, 1.4], speed: [10.0, 90.0], size: [12.0, 2.0], color: [[150, 220, 255, 255], [190, 80, 255, 0]], gravity: -0.05, slow: 1.0, glow: true, ..base },
+            _ => return None,
+        })
+    }
+}
+
+/// A shader file, and which own values it gets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shading {
+    /// Place in [`crate::Program::shaders`].
+    pub file: usize,
+    /// Columns of the berry, or for the screen: places of shared values. At most 4.
+    pub own: Vec<usize>,
+}
+
+/// An instruction for the eye, as it is written.
+#[derive(Clone, Debug)]
+pub enum Ask {
+    Burst { effect: String, count: Option<Expr>, at: Option<[Expr; 2]>, direction: Option<Expr>, color: Option<[Expr; 3]> },
+    Shake(Expr),
+    /// `shake on` and `shake off`
+    Shaking(bool),
+    Flash { color: Option<[Expr; 3]>, seconds: Expr },
+    /// True goes to the colour, false comes back from it.
+    Fade { out: bool, color: Option<[Expr; 3]>, seconds: Expr },
+}
+
+/// What a running script asked for. Values that were not given are NaN.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Asked {
+    /// The place in [`crate::Program::effects`].
+    Burst { effect: usize, at: [f32; 2], count: f32, direction: f32, color: [f32; 3] },
+    Shake(f32),
+    Shaking(bool),
+    Flash { seconds: f32, color: [f32; 3] },
+    Fade { out: bool, seconds: f32, color: [f32; 3] },
+}
+
+const SHAKE: u32 = 0;
+const SHAKING: u32 = 1;
+const FLASH: u32 = 2;
+const FADE: u32 = 3;
+/// This number and all above it are bursts.
+const BURST: u32 = 4;
+
+impl Asked {
+    pub(crate) fn new(what: u32, values: &[f32]) -> Self {
+        let n = |i: usize| values.get(i).copied().unwrap_or(f32::NAN);
+        match what {
+            SHAKE => Self::Shake(n(0)),
+            SHAKING => Self::Shaking(n(0) != 0.0),
+            FLASH => Self::Flash { seconds: n(0), color: [n(1), n(2), n(3)] },
+            FADE => Self::Fade { seconds: n(0), color: [n(1), n(2), n(3)], out: n(4) != 0.0 },
+            _ => Self::Burst { effect: (what - BURST) as usize, at: [n(0), n(1)], count: n(2), direction: n(3), color: [n(4), n(5), n(6)] },
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn fail<T>(at: At, message: impl Into<String>) -> Result<T> {
+    Err(Error { at, message: message.into() })
+}
+
+/// Reads `burst`, `shake`, `flash` or `fade`. None if the line is something else, also when
+/// it changes a value that has such a name.
+pub(crate) fn read(r: &mut Reader) -> Result<Option<Ask>> {
+    let at = r.at;
+    if let Some(Token::Sign("=" | "+=" | "-=" | "*=" | "/=" | ".")) = r.tokens.get(1) {
+        return Ok(None);
+    }
+    fn color(r: &mut Reader) -> Result<Option<[Expr; 3]>> {
+        Ok(if r.word("color") { Some([r.expr()?, r.expr()?, r.expr()?]) } else { None })
+    }
+    fn seconds(r: &mut Reader, most: f32) -> Result<Expr> {
+        if r.tokens.is_empty() || matches!(r.tokens, [Token::Name(n), ..] if n == "color") {
+            return Ok(Expr::Number(most));
+        }
+        let seconds = r.expr()?;
+        if !r.word("seconds") && !r.word("second") {
+            return fail(r.at, "Say how long it takes, like: 0.5 seconds");
+        }
+        Ok(seconds)
+    }
+    /// The colour can stand before or after the time.
+    fn both(r: &mut Reader, most: f32) -> Result<(Option<[Expr; 3]>, Expr)> {
+        let first = color(r)?;
+        let time = seconds(r, most)?;
+        Ok((if first.is_some() { first } else { color(r)? }, time))
+    }
+    Ok(Some(if r.word("burst") {
+        let effect = r.any_name("an effect, like: burst sparks")?;
+        let (mut count, mut place, mut direction, mut tint) = (None, None, None, None);
+        while !r.tokens.is_empty() {
+            if r.word("at") {
+                let x = r.expr()?;
+                if !r.sign(",") {
+                    return fail(at, format!("Write the place like this: burst {effect} at 100, -50"));
+                }
+                place = Some([x, r.expr()?]);
+            } else if r.word("direction") {
+                direction = Some(r.expr()?);
+            } else if matches!(r.tokens, [Token::Name(n), ..] if n == "color") {
+                tint = color(r)?;
+            } else if count.is_none() {
+                count = Some(r.expr()?);
+            } else {
+                return fail(at, format!("Write it like this: burst {effect} 30 at x, y color 255 200 60"));
+            }
+        }
+        Ask::Burst { effect, count, at: place, direction, color: tint }
+    } else if r.word("shake") {
+        if r.word("on") {
+            Ask::Shaking(true)
+        } else if r.word("off") {
+            Ask::Shaking(false)
+        } else if r.tokens.is_empty() {
+            Ask::Shake(Expr::Number(10.0))
+        } else {
+            Ask::Shake(r.expr()?)
+        }
+    } else if r.word("flash") {
+        let (color, seconds) = both(r, 0.25)?;
+        Ask::Flash { color, seconds }
+    } else if r.word("fade") {
+        let out = !r.word("in");
+        if out {
+            r.word("out");
+        }
+        let (color, seconds) = both(r, 1.0)?;
+        Ask::Fade { out, color, seconds }
+    } else {
+        return Ok(None);
+    }))
+}
+
+/// The place of an effect. Ready made ones are only added when they are used.
+pub(crate) fn effect_named(all: &mut Checked, at: At, name: &str) -> Result<usize> {
+    if let Some(i) = all.effects.iter().position(|e| e.name == name) {
+        return Ok(i);
+    }
+    let Some(ready) = EffectInfo::ready_made(name) else {
+        let known: Vec<&str> = all.effects.iter().map(|e| e.name.as_str()).chain(EFFECTS).collect();
+        let hint = crate::check::guess(name, known.into_iter());
+        return fail(at, format!("There is no effect called \"{name}\"{hint}. Ready made are: {}. Or make your own: effect {name}", EFFECTS.join(", ")));
+    };
+    all.effects.push(ready);
+    Ok(all.effects.len() - 1)
+}
+
+/// Turns an instruction into numbers. `effect` is the place of its effect, `me` is true in a
+/// berry, and `num` works out one number.
+pub(crate) fn check_ask(ask: &Ask, effect: usize, me: bool, mut num: impl FnMut(&Expr) -> Result<Num>) -> Result<Do> {
+    const NONE: Num = Num::Const(f32::NAN);
+    let mut list = |from: &[Option<&Expr>]| -> Result<Vec<Num>> { from.iter().map(|e| e.map_or(Ok(NONE), &mut num)).collect() };
+    fn three(color: &Option<[Expr; 3]>) -> [Option<&Expr>; 3] {
+        std::array::from_fn(|i| color.as_ref().map(|c| &c[i]))
+    }
+    Ok(match ask {
+        Ask::Burst { count, at: place, direction, color, .. } => {
+            let mut values = match place {
+                Some([x, y]) => list(&[Some(x), Some(y)])?,
+                None if me => vec![Num::Me(X), Num::Me(Y)],
+                None => vec![Num::Const(0.0); 2],
+            };
+            values.extend(list(&[count.as_ref(), direction.as_ref()])?);
+            values.extend(list(&three(color))?);
+            Do::Ask(BURST + effect as u32, values)
+        }
+        Ask::Shake(n) => Do::Ask(SHAKE, list(&[Some(n)])?),
+        Ask::Shaking(on) => Do::Ask(SHAKING, vec![Num::Const(*on as u8 as f32)]),
+        Ask::Flash { color, seconds } => {
+            let [r, g, b] = three(color);
+            Do::Ask(FLASH, list(&[Some(seconds), r, g, b])?)
+        }
+        Ask::Fade { out, color, seconds } => {
+            let [r, g, b] = three(color);
+            let mut values = list(&[Some(seconds), r, g, b])?;
+            values.push(Num::Const(*out as u8 as f32));
+            Do::Ask(FADE, values)
+        }
+    })
+}
+
+/// One number, or two with `to` between them.
+fn range(at: At, name: &str, setting: &Setting, example: &str) -> Result<[f32; 2]> {
+    match setting {
+        Setting::Numbers(n) if n.len() == 1 => Ok([n[0]; 2]),
+        Setting::Range(a, b) if a.len() == 1 && b.len() == 1 => Ok([a[0], b[0]]),
+        _ => fail(at, format!("Write {name} like this: {example}")),
+    }
+}
+
+fn one(at: At, name: &str, setting: &Setting, example: &str) -> Result<f32> {
+    match setting {
+        Setting::Numbers(n) if n.len() == 1 => Ok(n[0]),
+        _ => fail(at, format!("Write {name} like this: {example}")),
+    }
+}
+
+fn picture_file(all: &mut Checked, at: At, name: &str) -> Picture {
+    let known = all.pictures.iter().position(|p| p.name == name && p.frames == [1, 1]);
+    Picture::File(known.unwrap_or_else(|| {
+        all.pictures.push(PictureFile { at, name: name.into(), frames: [1, 1] });
+        all.pictures.len() - 1
+    }))
+}
+
+/// Reads an `effect` part.
+pub(crate) fn check_effect(all: &mut Checked, part: &Part) -> Result<()> {
+    let name = part.name.clone().unwrap_or_default();
+    if all.effects.iter().any(|e| e.name == name) {
+        return fail(part.at, format!("There are two effects called \"{name}\""));
+    }
+    if let Some((at, value, _)) = part.values.first() {
+        return fail(*at, format!("An effect has only settings. Write it without the sign: {value} 5"));
+    }
+    if let Some((at, ..)) = part.blocks.first() {
+        return fail(*at, "An effect does nothing by itself. Start it in a berry, like: burst sparks");
+    }
+    // Something called `fire` begins as the ready made fire, so only the difference is written.
+    let mut e = EffectInfo::ready_made(&name).unwrap_or(EffectInfo { name, ..Default::default() });
+    for (at, name, setting) in &part.settings {
+        let at = *at;
+        match (name.as_str(), setting) {
+            ("amount", _) => e.amount = one(at, name, setting, "amount 30")?.clamp(0.0, 100_000.0),
+            ("life", _) => {
+                e.life = range(at, name, setting, "life 0.5, or: life 0.4 to 0.8")?;
+                if e.life.iter().any(|l| !(0.01..=600.0).contains(l)) {
+                    return fail(at, "The life is in seconds, from 0.01 to 600");
+                }
+            }
+            ("speed", _) => e.speed = range(at, name, setting, "speed 200, or: speed 100 to 300")?,
+            ("size", _) => e.size = range(at, name, setting, "size 10, or from first to last: size 10 to 0")?,
+            ("direction", _) => e.direction = one(at, name, setting, "direction 90")?,
+            ("spread", _) => e.spread = one(at, name, setting, "spread 45")?,
+            ("gravity", _) => e.gravity = one(at, name, setting, "gravity 0.5")?,
+            ("slow", _) => e.slow = one(at, name, setting, "slow 2")?.clamp(0.0, 100.0),
+            ("spin", _) => e.spin = one(at, name, setting, "spin 180")?,
+            ("layer", _) => e.layer = one(at, name, setting, "layer 2")?,
+            ("color", Setting::Range(a, b)) => {
+                // The end is see-through if nothing else is said.
+                let last = crate::check::color(at, name, &Setting::Numbers(b.clone()))?;
+                let first = crate::check::color(at, name, &Setting::Numbers(a.clone()))?;
+                e.color = [first, if b.len() == 4 { last } else { [last[0], last[1], last[2], 0] }];
+            }
+            ("color", _) => {
+                let c = crate::check::color(at, name, setting)?;
+                e.color = [c, [c[0], c[1], c[2], 0]];
+            }
+            ("glow", Setting::Words(w)) if w.is_empty() => e.glow = true,
+            ("fixed", Setting::Words(w)) if w.is_empty() => e.fixed = true,
+            ("picture", Setting::Text(file)) => e.picture = Some(picture_file(all, at, file)),
+            ("picture", Setting::Words(w)) if matches!(w[..], [ref w] if ["ball", "square", "soft"].contains(&w.as_str())) => {
+                e.picture = match w[0].as_str() {
+                    "ball" => Some(Picture::Ball),
+                    "square" => Some(Picture::Square),
+                    _ => None,
+                };
+            }
+            ("picture", _) => return fail(at, "Write picture like this: picture \"star.png\", picture soft, picture ball or picture square"),
+            ("glow" | "fixed", _) => return fail(at, format!("Write only: {name}")),
+            _ => {
+                let known = [
+                    "amount", "life", "speed", "size", "direction", "spread", "gravity", "slow", "spin", "layer", "color", "glow",
+                    "picture", "fixed",
+                ];
+                let hint = crate::check::guess(name, known.into_iter());
+                return fail(at, format!("An effect has no setting \"{name}\"{hint}. It has: {}", known.join(", ")));
+            }
+        }
+    }
+    all.effects.push(e);
+    Ok(())
+}
+
+/// One word of a screen effect in the `game` part. False if it is another setting.
+pub(crate) fn check_screen(all: &mut Checked, at: At, name: &str, setting: &Setting) -> Result<bool> {
+    let plain = matches!(setting, Setting::Words(w) if w.is_empty());
+    match name {
+        "tint" => all.game.tint = crate::check::color(at, name, setting)?,
+        _ => {
+            let Some((_, usual, most)) = SCREEN.iter().find(|s| s.0 == name) else { return Ok(false) };
+            let value = if plain { *usual } else { one(at, name, setting, &format!("{name}, or with a number: {name} {usual}"))? };
+            if !(0.0..=*most).contains(&value) {
+                return fail(at, format!("The number for {name} goes from 0 to {most}"));
+            }
+            crate::check::hidden(all, format!("effect {name}"), value);
+        }
+    }
+    Ok(true)
+}
+
+fn shader_file(all: &mut Checked, at: At, file: &str) -> usize {
+    all.shaders.iter().position(|s| s.1 == file).unwrap_or_else(|| {
+        all.shaders.push((at, file.into()));
+        all.shaders.len() - 1
+    })
+}
+
+/// `shader "wave.wgsl"`, and the names of own values behind it. `find` gives the place of a value.
+pub(crate) fn check_shader(all: &mut Checked, at: At, setting: &Setting, find: impl Fn(&Checked, &str) -> Option<usize>) -> Result<Shading> {
+    let (file, names) = match setting {
+        Setting::Text(file) => (file, &[][..]),
+        Setting::File(file, names) => (file, &names[..]),
+        _ => return fail(at, "Write the file of the shader like this: shader \"wave.wgsl\". With own values: shader \"wave.wgsl\" speed power"),
+    };
+    if names.len() > 4 {
+        return fail(at, "A shader can get at most 4 values");
+    }
+    let mut own = Vec::new();
+    for name in names {
+        match find(all, name) {
+            Some(place) => own.push(place),
+            None => return fail(at, format!("There is no value \"{name}\" here. Add it, like: {name} = 1")),
+        }
+    }
+    Ok(Shading { file: shader_file(all, at, file), own })
+}
+
+/// Settings of a berry that belong to the eye. False if it is another setting.
+///
+/// `first` collects the values that such a berry has, and what they are at first.
+pub(crate) fn check_berry(kind: &mut KindInfo, first: &mut Vec<(&'static str, f32)>, at: At, name: &str, setting: &Setting) -> Result<bool> {
+    let mut give = |name: &'static str, value: f32| {
+        first.retain(|f| f.0 != name);
+        first.push((name, value));
+    };
+    match (name, setting) {
+        ("light", Setting::Numbers(n)) if n.len() == 1 || n.len() == 4 => {
+            let color = if n.len() == 4 { &n[1..] } else { &[255.0, 240.0, 210.0] };
+            let [r, g, b, _] = crate::check::color(at, name, &Setting::Numbers(color.into()))?;
+            kind.light = Some([r, g, b]);
+            give("light", n[0].max(0.0));
+        }
+        ("light", _) => return fail(at, "Write how far it shines: light 200. With a colour: light 200 255 180 80"),
+        ("bright", _) => {
+            give("bright", one(at, name, setting, "bright 1.5")?);
+        }
+        // The names are looked up later, when all effects are known.
+        ("stream", Setting::Words(w)) if w.len() == 1 => give("stream", 1.0),
+        ("stream", _) => return fail(at, "Write which effect it leaves behind, like: stream smoke"),
+        ("shader", _) => {}
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Looks up what berries and the screen need, once all parts are read.
+pub(crate) fn connect(all: &mut Checked, parts: &[Part]) -> Result<()> {
+    for part in parts.iter().filter(|p| !p.level && !p.effect) {
+        let kind = part.name.as_ref().and_then(|n| all.kinds.iter().position(|k| k.name == *n));
+        for (at, name, setting) in &part.settings {
+            match (name.as_str(), setting, kind) {
+                ("stream", Setting::Words(w), Some(kind)) => all.kinds[kind].stream = Some(effect_named(all, *at, &w[0])?),
+                ("shader", _, Some(kind)) => {
+                    if all.kinds[kind].text.is_some() {
+                        return fail(*at, "A text can not have a shader. It works for berries with a picture");
+                    }
+                    let shading = check_shader(all, *at, setting, |all, n| all.kinds[kind].columns.iter().position(|c| c.0 == n))?;
+                    all.kinds[kind].shader = Some(shading);
+                }
+                ("shader", _, None) => {
+                    let shading = check_shader(all, *at, setting, |all, n| all.shared.iter().position(|c| c.0 == n))?;
+                    all.game.shader = Some(shading);
+                }
+                ("bright", _, Some(kind)) if all.kinds[kind].light.is_none() => {
+                    return fail(*at, "\"bright\" needs one more line: light 200");
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}

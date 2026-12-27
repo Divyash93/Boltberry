@@ -1,0 +1,30 @@
+# Click the balls before the box is full. Never click a bomb.
+
+game
+  title "TITLE"
+  size 960 640
+  background 34 30 52
+  save best
+  score = 0
+  best = 0
+  full = 45
+
+  # What is made here stays in every level.
+  start
+    make Floor at 0, -300
+    make Wall at -270, 0
+    make Wall at 270, 0
+
+level Menu
+  make Title at 0, 80
+  make Play at 0, -20
+
+level Game
+  score = 0
+  make Dropper at 0, 340
+  make Score
+  make Best
+
+level End
+  make Result at 0, 80
+  make Play at 0, -20

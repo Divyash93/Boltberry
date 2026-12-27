@@ -1,0 +1,46 @@
+berry Crate
+  picture square
+  color 220 160 90
+  size 40
+  physics
+  weight 2
+
+  every frame
+    if y < -400
+      remove me
+
+berry Ball
+  picture ball
+  color 255 110 120
+  size 30
+  physics
+  bounce 0.7
+
+  every frame
+    if y < -400
+      remove me
+
+# solid: nothing can go through it, and it never moves.
+berry Floor
+  picture square
+  color 90 120 120
+  size 800 40
+  solid
+
+berry Shelf
+  picture square
+  color 90 120 120
+  size 180 20
+  solid
+
+berry Peg
+  picture ball
+  color 150 220 90
+  size 50
+  solid
+
+berry Help
+  text "Click: a crate    Right click: a ball    Space: many balls    R: start again"
+  size 20
+  layer 10
+  y = 295

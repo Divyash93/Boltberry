@@ -1,0 +1,52 @@
+berry Ship
+  picture square
+  color 120 220 255
+  size 36 44
+  layer 3
+  speed = 420
+  wait = 0
+
+  every frame
+    if key left or key a
+      x -= speed * dt
+    if key right or key d
+      x += speed * dt
+    if key up or key w
+      y += speed * dt
+    if key down or key s
+      y -= speed * dt
+    x = clamp(x, -450, 450)
+    y = clamp(y, -290, 290)
+    # Hold space to shoot again and again.
+    wait -= dt
+    if key space and wait < 0
+      wait = 0.18
+      make Shot at x, y + 30
+      play shoot volume 0.4
+
+  touch Rock
+    best = max(best, score)
+    play explode
+    repeat 30
+      make Spark at x, y
+    make Again
+    remove other
+    remove me
+
+berry Shot
+  picture square
+  color 190 255 120
+  size 6 20
+
+  every frame
+    y += 700 * dt
+    if y > 340
+      remove me
+
+  touch Rock
+    score += 1
+    play hit volume 0.5
+    repeat 8
+      make Spark at other.x, other.y
+    remove other
+    remove me

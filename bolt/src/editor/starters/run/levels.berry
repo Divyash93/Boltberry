@@ -1,0 +1,73 @@
+# Each level places its own things. After a "next level" the next one begins.
+
+level 1
+  coins = 0
+  make Player at -1100, -200
+  make Ground at -960, -280
+  make Ground at -480, -280
+  make Ground at 140, -280
+  make Ground at 620, -280
+  make Ground at 1100, -280
+  make Plank at -700, -120
+  make Plank at -180, -140
+  make Plank at 400, -120
+  make Plank at 580, -20
+  make Coin at -800, -210
+  make Coin at -700, -80
+  make Coin at -180, -100
+  make Coin at 100, -210
+  make Coin at 400, -80
+  make Coin at 580, 20
+  make Slime at 700, -222
+  make Flag at 1120, -190
+
+level 2
+  coins = 0
+  make Player at -1100, -200
+  make Ground at -960, -280
+  make Ground at -300, -280
+  make Ground at 1000, -280
+  make Block at -420, -220
+  make Block at -380, -220
+  make Block at -380, -180
+  make Block at -340, -220
+  make Block at -340, -180
+  make Block at -340, -140
+  make Plank at 120, -160
+  make Plank at 340, -100
+  make Plank at 560, -160
+  make Coin at -630, -130
+  make Coin at -340, -80
+  make Coin at 120, -120
+  make Coin at 340, -60
+  make Coin at 560, -120
+  make Coin at 900, -210
+  make Slime at -180, -222
+  make Slime at 940, -222
+  make Flag at 1120, -190
+
+level 3
+  coins = 0
+  make Player at -1100, -200
+  make Ground at -960, -280
+  make Ground at 0, -280
+  make Ground at 1000, -280
+  make Lift at -590, -220
+  make Lift at -370, -160
+  make Lift at 380, -220
+  make Lift at 610, -160
+  make Block at -20, -220
+  make Block at 20, -220
+  make Plank at 0, -80
+  make Coin at -590, -60
+  make Coin at -370, 0
+  make Coin at 0, -40
+  make Coin at 380, -60
+  make Coin at 610, 0
+  make Slime at -140, -222
+  make Slime at 140, -222
+  make Slime at 960, -222
+  make Flag at 1120, -190
+
+level End
+  make Winner

@@ -1,0 +1,30 @@
+# Storm: 50,000 berries that bounce around. Change the number and save to try more.
+
+game
+  title "Storm"
+  size 1280 720
+
+  start
+    repeat 50000
+      make Drop
+        x = random(-640, 640)
+        y = random(-360, 360)
+        vx = random(-150, 150)
+        vy = random(-150, 150)
+
+  every 0.5 seconds
+    show "Storm  |  {count(Drop)} berries  |  {round(1 / dt)} FPS"
+
+berry Drop
+  color 120 190 255
+  size 8
+  vx = 0
+  vy = 0
+
+  every frame
+    x += vx * dt
+    y += vy * dt
+    if x > 640 or x < -640
+      vx = -sign(x) * abs(vx)
+    if y > 360 or y < -360
+      vy = -sign(y) * abs(vy)

@@ -1,0 +1,16 @@
+berry Score
+  text "Score {score}   Best {best}"
+  align left
+  size 26
+  layer 10
+  x = -460
+  y = 290
+
+berry Again
+  text "Press Enter to try again"
+  size 36
+  layer 10
+
+  every frame
+    if pressed enter
+      restart game

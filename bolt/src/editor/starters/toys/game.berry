@@ -1,0 +1,33 @@
+# Drop things with the mouse and see what they do. Change bounce, weight or gravity and save.
+
+game
+  title "TITLE"
+  size 960 640
+  background 30 40 44
+  gravity 900
+
+  start
+    make Help
+    make Floor at 0, -290
+    make Shelf at -260, -60
+    make Shelf at 260, 40
+    make Peg at -80, 60
+    make Peg at 80, 60
+    make Peg at 0, -40
+    make Peg at 0, 160
+    make Crate at -260, 0
+    make Crate at -260, 44
+    make Crate at -260, 88
+
+  every frame
+    if pressed mouse
+      make Crate at mouse.x, mouse.y
+      play pop
+    if pressed rightmouse
+      make Ball at mouse.x, mouse.y
+      play click
+    if pressed space
+      repeat 20
+        make Ball at random(-300, 300), random(340, 700)
+    if pressed r
+      restart game

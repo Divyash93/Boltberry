@@ -1,0 +1,40 @@
+berry Rock
+  picture ball
+  color 255 130 90
+  size 46
+  speed = 150
+
+  every frame
+    y -= speed * dt
+    if y < -360
+      remove me
+
+berry Spark
+  picture ball
+  color 255 200 100
+  size 8
+  go_x = 0
+  go_y = 0
+  age = 0
+
+  start
+    go_x = random(-200, 200)
+    go_y = random(-200, 200)
+  every frame
+    x += go_x * dt
+    y += go_y * dt
+    age += dt
+    if age > 0.5
+      remove me
+
+berry Star
+  picture ball
+  color 255 255 255 90
+  size 3
+  layer -5
+  speed = 50
+
+  every frame
+    y -= speed * dt
+    if y < -320
+      y = 320

@@ -1,0 +1,50 @@
+# Every text on the screen. A text is a berry too, so it can move and be removed.
+
+berry Score
+  text "Score {score}"
+  align left
+  size 36
+  layer 10
+  x = -460
+  y = 290
+
+berry Best
+  text "Best {best}"
+  color 150 150 170
+  size 24
+  layer 10
+  y = 290
+
+berry Lives
+  text "Lives {lives}"
+  align right
+  color 255 120 120
+  size 36
+  layer 10
+  x = 460
+  y = 290
+
+# Flies up from a coin that was caught.
+berry Plus
+  text "+1"
+  color 255 205 60
+  size 28
+  layer 9
+  age = 0
+
+  every frame
+    y += 90 * dt
+    age += dt
+    if age > 0.6
+      remove me
+
+berry GameOver
+  text "Game over"
+  size 80
+  layer 11
+  age = 0
+
+  every frame
+    age += dt
+    if age > 2
+      remove me

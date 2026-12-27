@@ -1,0 +1,27 @@
+berry Player
+  picture "basket.png"
+  size 90
+  reach 30
+  layer 1
+  y = -260
+  speed = 620
+
+  every frame
+    if key left or key a
+      x -= speed * dt
+    if key right or key d
+      x += speed * dt
+    x = clamp(x, -444, 444)
+
+  touch Coin
+    score += 1
+    play coin
+    make Plus
+      x = other.x
+      y = other.y
+    remove other
+
+  touch Rock
+    lives -= 1
+    play hit
+    remove other

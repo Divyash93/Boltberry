@@ -1,0 +1,23 @@
+# fixed: these texts stay on the screen when the camera moves.
+
+berry Info
+  text "Coins {coins}   Time {round(seconds)}"
+  align left
+  size 26
+  layer 10
+  fixed
+  x = -460
+  y = 290
+
+berry Winner
+  text "You did it in {round(seconds)} seconds! Best: {round(best)}. Press Enter"
+  size 30
+  layer 10
+  fixed
+
+  start
+    if best == 0 or seconds < best
+      best = seconds
+  every frame
+    if pressed enter
+      restart game

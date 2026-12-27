@@ -1,0 +1,7 @@
+[package]
+name = "speedtest"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+boltberry = { path = "../engine" }

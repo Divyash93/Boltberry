@@ -1,0 +1,267 @@
+//! Brings what scripts say about particles, lights, screen effects and shaders to the engine.
+
+use crate::world::{Pictures, World};
+use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, ShaderId, Vec2, View, X, Y};
+use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading};
+
+/// How strongly the camera shakes between `shake on` and `shake off`.
+const SHAKING: f32 = 6.0;
+
+/// A colour that covers the screen.
+#[derive(Clone, Copy, Default)]
+struct Cover {
+    color: [u8; 3],
+    now: f32,
+    /// How much `now` changes each second.
+    way: f32,
+}
+
+#[derive(Default)]
+pub struct Show {
+    /// The text of every shader of the program, and its name in the engine.
+    shaders: Vec<(String, Option<ShaderId>)>,
+    /// Where the numbers of the screen effects are, in the order of [`SCREEN`].
+    places: [Option<usize>; SCREEN.len()],
+    effects: Vec<EffectInfo>,
+    shake: f32,
+    shaking: bool,
+    flash: Cover,
+    fade: Cover,
+    time: f32,
+    chance: u32,
+}
+
+/// A screen colour as amounts of light, by the official sRGB formula.
+fn light(color: [u8; 3]) -> [f32; 3] {
+    color.map(|c| match c as f32 / 255.0 {
+        1.0 => 1.0,
+        c if c <= 0.04045 => c / 12.92,
+        c => ((c + 0.055) / 1.055).powf(2.4),
+    })
+}
+
+fn effect(e: &EffectInfo, gravity: f32, pictures: &Pictures) -> Effect {
+    Effect {
+        life: e.life,
+        speed: e.speed,
+        direction: e.direction,
+        spread: e.spread,
+        size: e.size,
+        color: e.color,
+        gravity: e.gravity * gravity,
+        slow: e.slow,
+        spin: e.spin,
+        texture: e.picture.map(|p| match p {
+            Picture::Ball => pictures.ball,
+            Picture::Square => pictures.square,
+            Picture::File(i) => pictures.files[i].texture,
+            Picture::Bones(_) | Picture::Video(_) => pictures.ball,
+        }),
+        glow: e.glow,
+        layer: e.layer,
+        fixed: e.fixed,
+    }
+}
+
+/// A colour that a script gave. None if it did not.
+fn tone(color: [f32; 3]) -> Option<[u8; 3]> {
+    color.iter().all(|c| c.is_finite()).then(|| color.map(|c| c as u8))
+}
+
+impl Cover {
+    fn step(&mut self, dt: f32) -> ([u8; 3], f32) {
+        self.now = (self.now + self.way * dt).clamp(0.0, 1.0);
+        (self.color, self.now)
+    }
+}
+
+/// How much something changes each second to be done after so many seconds.
+fn way(seconds: f32) -> f32 {
+    1.0 / seconds.max(0.001)
+}
+
+impl Show {
+    /// For a game that begins.
+    pub fn begin(&mut self, engine: &mut Engine) {
+        engine.eye = Sight::default();
+        let shaders = std::mem::take(&mut self.shaders);
+        *self = Self { shaders, chance: 1, ..Self::default() };
+    }
+
+    /// Takes over what a new or changed program needs. Gives back what is wrong with a shader.
+    pub fn use_program(&mut self, engine: &mut Engine, program: &Program, pictures: &Pictures, sources: Vec<String>) -> Option<String> {
+        self.places = SCREEN.map(|s| program.find(&format!("effect {}", s.0)));
+        self.effects = program.effects.clone();
+        engine.eye.effects.set(self.effects.iter().map(|e| effect(e, program.game.gravity, pictures)).collect());
+        let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some();
+        engine.eye.expect = [lights, self.places[1..].iter().any(Option::is_some)];
+        let mut wrong = None;
+        for (i, source) in sources.into_iter().enumerate() {
+            if self.shaders.get(i).is_some_and(|s| s.0 == source && s.1.is_some()) {
+                continue;
+            }
+            let old = self.shaders.get(i).and_then(|s| s.1);
+            let new = match old {
+                Some(id) => engine.replace_shader(id, &source).map(|_| id),
+                None => engine.add_shader(&source),
+            };
+            let id = new.map_err(|e| wrong = Some(format!("{}: {e}", program.shaders[i].1))).ok().or(old);
+            if i < self.shaders.len() { self.shaders[i] = (source, id) } else { self.shaders.push((source, id)) }
+        }
+        wrong
+    }
+
+    fn shader(&self, shading: &Shading) -> Option<ShaderId> {
+        self.shaders.get(shading.file)?.1
+    }
+
+    /// Gives berries their own shaders.
+    pub fn shade(&self, engine: &mut Engine, world: &World, time: f32) {
+        engine.eye.time = time;
+        engine.eye.shaded.clear();
+        for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
+            if let Some(shading) = &kind.shader
+                && let Some(shader) = self.shader(shading)
+            {
+                engine.eye.shaded.push((*id, shader, std::array::from_fn(|i| shading.own.get(i).copied())));
+            }
+        }
+    }
+
+    /// Does what the script asked for in this frame. `views` is what the camera sees, and
+    /// comes back shaken. Call it after [`World::step`].
+    pub fn frame(&mut self, engine: &mut Engine, world: &mut World, mut views: [View; 2], dt: f32) -> [View; 2] {
+        let time = world.ctx.time;
+        if time < self.time {
+            // The whole game began again.
+            engine.eye.effects.clear();
+            (self.shake, self.shaking, self.flash, self.fade) = Default::default();
+        }
+        self.time = time;
+        engine.eye.effects.step(dt);
+        for asked in world.ctx.host.asked.drain(..) {
+            match asked {
+                Asked::Burst { effect, at, count, direction, color } => {
+                    let count = if count.is_nan() { self.effects[effect].amount } else { count };
+                    let direction = (!direction.is_nan()).then_some(direction);
+                    engine.eye.effects.burst(effect, Burst { at: at.into(), count: count.round() as usize, direction, color: tone(color), over: 0.0 });
+                }
+                Asked::Shake(n) if n.is_finite() => self.shake = self.shake.max(n.min(1000.0)),
+                Asked::Shake(_) => {}
+                Asked::Shaking(on) => self.shaking = on,
+                Asked::Flash { seconds, color } => {
+                    self.flash = Cover { color: tone(color).unwrap_or([255; 3]), now: 0.8, way: -0.8 * way(seconds) };
+                }
+                Asked::Fade { out: true, seconds, color } => {
+                    self.fade = Cover { color: tone(color).unwrap_or_default(), now: self.fade.now, way: way(seconds) };
+                }
+                Asked::Fade { out: false, seconds, color } => {
+                    self.fade = Cover { color: tone(color).unwrap_or(self.fade.color), now: 1.0, way: -way(seconds) };
+                }
+            }
+        }
+        self.stream(engine, world, dt);
+        self.lights(engine, world);
+        self.shade(engine, world, time);
+
+        let shared = &world.ctx.host.shared;
+        let number = |i: usize| self.places[i].map_or(0.0, |p| shared[p]).max(0.0);
+        let [glow, vignette, grey, scanlines, blocky] = [1, 2, 3, 4, 5].map(number);
+        let own = world.program().game.shader.as_ref();
+        let shader = own.and_then(|s| {
+            Some((self.shader(s)?, std::array::from_fn(|i| s.own.get(i).map_or(0.0, |p| shared[*p]))))
+        });
+        let view = views[1];
+        engine.eye.size = (view.window * view.width / view.window.x).into();
+        engine.eye.screen = boltberry::Screen {
+            glow,
+            vignette,
+            grey,
+            scanlines,
+            blocky,
+            fade: self.fade.step(dt),
+            flash: self.flash.step(dt),
+            unit: view.window.x / view.width,
+            shader,
+        };
+
+        let strong = if self.shaking { self.shake.max(SHAKING) } else { self.shake };
+        if strong > 0.05 {
+            // Waves that do not fit together look like chance, but without jumps.
+            let wave = |a: f32, b: f32| ((time * a).sin() + (time * b).sin()) * 0.5;
+            views[0].center += Vec2::new(wave(71.0, 113.0), wave(83.0, 97.0)) * strong;
+        }
+        self.shake *= (-6.0 * dt).exp();
+        views
+    }
+
+    /// What berries leave behind.
+    fn stream(&mut self, engine: &mut Engine, world: &World, dt: f32) {
+        for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
+            let Some(effect) = kind.stream else { continue };
+            let table = engine.berries.table(*id);
+            let strong = kind.columns.iter().position(|c| c.0 == "stream").expect("always there");
+            let info = &self.effects[effect];
+            for row in 0..table.len() {
+                let wanted = info.amount * table.column(strong)[row] * dt;
+                if table.is_leaving(row) || !(wanted > 0.0 && wanted.is_finite()) {
+                    continue;
+                }
+                self.chance = self.chance.wrapping_mul(0x915F_77F5).wrapping_add(12345);
+                // Half a particle is one in every second frame.
+                let count = (wanted + (self.chance >> 8) as f32 / (1 << 24) as f32) as usize;
+                if count > 0 {
+                    let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                    // It turns with the berry, like the fire of a rocket.
+                    let direction = Some(info.direction + table.column(ANGLE)[row]);
+                    engine.eye.effects.burst(effect, Burst { at, count, direction, color: None, over: dt });
+                }
+            }
+        }
+    }
+
+    fn lights(&self, engine: &mut Engine, world: &World) {
+        let lights = &mut engine.eye.lights;
+        lights.shining.iter_mut().for_each(Vec::clear);
+        let dark = self.places[0].map_or(0.0, |p| world.ctx.host.shared[p]);
+        let [r, g, b, _] = world.program().game.tint;
+        // Half as much light looks much brighter than half, so the number is bent.
+        let left = if dark > 0.0 { (1.0 - dark.min(1.0)).powf(2.2) } else { 1.0 };
+        lights.everywhere = light([r, g, b]).map(|c| c * left);
+        for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
+            let Some(color) = kind.light else { continue };
+            let color = light(color);
+            let table = engine.berries.table(*id);
+            let column = |name: &str| table.column(kind.columns.iter().position(|c| c.0 == name).expect("always there"));
+            let (reach, bright) = (column("light"), column("bright"));
+            for row in 0..table.len() {
+                let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) {
+                    let color = color.map(|c| c * bright[row].min(100.0));
+                    lights.shining[kind.fixed as usize].push(Light { at, reach: reach[row].min(1e6), color });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cover_comes_and_goes() {
+        let mut fade = Cover { color: [1, 2, 3], now: 0.0, way: way(0.5) };
+        assert_eq!(fade.step(0.25), ([1, 2, 3], 0.5));
+        assert_eq!(fade.step(9.0).1, 1.0);
+        fade.way = -way(0.0);
+        assert_eq!(fade.step(0.1).1, 0.0);
+    }
+
+    #[test]
+    fn colours_that_were_not_given_are_none() {
+        assert_eq!(tone([f32::NAN; 3]), None);
+        assert_eq!(tone([300.0, -5.0, 60.0]), Some([255, 0, 60]));
+        assert_eq!(light([255; 3]), [1.0; 3]);
+    }
+}

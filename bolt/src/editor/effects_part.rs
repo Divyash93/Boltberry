@@ -1,0 +1,268 @@
+//! The parts of the right side that are for the eye: light, particles, screen effects and shaders.
+
+use super::*;
+use boltberry_script::{EFFECTS, EffectInfo, SCREEN, Shading};
+
+/// What a new shader file has in it: the picture as it is, with a wave.
+const NEW_SHADER: &str = "// Works out the colour of every pixel. Change a number, save, and look.
+fn pixel(in: Pixel) -> vec4<f32> {
+    let wave = sin(in.time * 4.0 + in.uv.y * 12.0) * 0.03;
+    return picture(in.uv + vec2(wave, 0.0)) * in.color;
+}
+";
+
+/// What a light can look like, with the word for it.
+const LAMPS: [([u8; 3], &str); 6] = [
+    ([255, 240, 210], "Warm white"),
+    ([255, 180, 80], "Fire"),
+    ([255, 90, 80], "Red"),
+    ([110, 230, 130], "Green"),
+    ([110, 180, 255], "Blue"),
+    ([200, 120, 255], "Purple"),
+];
+
+/// What is open on the right side.
+#[derive(Default)]
+pub struct Open {
+    /// The list to choose from: "stream" or "shader".
+    list: Option<&'static str>,
+    /// The own effect that is being changed.
+    effect: Option<String>,
+    /// Shader files in the game's folder.
+    pub shaders: Vec<String>,
+}
+
+fn range_text([a, b]: [f32; 2]) -> String {
+    if a == b { number_text(a) } else { format!("{} to {}", number_text(a), number_text(b)) }
+}
+
+impl Editor {
+    /// A button that opens a list, with a × while something is chosen. The answer is what was
+    /// chosen now: Some(None) is nothing.
+    fn pick(&mut self, f: &mut Flow, label: &str, list: &'static str, now: Option<&str>, all: &[String], help: &str) -> Option<Option<String>> {
+        let (r, away) = f.with_cross(&mut self.ui, label, now.is_some());
+        if self.ui.over(r) {
+            self.hint = help.into();
+        }
+        let open = self.open.list == Some(list);
+        if self.ui.button(r, now.unwrap_or("None"), if now.is_some() { Style::On } else { Style::Plain }) {
+            self.open.list = (!open).then_some(list);
+        }
+        let mut chosen = away.then_some(None);
+        if open {
+            for three in all.chunks(3) {
+                let r = f.row(ROW);
+                for (i, name) in three.iter().enumerate() {
+                    let on = now == Some(name.as_str());
+                    if self.ui.button(r.column(i, 3), name, if on { Style::On } else { Style::Plain }) {
+                        chosen = Some(Some(name.clone()));
+                    }
+                }
+            }
+        }
+        if chosen.is_some() {
+            self.open.list = None;
+        }
+        chosen
+    }
+
+    fn shader_choice(&mut self, f: &mut Flow, berry: Option<&str>, now: Option<&Shading>) {
+        const NEW: &str = "New file";
+        let file = now.map(|s| self.program().shaders[s.file].1.clone());
+        let all: Vec<String> = self.open.shaders.iter().cloned().chain([NEW.into()]).collect();
+        let help = "Your own shader: a .wgsl file that works out the colour of every pixel";
+        let picked = self.pick(f, "Shader", "shader", file.as_deref(), &all, help);
+        self.creator_button(f, berry, file.as_deref());
+        let Some(to) = picked else { return };
+        let to = match to {
+            Some(name) if name == NEW => match self.new_shader("wave", NEW_SHADER) {
+                Ok(name) => Some(name),
+                Err(e) => return self.message = e,
+            },
+            other => other,
+        };
+        let message = to.as_ref().map_or("No shader any more".into(), |n| format!("{n} works out the colours. It can be changed while you play"));
+        let berry = berry.map(String::from);
+        self.change("", message, move |d| d.put(berry.as_deref(), "shader", to.map(|n| format!("\"{n}\"")).as_deref()));
+    }
+
+    pub(in crate::editor) fn new_shader(&mut self, first: &str, text: &str) -> Result<String, String> {
+        let folder = self.folder();
+        let names = (1..).map(|n| if n == 1 { format!("{first}.wgsl") } else { format!("{first}{n}.wgsl") });
+        let name: String = names.into_iter().find(|n: &String| !folder.join(n).exists()).unwrap();
+        std::fs::write(folder.join(&name), text).map_err(|e| format!("I can not write {name}: {e}"))?;
+        self.open.shaders.push(name.clone());
+        Ok(name)
+    }
+
+    /// For a berry: if it shines, what it leaves behind, and its shader.
+    pub(super) fn berry_eye_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
+        let name = kind.name.clone();
+        f.title(&mut self.ui, Sign::Light, "Light and effects");
+        let (r, dark) = f.with_cross(&mut self.ui, "Light", kind.light.is_some());
+        if self.ui.over(r) {
+            self.hint = "How far it shines. Make the game dark in \"Game settings\" to see it".into();
+        }
+        match kind.light {
+            None => {
+                if self.ui.button(r, "None", Style::Plain) {
+                    self.set(Some(&name), "light", Some("200".into()));
+                }
+            }
+            Some(_) if dark => {
+                let berry = name.clone();
+                self.change("", format!("{name} does not shine any more"), move |d| {
+                    d.put(Some(&berry), "light", None)?;
+                    d.put(Some(&berry), "bright", None)
+                });
+            }
+            Some(color) => {
+                let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+                let line = |reach: f32, [r, g, b]: [u8; 3]| {
+                    if [r, g, b] == LAMPS[0].0 { number_text(reach) } else { format!("{} {r} {g} {b}", number_text(reach)) }
+                };
+                if let Some(new) = self.ui.number(&format!("{name} light"), r, first("light"), 10.0, false) {
+                    self.set(Some(&name), "light", Some(line(new.max(0.0), color)));
+                }
+                let r = f.named(&mut self.ui, "Its colour");
+                for (i, (lamp, word)) in LAMPS.into_iter().enumerate() {
+                    let place = r.column(i, LAMPS.len()).shrink(3.0);
+                    if lamp == color {
+                        self.ui.round(place.shrink(-2.0), LEMON, ROUND + 1.0);
+                        self.ui.round(place.shrink(-1.0), PANEL, ROUND);
+                    }
+                    self.ui.round(place, [lamp[0], lamp[1], lamp[2], 255], ROUND - 1.0);
+                    if self.ui.over(place) {
+                        self.hint = word.into();
+                    }
+                    if self.ui.pressed(place) && lamp != color {
+                        self.set(Some(&name), "light", Some(line(first("light"), lamp)));
+                    }
+                }
+                self.one_number(f, Some(part), "Bright", "bright", first("bright"), 0.1, [0.0, 100.0]);
+            }
+        }
+
+        let now = kind.stream.map(|i| self.program().effects[i].name.clone());
+        let mut all: Vec<String> = self.own_effects();
+        all.extend(EFFECTS.iter().filter(|e| !all.iter().any(|a| a == *e)).map(|e| e.to_string()).collect::<Vec<_>>());
+        let help = "What it leaves behind while it moves, like smoke. More of it: stream = 2";
+        if let Some(to) = self.pick(f, "Leaves", "stream", now.as_deref(), &all, help) {
+            let message = to.as_ref().map_or(format!("{name} leaves nothing behind"), |n| format!("{name} leaves {n} behind"));
+            let berry = name.clone();
+            self.change("", message, move |d| d.put(Some(&berry), "stream", to.as_deref()));
+        }
+        if kind.text.is_none() {
+            self.shader_choice(f, Some(&name), kind.shader.as_ref());
+        }
+    }
+
+    fn own_effects(&self) -> Vec<String> {
+        self.outline.iter().filter(|p| p.1.effect).filter_map(|p| p.1.name.clone()).collect()
+    }
+
+    /// For the game: what is done to the whole screen, and its own particles.
+    pub(super) fn game_eye_part(&mut self, f: &mut Flow, part: Option<&Part>) {
+        const HELP: [&str; SCREEN.len()] = [
+            "0 is day, 1 is black night. Berries with a light shine in it",
+            "Bright things shine. For space, magic and neon",
+            "Dark corners",
+            "0 has all colours, 1 is black and white",
+            "Dark lines like on an old television",
+            "Big square pixels of this size",
+        ];
+        f.title(&mut self.ui, Sign::Eye, "Screen effects");
+        for ((name, usual, most), help) in SCREEN.into_iter().zip(HELP) {
+            let place = self.program().find(&format!("effect {name}"));
+            let value = place.map_or(0.0, |i| self.program().shared[i].1);
+            let label = name[..1].to_uppercase() + &name[1..];
+            let from = f.y;
+            self.one_number(f, part, &label, name, value, if most > 10.0 { 1.0 } else { 0.1 }, [0.0, most]);
+            if self.ui.over(Rect::new(f.x, from, f.wide, ROW)) {
+                self.hint = format!("{help}. Often used: {}. Scripts can change it: {name} = {}", number_text(usual), number_text(usual));
+            }
+        }
+        let now = self.program().game.shader.clone();
+        self.shader_choice(f, None, now.as_ref());
+
+        f.title(&mut self.ui, Sign::Sparks, "Own particles");
+        f.note(&mut self.ui, "Start them in a script, like: burst Boom");
+        for name in self.own_effects() {
+            let open = self.open.effect.as_ref() == Some(&name);
+            let (r, away) = with_button(f.row(ROW), 22.0);
+            if self.ui.button(r, &name, if open { Style::On } else { Style::Plain }) {
+                self.open.effect = (!open).then(|| name.clone());
+            }
+            if self.ui.sign_button(away, Some(Sign::Trash), "", Style::Ghost) {
+                let gone = name.clone();
+                self.change("", format!("{name} is gone"), move |d| d.remove_effect(&gone));
+            }
+            let info = self.program().effects.iter().find(|e| e.name == name).cloned();
+            if let (true, Some(info)) = (open, info) {
+                self.effect_numbers(f, &name, &info);
+            }
+        }
+        if self.ui.sign_button(f.row(ROW), Some(Sign::Plus), "New particles", Style::Plain) {
+            let name = (1..).map(|n| if n == 1 { "Boom".into() } else { format!("Boom{n}") });
+            let name: String = name.into_iter().find(|n| !self.own_effects().contains(n)).unwrap();
+            self.open.effect = Some(name.clone());
+            let message = format!("Write this into a script: burst {name}");
+            self.change("", message, move |d| {
+                d.new_effect(&name, "  amount 60\n  life 0.4 to 0.9\n  speed 60 to 300\n  size 14 to 2\n  color 255 210 90 to 255 80 20\n  slow 2\n  glow\n")
+            });
+        }
+    }
+
+    /// The numbers of one own effect.
+    fn effect_numbers(&mut self, f: &mut Flow, name: &str, e: &EffectInfo) {
+        let set = |me: &mut Self, what: &'static str, to: Option<String>| {
+            let message = format!("{what} {}", to.as_deref().unwrap_or("is gone"));
+            let effect = name.to_string();
+            me.change(&format!("effect {name} {what}"), message, move |d| d.effect_setting(&effect, what, to.as_deref()));
+        };
+        let pairs = [
+            ("Life", "life", e.life, 0.1, [0.01, 600.0], "Seconds. Every particle gets something between the two"),
+            ("Speed", "speed", e.speed, 10.0, [-1e5, 1e5], "Every particle gets something between the two"),
+            ("Size", "size", e.size, 1.0, [0.0, 1e4], "At the beginning, and at the end"),
+        ];
+        for (label, what, now, step, [low, high], help) in pairs {
+            let r = f.named(&mut self.ui, label);
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            for i in 0..2 {
+                if let Some(new) = self.ui.number(&format!("effect {name} {what} {i}"), r.column(i, 2), now[i], step, false) {
+                    let mut to = now;
+                    to[i] = new.clamp(low, high);
+                    set(self, what, Some(range_text(to)));
+                }
+            }
+        }
+        let numbers = [
+            ("Amount", "amount", e.amount, 5.0, "How many at once. When a berry leaves them behind: how many each second"),
+            ("Direction", "direction", e.direction, 15.0, "0 is right, 90 is up"),
+            ("Spread", "spread", e.spread, 15.0, "How wide they fly apart. 360 is everywhere"),
+            ("Gravity", "gravity", e.gravity, 0.1, "1 falls like a berry, less than 0 goes up"),
+            ("Slow", "slow", e.slow, 0.5, "How quickly the air stops them"),
+            ("Spin", "spin", e.spin, 45.0, "Degrees each second"),
+            ("Layer", "layer", e.layer, 1.0, "What is in front. The same number as a berry is in front of it"),
+        ];
+        for (label, what, now, step, help) in numbers {
+            let r = f.named(&mut self.ui, label);
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            if let Some(new) = self.ui.number(&format!("effect {name} {what}"), r, now, step, false) {
+                set(self, what, Some(number_text(if what == "amount" { new.clamp(0.0, 100_000.0) } else { new })));
+            }
+        }
+        let r = f.row(ROW);
+        if self.ui.over(r) {
+            self.hint = "Colours add up, like fire. They shine in the dark too".into();
+        }
+        if self.ui.sign_button(r, Some(Sign::Light), "Glow", if e.glow { Style::On } else { Style::Plain }) {
+            set(self, "glow", (!e.glow).then(String::new));
+        }
+        f.note(&mut self.ui, "Colours and pictures are in the script: color 255 210 90 to 255 80 20");
+    }
+}

@@ -1,0 +1,203 @@
+//! Berries that are tied to each other: ropes, rods, springs and hinges.
+
+use super::turning::Turn;
+use super::{Body, Moves, Quick, Thing, two};
+use crate::berries::{ANGLE, Berries, Berry, X, Y};
+use crate::form::{turn_back, turn_of};
+use glam::Vec2;
+
+/// How two berries are tied to each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tie {
+    /// Never farther apart than this.
+    Rope,
+    /// Always this far apart.
+    Rod,
+    /// Pulls them softly to this distance. A bigger number is stronger, 1 is normal.
+    Spring(f32),
+    /// Both turn around one point. They do not push each other.
+    Hinge,
+}
+
+/// Ties that are too long become right at most this fast, in units per second.
+const PULL: f32 = 600.0;
+/// A tie to something that the game moved farther than this in one frame does not pull it along.
+const JUMP: f32 = 200.0;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Knot {
+    pub ends: [Berry; 2],
+    pub how: Tie,
+    pub long: f32,
+    /// For a hinge: where it is in the world. Only until the next frame of physics.
+    pub at: Option<Vec2>,
+    /// Where it is fixed, seen from both berries.
+    pub arms: [Vec2; 2],
+    /// Where ends that the game itself moves were in the last frame, and how they were turned.
+    pub was: [Option<(Vec2, Vec2)>; 2],
+}
+
+/// A knot in this frame: the places of both things, and where it is fixed on them.
+struct Now {
+    a: u32,
+    b: u32,
+    how: Tie,
+    long: f32,
+    arms: [Vec2; 2],
+}
+
+#[derive(Default)]
+pub(crate) struct Ties {
+    pub knots: Vec<Knot>,
+    now: Vec<Now>,
+    /// Things that share a hinge, with the lower place first.
+    pairs: Vec<(u32, u32)>,
+    /// Free things that share a hinge with a wall: its body, and where it is.
+    posts: Vec<(u32, u32, Vec2)>,
+}
+
+/// Where a free berry is in the list of things.
+fn place_of(bodies: &[Body], starts: &[u32], rows: &[(u32, u32)], berry: Berry, row: usize) -> Option<(usize, u32)> {
+    let i = bodies.iter().position(|b| b.kind == berry.kind && matches!(b.moves, Moves::Free { .. }))?;
+    let mine = &rows[starts[i] as usize..starts[i + 1] as usize];
+    let n = mine.binary_search_by_key(&(row as u32), |r| r.0).ok()?;
+    Some((i, mine[n].1))
+}
+
+impl Ties {
+    /// Finds the things that belong to each knot. Ends that are no free things are put at the end
+    /// of `things` and `turns`, and move there like walls.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn find_hinges(&mut self, berries: &Berries, bodies: &[Body], starts: &[u32], rows: &[(u32, u32)]) {
+        self.knots.retain(|k| k.ends.iter().all(|e| berries.row(*e).is_some()));
+        (self.pairs.clear(), self.posts.clear());
+        for knot in self.knots.iter().filter(|k| k.how == Tie::Hinge) {
+            let place = |e: Berry| place_of(bodies, starts, rows, e, berries.row(e)?).map(|p| p.1);
+            match knot.ends.map(place) {
+                [Some(a), Some(b)] => self.pairs.push((a.min(b), a.max(b))),
+                [Some(a), None] | [None, Some(a)] => {
+                    let post = if place(knot.ends[0]).is_some() { knot.ends[1] } else { knot.ends[0] };
+                    if let (Some(i), Some(row)) = (bodies.iter().position(|b| b.kind == post.kind), berries.row(post)) {
+                        let table = berries.table(post.kind);
+                        self.posts.push((a, i as u32, Vec2::new(table.column(X)[row], table.column(Y)[row])));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.pairs.sort_unstable();
+    }
+
+    /// Two things with one hinge do not push each other.
+    pub(super) fn keep_apart(&self, things: &[Thing], a: usize, b: usize) -> bool {
+        if self.pairs.is_empty() && self.posts.is_empty() {
+            return false;
+        }
+        let (low, high) = (a.min(b) as u32, a.max(b) as u32);
+        let wall = &things[b];
+        self.pairs.binary_search(&(low, high)).is_ok()
+            || self.posts.iter().any(|(free, body, at)| {
+                *free == a as u32 && *body == wall.body && (*at - wall.at).abs().cmple(wall.half + 0.1).all()
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place(
+        &mut self,
+        berries: &Berries,
+        bodies: &[Body],
+        starts: &[u32],
+        rows: &[(u32, u32)],
+        middle: impl Fn(usize) -> Vec2,
+        things: &mut Vec<Thing>,
+        turns: &mut Vec<Turn>,
+        dt: f32,
+    ) {
+        self.now.clear();
+        for knot in &mut self.knots {
+            let mut places = [0u32; 2];
+            let mut from = [Vec2::ZERO; 2];
+            let mut free = false;
+            for (n, end) in knot.ends.into_iter().enumerate() {
+                let row = berries.row(end).expect("the others were taken out");
+                if let Some((i, place)) = place_of(bodies, starts, rows, end, row) {
+                    (places[n], from[n], free) = (place, middle(i), true);
+                    continue;
+                }
+                let table = berries.table(end.kind);
+                let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                let turn = turn_of(table.column(ANGLE)[row]);
+                let (was, old) = knot.was[n].filter(|w| w.0.distance(at) < JUMP).unwrap_or((at, turn));
+                knot.was[n] = Some((at, turn));
+                places[n] = things.len() as u32;
+                let speed = (at - was) / dt;
+                things.push(Thing { at: was, before: was, speed, half: Vec2::ZERO, edge: 0.0, light: 0.0, falls: 0.0, body: u32::MAX });
+                turns.push(Turn { now: old, old, spin: old.angle_to(turn) / dt, ..Turn::NONE });
+            }
+            let [a, b] = places;
+            let ends = places.map(|p| (things[p as usize].at, turns[p as usize].now));
+            if !free || !ends.iter().all(|e| e.0.is_finite()) || a == b {
+                continue;
+            }
+            if let Some(at) = knot.at.take() {
+                knot.arms = [0, 1].map(|n| turn_back(ends[n].1, at - ends[n].0) + from[n]);
+            }
+            let arms = [knot.arms[0] - from[0], knot.arms[1] - from[1]];
+            self.now.push(Now { a, b, how: knot.how, long: knot.long, arms });
+        }
+    }
+
+    /// Pulls everything that is tied to where it belongs, once in each small step.
+    pub(super) fn pull(&self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
+        // There and back again, so a long chain does not hang on its last part.
+        for knot in self.now.iter().filter(|k| !matches!(k.how, Tie::Spring(_))) {
+            knot.pull(quick, turns, h);
+        }
+        for knot in self.now.iter().rev() {
+            knot.pull(quick, turns, h);
+        }
+    }
+}
+
+impl Now {
+    fn pull(&self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
+        let (a, b) = two(quick, self.a, self.b);
+        let [ta, tb] = turns.get_disjoint_mut([self.a as usize, self.b as usize]).expect("different things");
+        let (ra, rb) = (ta.now.rotate(self.arms[0]), tb.now.rotate(self.arms[1]));
+        let far = a.at + ra - b.at - rb;
+        // How they moved in this small step.
+        let way = far - (a.before + ta.old.rotate(self.arms[0]) - b.before - tb.old.rotate(self.arms[1]));
+        let light = a.light + b.light;
+        let push = if self.how == Tie::Hinge {
+            let fix = -far.clamp_length_max(way.length() + PULL * h);
+            // How much each direction gives way to a push in each direction.
+            let xx = light + ta.light * ra.y * ra.y + tb.light * rb.y * rb.y;
+            let yy = light + ta.light * ra.x * ra.x + tb.light * rb.x * rb.x;
+            let xy = -ta.light * ra.x * ra.y - tb.light * rb.x * rb.y;
+            let under = (xx * yy - xy * xy).max(1e-12);
+            Vec2::new(yy * fix.x - xy * fix.y, xx * fix.y - xy * fix.x) / under
+        } else {
+            let long = far.length();
+            let n = if long > 1e-4 { far / long } else { Vec2::Y };
+            let more = long - self.long;
+            let speed = way.dot(n);
+            let (turn_a, turn_b) = (ra.perp_dot(n), rb.perp_dot(n));
+            let heavy = light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
+            let fix = match self.how {
+                Tie::Rope if more <= 0.0 => return,
+                Tie::Spring(strong) => {
+                    // About one and a half swings each second, and it slowly comes to rest.
+                    let quick = 9.4 * strong.max(0.0).sqrt() * h;
+                    let slow = 0.3 * quick;
+                    (quick * quick * more + slow * speed) / (1.0 + quick * quick + slow)
+                }
+                _ => more.clamp(-speed.abs() - PULL * h, speed.abs() + PULL * h),
+            };
+            n * (-fix / heavy)
+        };
+        a.at += push * a.light;
+        b.at -= push * b.light;
+        ta.by(ta.light * ra.perp_dot(push));
+        tb.by(-tb.light * rb.perp_dot(push));
+    }
+}

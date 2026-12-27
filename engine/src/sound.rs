@@ -1,0 +1,524 @@
+//! Plays sounds: ready made ones by name, or from .wav files.
+//!
+//! The computer's sound thread asks for the next few milliseconds again and again. It never
+//! waits for the game: new sounds come to it through a channel.
+
+use crate::music::{Reader, Song, Tune};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{ErrorKind, FromSample, SizedSample};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+
+/// The most sounds at the same time. After that the oldest one stops.
+const MOST_VOICES: usize = 32;
+
+/// Names of the ready made sounds.
+pub const SOUNDS: [&str; 9] =
+    ["coin", "jump", "hit", "shoot", "explode", "pop", "click", "win", "lose"];
+
+/// A recorded or made sound: one number for each moment, from -1 to 1.
+#[derive(Clone, Debug)]
+pub struct Clip {
+    samples: Arc<[f32]>,
+    /// Numbers for each second.
+    rate: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundId(u32);
+
+#[derive(Clone, Copy)]
+enum Wave {
+    Square,
+    Saw,
+    Sine,
+    Noise,
+}
+
+/// Part of a ready made sound: it glides from one pitch to another while it fades out.
+struct Note(Wave, f32, f32, f32);
+
+impl Clip {
+    /// One of [`SOUNDS`].
+    pub fn ready_made(name: &str) -> Option<Self> {
+        use Wave::*;
+        // Wave, first pitch, last pitch, seconds.
+        let notes: &[Note] = match name {
+            "coin" => &[Note(Square, 988.0, 988.0, 0.07), Note(Square, 1319.0, 1319.0, 0.3)],
+            "jump" => &[Note(Square, 220.0, 700.0, 0.2)],
+            "hit" => &[Note(Noise, 5000.0, 900.0, 0.06), Note(Saw, 260.0, 60.0, 0.16)],
+            "shoot" => &[Note(Square, 1400.0, 180.0, 0.16)],
+            "explode" => &[Note(Noise, 6000.0, 300.0, 0.7)],
+            "pop" => &[Note(Sine, 300.0, 950.0, 0.09)],
+            "click" => &[Note(Square, 1000.0, 800.0, 0.03)],
+            "win" => &[
+                Note(Square, 523.0, 523.0, 0.12),
+                Note(Square, 659.0, 659.0, 0.12),
+                Note(Square, 784.0, 784.0, 0.12),
+                Note(Square, 1047.0, 1047.0, 0.45),
+            ],
+            "lose" => &[
+                Note(Saw, 392.0, 380.0, 0.18),
+                Note(Saw, 330.0, 318.0, 0.18),
+                Note(Saw, 262.0, 160.0, 0.55),
+            ],
+            _ => return None,
+        };
+        let rate = 44_100.0;
+        let mut samples = Vec::new();
+        for Note(wave, first, last, seconds) in notes {
+            let count = (seconds * rate) as usize;
+            let (mut turn, mut random, mut noise) = (0.0f32, 0x9E37_79B9u32, 0.0);
+            for i in 0..count {
+                let part = i as f32 / count as f32;
+                turn += (first * (last / first).powf(part)) / rate;
+                if turn >= 1.0 {
+                    turn -= 1.0;
+                    random ^= random << 13;
+                    random ^= random >> 17;
+                    random ^= random << 5;
+                    noise = random as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                }
+                let value = match wave {
+                    Square => if turn < 0.5 { 0.3 } else { -0.3 },
+                    Saw => (turn * 2.0 - 1.0) * 0.45,
+                    Sine => (turn * std::f32::consts::TAU).sin() * 0.7,
+                    Noise => noise * 0.6,
+                };
+                // Starts within 2 milliseconds and ends in silence, so it never clicks.
+                let start = (i as f32 / (0.002 * rate)).min(1.0);
+                samples.push(value * start * (1.0 - part).powf(1.5));
+            }
+        }
+        Some(Self { samples: samples.into(), rate })
+    }
+
+    /// Reads a .wav, .mp3 or .ogg file.
+    pub fn from_file(bytes: Vec<u8>) -> Result<Self, String> {
+        if bytes.starts_with(b"RIFF") {
+            return Self::from_wav(&bytes);
+        }
+        let mut reader = Reader::open(&Song::new(bytes)?)?;
+        let mut all = Vec::new();
+        while reader.more(&mut all) {}
+        Ok(Self { samples: all.iter().map(|s| (s[0] + s[1]) * 0.5).collect(), rate: reader.rate })
+    }
+
+    /// Reads a .wav file.
+    pub fn from_wav(bytes: &[u8]) -> Result<Self, String> {
+        let number = |at: usize, count: usize| -> Option<u32> {
+            let part = bytes.get(at..at + count)?;
+            Some(part.iter().rev().fold(0, |n, b| n << 8 | *b as u32))
+        };
+        if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
+            return Err("this is not a .wav file".into());
+        }
+        let broken = || "this .wav file is broken".to_string();
+        let mut format = None;
+        let mut at = 12;
+        while let (Some(name), Some(size)) = (bytes.get(at..at + 4), number(at + 4, 4)) {
+            let (start, size) = (at + 8, size as usize);
+            if name == b"fmt " {
+                let mut kind = number(start, 2).ok_or_else(broken)?;
+                if kind == 0xFFFE {
+                    kind = number(start + 24, 2).ok_or_else(broken)?;
+                }
+                let channels = number(start + 2, 2).ok_or_else(broken)?;
+                let rate = number(start + 4, 4).ok_or_else(broken)?;
+                let bits = number(start + 14, 2).ok_or_else(broken)?;
+                format = Some((kind, channels as usize, rate, bits));
+            } else if name == b"data" {
+                let (kind, channels, rate, bits) = format.ok_or_else(broken)?;
+                if channels == 0 || rate == 0 {
+                    return Err(broken());
+                }
+                let read: fn(&[u8]) -> f32 = match (kind, bits) {
+                    (1, 8) => |b| (b[0] as f32 - 128.0) / 128.0,
+                    (1, 16) => |b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0,
+                    (1, 24) => |b| i32::from_le_bytes([0, b[0], b[1], b[2]]) as f32 / 2_147_483_648.0,
+                    (1, 32) => |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0,
+                    (3, 32) => |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                    _ => return Err("this kind of .wav is not supported. Save it as 16 bit PCM".into()),
+                };
+                // Some programs write a wrong size, so never go past the end.
+                let data = &bytes[start..start.saturating_add(size).min(bytes.len())];
+                let step = bits as usize / 8;
+                // Several channels are mixed into one.
+                let samples = data
+                    .chunks_exact(step * channels)
+                    .map(|c| c.chunks_exact(step).map(read).sum::<f32>() / channels as f32)
+                    .map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
+                return Ok(Self { samples: samples.collect(), rate: rate as f32 });
+            }
+            // Parts always start at an even place.
+            at = start.saturating_add(size).saturating_add(size % 2);
+        }
+        Err(broken())
+    }
+}
+
+/// A sound that is being played.
+struct Voice {
+    clip: Clip,
+    at: f64,
+    volume: f32,
+    pitch: f32,
+    /// How loud on the left and on the right, from 0 to 1.
+    sides: [f32; 2],
+}
+
+/// Sound that is made while it plays, like that of a video.
+pub trait Sounding: Send {
+    /// Fills in the next moments, left and right. This runs in the sound thread, so it must never wait.
+    fn pull(&mut self, out: &mut [[f32; 2]]);
+    /// True when it will never be needed again.
+    fn is_over(&self) -> bool;
+}
+
+/// What the game tells the sound thread.
+enum News {
+    Stream(Box<dyn Sounding>),
+    Voice(Voice),
+    Music(Option<Tune>),
+    MusicVolume(f32),
+}
+
+/// Adds all playing sounds together. Lives in the sound thread.
+struct Mixer {
+    new: mpsc::Receiver<News>,
+    voices: Vec<Voice>,
+    music: Option<Tune>,
+    streams: Vec<Box<dyn Sounding>>,
+    /// What the streams sound like together, for the moments that are asked for now.
+    stream: Vec<[f32; 2]>,
+    part: Vec<[f32; 2]>,
+    rate: f32,
+}
+
+impl Mixer {
+    fn receive(&mut self) {
+        for news in self.new.try_iter() {
+            match news {
+                News::Voice(voice) => {
+                    if self.voices.len() == MOST_VOICES {
+                        self.voices.remove(0);
+                    }
+                    self.voices.push(voice);
+                }
+                News::Stream(stream) => self.streams.push(stream),
+                News::Music(tune) => self.music = tune,
+                News::MusicVolume(volume) => {
+                    if let Some(tune) = &mut self.music {
+                        tune.volume = volume;
+                    }
+                }
+            }
+        }
+        if let Some(tune) = &mut self.music {
+            tune.try_again();
+        }
+    }
+
+    /// Left and right.
+    fn next(&mut self, more: [f32; 2]) -> [f32; 2] {
+        let mut sum = more;
+        for v in &mut self.voices {
+            let i = v.at as usize;
+            let Some(&a) = v.clip.samples.get(i) else { continue };
+            let b = v.clip.samples.get(i + 1).copied().unwrap_or(0.0);
+            let s = (a + (b - a) * v.at.fract() as f32) * v.volume;
+            sum = [sum[0] + s * v.sides[0], sum[1] + s * v.sides[1]];
+            v.at += (v.clip.rate / self.rate * v.pitch) as f64;
+        }
+        // Bends loud sums softly instead of cutting them off, which would crackle.
+        let music = self.music.as_mut().map_or([0.0; 2], |tune| tune.next(self.rate));
+        [music[0] + sum[0], music[1] + sum[1]].map(|side| {
+            let s = side.clamp(-1.5, 1.5);
+            s - s * s * s * (4.0 / 27.0)
+        })
+    }
+
+    fn fill<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
+        self.receive();
+        let moments = out.len().div_ceil(channels);
+        self.stream.clear();
+        self.stream.resize(moments, [0.0; 2]);
+        for stream in &mut self.streams {
+            self.part.resize(moments, [0.0; 2]);
+            stream.pull(&mut self.part);
+            for (sum, part) in self.stream.iter_mut().zip(&self.part) {
+                *sum = [sum[0] + part[0], sum[1] + part[1]];
+            }
+        }
+        self.streams.retain(|s| !s.is_over());
+        for (i, moment) in out.chunks_mut(channels).enumerate() {
+            let [left, right] = self.next(self.stream[i]);
+            moment.fill(T::from_sample((left + right) * 0.5));
+            if let [l, r, ..] = moment {
+                (*l, *r) = (T::from_sample(left), T::from_sample(right));
+            }
+        }
+        self.voices.retain(|v| (v.at as usize) < v.clip.samples.len());
+    }
+}
+
+/// The way to the loudspeaker. Without one, everything works but stays silent.
+#[derive(Default)]
+pub struct Speaker {
+    clips: Vec<Clip>,
+    /// What was asked for in this frame.
+    asked: Vec<(SoundId, f32, f32, f32)>,
+    /// The song that plays now, and how loud.
+    music: Option<(Song, f32)>,
+    line: Option<(cpal::Stream, mpsc::Sender<News>)>,
+    /// How many numbers the loudspeaker takes in a second.
+    rate: u32,
+    /// Set by the sound thread when the device is gone.
+    lost: Arc<AtomicBool>,
+}
+
+impl Speaker {
+    /// Adds a sound. The first one opens the loudspeaker, so playing starts without a delay.
+    pub fn add(&mut self, clip: Clip) -> SoundId {
+        if self.clips.is_empty() && self.line.is_none() {
+            self.open();
+        }
+        self.clips.push(clip);
+        SoundId(self.clips.len() as u32 - 1)
+    }
+
+    /// Forgets all sounds. Those that are playing play to their end.
+    pub fn forget_all(&mut self) {
+        self.clips.clear();
+        self.asked.clear();
+    }
+
+    /// Volume 1 and pitch 1 play it as it is. Pitch 2 is twice as high and fast.
+    /// The same sound asked for many times in one frame is played once, as loud as the loudest.
+    pub fn play(&mut self, sound: SoundId, volume: f32, pitch: f32) {
+        self.play_from(sound, volume, pitch, 0.0);
+    }
+
+    /// `side` is -1 for left, 0 for the middle and 1 for right.
+    pub fn play_from(&mut self, sound: SoundId, volume: f32, pitch: f32, side: f32) {
+        let side = side.max(-1.0).min(1.0);
+        // These also turn "not a number" into something harmless.
+        let (volume, pitch) = (volume.max(0.0).min(4.0), pitch.max(0.05).min(20.0));
+        match self.asked.iter_mut().find(|(id, ..)| *id == sound) {
+            Some(asked) if asked.1 < volume => *asked = (sound, volume, pitch, side),
+            Some(_) => {}
+            None => self.asked.push((sound, volume, pitch, side)),
+        }
+    }
+
+    /// Plays a song again and again, in place of the one before. A song that plays already goes on.
+    pub fn play_music(&mut self, song: &Song, volume: f32) {
+        let volume = volume.max(0.0).min(4.0);
+        let news = match &mut self.music {
+            Some((now, loud)) if now.same(song) => {
+                if *loud == volume {
+                    return;
+                }
+                *loud = volume;
+                News::MusicVolume(volume)
+            }
+            _ => {
+                self.music = Some((song.clone(), volume));
+                if self.line.is_none() {
+                    // This starts the music too.
+                    return self.open();
+                }
+                News::Music(Some(Tune::start(song.clone(), volume)))
+            }
+        };
+        if let Some((_, line)) = &self.line {
+            let _ = line.send(news);
+        }
+    }
+
+    /// How many numbers for each side a [`Sounding`] must give for one second. 0 without a loudspeaker.
+    pub fn rate(&mut self) -> u32 {
+        if self.line.is_none() {
+            self.open();
+        }
+        if self.line.is_some() { self.rate } else { 0 }
+    }
+
+    /// Plays it until it is over.
+    pub fn play_stream(&mut self, stream: Box<dyn Sounding>) {
+        if let Some((_, line)) = &self.line {
+            let _ = line.send(News::Stream(stream));
+        }
+    }
+
+    pub fn stop_music(&mut self) {
+        if let (Some(_), Some((_, line))) = (self.music.take(), &self.line) {
+            let _ = line.send(News::Music(None));
+        }
+    }
+
+    /// Sends this frame's sounds to the loudspeaker.
+    pub(crate) fn send(&mut self) {
+        if self.asked.is_empty() && self.music.is_none() {
+            return;
+        }
+        if self.lost.swap(false, Ordering::Relaxed) {
+            // For example headphones that were pulled out: go on with the new device.
+            self.open();
+        }
+        for (id, volume, pitch, side) in self.asked.drain(..) {
+            if let (Some((_, line)), Some(clip)) = (&self.line, self.clips.get(id.0 as usize)) {
+                let _ = line.send(News::Voice(Voice { clip: clip.clone(), at: 0.0, volume, pitch, sides: [(1.0 - side).min(1.0), (1.0 + side).min(1.0)] }));
+            }
+        }
+    }
+
+    fn open(&mut self) {
+        self.line = None;
+        self.line = self.try_open();
+        if let (Some((song, volume)), Some((_, line))) = (&self.music, &self.line) {
+            let _ = line.send(News::Music(Some(Tune::start(song.clone(), *volume))));
+        }
+    }
+
+    fn try_open(&mut self) -> Option<(cpal::Stream, mpsc::Sender<News>)> {
+        use cpal::SampleFormat::*;
+        let device = cpal::default_host().default_output_device()?;
+        let found = device.default_output_config().ok()?;
+        let format = found.sample_format();
+        let config: cpal::StreamConfig = found.into();
+        let (sender, new) = mpsc::channel();
+        let voices = Vec::with_capacity(MOST_VOICES);
+        self.rate = config.sample_rate;
+        let (streams, stream, part) = (Vec::new(), Vec::new(), Vec::new());
+        let mixer = Mixer { new, voices, music: None, streams, stream, part, rate: config.sample_rate as f32 };
+        let lost = self.lost.clone();
+        let stream = match format {
+            F32 => start::<f32>(&device, config, mixer, lost),
+            F64 => start::<f64>(&device, config, mixer, lost),
+            I16 => start::<i16>(&device, config, mixer, lost),
+            U16 => start::<u16>(&device, config, mixer, lost),
+            I32 => start::<i32>(&device, config, mixer, lost),
+            _ => None,
+        }?;
+        Some((stream, sender))
+    }
+}
+
+fn start<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    mut mixer: Mixer,
+    lost: Arc<AtomicBool>,
+) -> Option<cpal::Stream> {
+    let channels = config.channels as usize;
+    let stream = device
+        .build_output_stream(
+            config,
+            move |out: &mut [T], _: &cpal::OutputCallbackInfo| mixer.fill(out, channels),
+            move |e: cpal::Error| {
+                // Short hiccups are fine, and new headphones are followed by themselves.
+                if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged) {
+                    lost.store(true, Ordering::Relaxed);
+                }
+            },
+            None,
+        )
+        .ok()?;
+    stream.play().ok()?;
+    Some(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_made_sounds_are_loud_enough_and_end_in_silence() {
+        for name in SOUNDS {
+            let clip = Clip::ready_made(name).unwrap_or_else(|| panic!("{name} is missing"));
+            let loudest = clip.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!((0.15..=0.8).contains(&loudest), "{name}: {loudest}");
+            assert!(clip.samples[0].abs() < 0.05 && clip.samples.last().unwrap().abs() < 0.01, "{name}");
+            let seconds = clip.samples.len() as f32 / clip.rate;
+            assert!((0.02..1.2).contains(&seconds), "{name}: {seconds}");
+        }
+        assert!(Clip::ready_made("banana").is_none());
+    }
+
+    fn wav(kind: u16, channels: u16, bits: u16, data: &[u8]) -> Vec<u8> {
+        let mut f = b"RIFF\0\0\0\0WAVELIST\x03\0\0\0abc\0fmt \x10\0\0\0".to_vec();
+        f.extend(kind.to_le_bytes());
+        f.extend(channels.to_le_bytes());
+        f.extend(8000u32.to_le_bytes());
+        f.extend([0; 6]);
+        f.extend(bits.to_le_bytes());
+        f.extend(b"data");
+        f.extend((data.len() as u32).to_le_bytes());
+        f.extend(data);
+        f
+    }
+
+    #[test]
+    fn reads_wav_files() {
+        let read = |f: Vec<u8>| Clip::from_wav(&f).unwrap().samples.to_vec();
+        assert_eq!(read(wav(1, 1, 8, &[128, 192, 0])), [0.0, 0.5, -1.0]);
+        assert_eq!(read(wav(1, 1, 16, &[0, 0, 0, 64])), [0.0, 0.5]);
+        assert_eq!(read(wav(1, 2, 16, &[0, 64, 0, 0])), [0.25], "two channels become one");
+        assert_eq!(read(wav(1, 1, 24, &[0, 0, 192])), [-0.5]);
+        assert_eq!(read(wav(3, 1, 32, &0.75f32.to_le_bytes())), [0.75]);
+        assert_eq!(read(wav(3, 1, 32, &f32::NAN.to_le_bytes())), [0.0]);
+        let good = wav(1, 2, 16, &[1; 40]);
+        for end in 0..good.len() {
+            let _ = Clip::from_wav(&good[..end]); // a cut off file must not crash
+        }
+        assert!(Clip::from_wav(b"hello").is_err());
+        assert!(Clip::from_wav(&wav(85, 1, 16, &[0; 4])).unwrap_err().contains("16 bit"));
+    }
+
+    #[test]
+    fn mixes_ends_and_limits_sounds() {
+        let (sender, new) = mpsc::channel();
+        let (streams, stream, part) = (Vec::new(), Vec::new(), Vec::new());
+        let mut mixer = Mixer { new, voices: Vec::new(), music: None, streams, stream, part, rate: 100.0 };
+        let clip = Clip { samples: vec![0.1; 50].into(), rate: 50.0 };
+        let voice = |pitch| News::Voice(Voice { clip: clip.clone(), at: 0.0, volume: 1.0, pitch, sides: [1.0; 2] });
+        sender.send(voice(1.0)).unwrap();
+        sender.send(voice(2.0)).unwrap();
+        let mut out = [0.0f32; 240];
+        mixer.fill(&mut out, 2);
+        assert!((out[0] - 0.2).abs() < 0.01 && out[0] == out[1], "both sounds, on both sides");
+        assert!((out[2 * 60] - 0.1).abs() < 0.01, "the high one ended after half the time");
+        assert_eq!(out[2 * 110], 0.0);
+        assert!(mixer.voices.is_empty());
+
+        for _ in 0..500 {
+            sender.send(voice(1.0)).unwrap();
+        }
+        mixer.fill(&mut out[..20], 2);
+        assert_eq!(mixer.voices.len(), MOST_VOICES);
+        assert!(out[..20].iter().all(|s| (0.9..=1.0).contains(s)), "loud, but not cut off");
+    }
+
+    #[test]
+    fn short_sounds_can_be_mp3_or_ogg_too() {
+        for file in [&include_bytes!("../tests/sounds/beep.mp3")[..], include_bytes!("../tests/sounds/beep.ogg")] {
+            let clip = Clip::from_file(file.to_vec()).unwrap();
+            assert!((0.45..0.6).contains(&(clip.samples.len() as f32 / clip.rate)));
+        }
+        assert!(Clip::from_file(b"hello".to_vec()).is_err());
+    }
+
+    #[test]
+    fn the_same_sound_plays_once_each_frame() {
+        let mut s = Speaker::default();
+        s.play(SoundId(0), 0.2, 1.0);
+        s.play(SoundId(0), 0.9, 1.5);
+        s.play(SoundId(0), 0.5, 1.0);
+        s.play(SoundId(1), f32::NAN, f32::NAN);
+        assert_eq!(s.asked.len(), 2);
+        assert_eq!(s.asked[0], (SoundId(0), 0.9, 1.5, 0.0));
+        assert!(s.asked[1].1.is_finite() && s.asked[1].2 > 0.0);
+        s.send(); // without a loudspeaker nothing bad happens
+    }
+}

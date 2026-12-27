@@ -1,0 +1,661 @@
+use crate::berries::{OWN, Table};
+use crate::eye::{Drawer, Sight, Kit};
+use crate::mesh::{MeshBuffers, MeshPipelines};
+use crate::picture::{FRAME_LEVELS, Picture, dimmed, smaller_and_smaller};
+use crate::shaders::ShaderId;
+use crate::sprites::Look;
+use bytemuck::cast_slice;
+use glam::Mat4;
+use crate::video::{VideoPainter, VideoPicture};
+use std::sync::{Arc, mpsc};
+use winit::window::Window;
+
+pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// Names a loaded picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextureId(pub(crate) u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blend {
+    /// Smooth, see-through edges. Sprites are painted in list order, one over another.
+    Soft,
+    /// Every pixel is fully there or not there. Order does not matter, z decides.
+    Cutout,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    /// Sharp pixels, for pixel art.
+    Sharp,
+    Smooth,
+}
+
+/// What the engine is running on, for speed reports.
+#[derive(Clone, Debug)]
+pub struct GpuInfo {
+    pub name: String,
+    pub backend: String,
+    pub present_mode: String,
+    /// True when sprites are written straight into memory the graphics card reads.
+    pub direct_upload: bool,
+}
+
+/// A buffer that is refilled every frame without waiting for the graphics card.
+///
+/// Filled buffers go to the card and come back through a channel once it is done with
+/// them, so after a few frames no new memory is allocated.
+pub(crate) struct Stream {
+    size: u64,
+    free: Vec<wgpu::Buffer>,
+    sender: mpsc::Sender<wgpu::Buffer>,
+    receiver: mpsc::Receiver<wgpu::Buffer>,
+    in_use: Option<wgpu::Buffer>,
+    /// Only on cards with their own memory: the fast copy the card draws from.
+    on_card: Option<wgpu::Buffer>,
+}
+
+impl Stream {
+    pub fn new() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self { size: 0, free: Vec::new(), sender, receiver, in_use: None, on_card: None }
+    }
+
+    pub fn write(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        bytes: &[u8],
+        direct: bool,
+    ) {
+        self.recycle();
+        let needed = bytes.len() as u64;
+        if needed > self.size {
+            self.size = needed.next_power_of_two().max(4096);
+            self.free.clear();
+            self.on_card = (!direct).then(|| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("sprites on card"),
+                    size: self.size,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+        }
+        let size = self.size;
+        self.free.extend(self.receiver.try_iter().filter(|b| b.size() == size));
+
+        let extra = if direct { wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX } else { wgpu::BufferUsages::COPY_SRC };
+        let buffer = self.free.pop().unwrap_or_else(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sprite upload"),
+                size,
+                usage: wgpu::BufferUsages::MAP_WRITE | extra,
+                mapped_at_creation: true,
+            })
+        });
+        buffer
+            .slice(..needed)
+            .get_mapped_range_mut()
+            .expect("upload buffer is mapped")
+            .copy_from_slice(bytes);
+        buffer.unmap();
+        if let Some(on_card) = &self.on_card {
+            encoder.copy_buffer_to_buffer(&buffer, 0, on_card, 0, needed);
+        }
+        self.in_use = Some(buffer);
+    }
+
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        self.on_card.as_ref().or(self.in_use.as_ref()).expect("stream was written")
+    }
+
+    /// Gives up the last buffer. It returns when the card is finished with it.
+    fn recycle(&mut self) {
+        if let Some(buffer) = self.in_use.take() {
+            let sender = self.sender.clone();
+            let back = buffer.clone();
+            buffer.slice(..).map_async(wgpu::MapMode::Write, move |result| {
+                if result.is_ok() {
+                    let _ = sender.send(back);
+                }
+            });
+        }
+    }
+}
+
+struct BatchBuffers {
+    /// x, y, z and angle.
+    places: [Stream; OWN],
+    looks: Option<wgpu::Buffer>,
+    /// Only for kinds that are drawn as a mesh.
+    mesh: Option<MeshBuffers>,
+}
+
+pub(crate) struct Gpu {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    depth: wgpu::TextureView,
+    /// One that moves, and one for berries that stay in their place on the screen.
+    cameras: [(wgpu::Buffer, wgpu::BindGroup); 2],
+    camera_layout: wgpu::BindGroupLayout,
+    texture_layout: wgpu::BindGroupLayout,
+    /// Particles, lights, screen effects and own shaders.
+    drawer: Drawer,
+    textures: Vec<(wgpu::Texture, wgpu::BindGroup)>,
+    soft: wgpu::RenderPipeline,
+    cutout: wgpu::RenderPipeline,
+    batches: Vec<BatchBuffers>,
+    layout: wgpu::PipelineLayout,
+    meshes: Option<MeshPipelines>,
+    videos: Option<VideoPainter>,
+    pub info: GpuInfo,
+}
+
+impl Gpu {
+    pub fn new(window: Arc<Window>, vsync: bool) -> Result<Self, String> {
+        // WGPU_BACKEND=vulkan or dx12 picks a graphics system by hand, for comparing.
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let size = window.inner_size();
+        let surface = instance.create_surface(window).map_err(|e| e.to_string())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .map_err(|e| format!("no usable graphics card found: {e}"))?;
+        let adapter_info = adapter.get_info();
+
+        // Built-in graphics share memory with the CPU, so the extra copy can be skipped.
+        // BOLTBERRY_UPLOAD=copy turns that off, for comparing.
+        let direct = adapter_info.device_type == wgpu::DeviceType::IntegratedGpu
+            && adapter.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+            && std::env::var("BOLTBERRY_UPLOAD").as_deref() != Ok("copy");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("boltberry"),
+                required_features: if direct {
+                    wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
+                } else {
+                    wgpu::Features::empty()
+                },
+                required_limits: adapter.limits(),
+                ..Default::default()
+            }))
+            .map_err(|e| e.to_string())?;
+
+        let caps = surface.get_capabilities(&adapter);
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("this graphics card cannot draw to the window")?;
+        if let Some(f) = caps.formats.iter().find(|f| f.has_srgb_suffix()) {
+            config.format = *f;
+        }
+        config.present_mode = if vsync {
+            wgpu::PresentMode::Fifo
+        } else {
+            [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+                .into_iter()
+                .find(|m| caps.present_modes.contains(m))
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
+        surface.configure(&device, &config);
+
+        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let cameras = [(); 2].map(|_| {
+            let camera = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("camera"),
+                size: size_of::<Mat4>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("camera"),
+                layout: &camera_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera.as_entire_binding() }],
+            });
+            (camera, group)
+        });
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("picture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let shader = device.create_shader_module(wgpu::include_wgsl!("sprite.wgsl"));
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprites"),
+            bind_group_layouts: &[Some(&camera_layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |blend: Blend| {
+            let soft = blend == Blend::Soft;
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("sprites"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &sprite_lists(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(!soft),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if soft { "soft" } else { "cutout" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: config.format,
+                        blend: soft.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (soft, cutout) = (pipeline(Blend::Soft), pipeline(Blend::Cutout));
+
+        Ok(Self {
+            depth: depth_view(&device, &config),
+            info: GpuInfo {
+                name: adapter_info.name,
+                backend: format!("{:?}", adapter_info.backend),
+                present_mode: format!("{:?}", config.present_mode),
+                direct_upload: direct,
+            },
+            surface,
+            device,
+            queue,
+            config,
+            cameras,
+            camera_layout,
+            texture_layout,
+            drawer: Drawer::default(),
+            textures: Vec::new(),
+            soft,
+            cutout,
+            batches: Vec::new(),
+            layout,
+            meshes: None,
+            videos: None,
+        })
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return; // Minimised.
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+        self.depth = depth_view(&self.device, &self.config);
+    }
+
+    /// Adds a picture made of red, green, blue, alpha bytes.
+    pub fn add_texture(&mut self, width: u32, height: u32, rgba: &[u8], filter: Filter) -> TextureId {
+        let texture = self.make_texture(width, height, rgba, filter, usize::MAX);
+        self.textures.push(texture);
+        TextureId(self.textures.len() as u32 - 1)
+    }
+
+    /// Adds an empty picture that is painted later with `update_texture`.
+    pub fn add_sheet(&mut self, size: u32) -> TextureId {
+        let empty = vec![0; (size * size * 4) as usize];
+        let texture = self.make_texture(size, size, &empty, Filter::Smooth, 1);
+        self.textures.push(texture);
+        TextureId(self.textures.len() as u32 - 1)
+    }
+
+    /// Puts another picture in the place of an old one.
+    pub fn replace_texture(&mut self, id: TextureId, width: u32, height: u32, rgba: &[u8], filter: Filter) {
+        self.textures[id.0 as usize] =
+            self.make_texture(width, height, rgba, filter, usize::MAX);
+    }
+
+    /// Puts the frames of an animation in the place of an old picture.
+    pub fn replace_frames(&mut self, id: TextureId, Picture { width, height, rgba }: &Picture, filter: Filter) {
+        self.textures[id.0 as usize] = self.make_texture(*width, *height, rgba, filter, FRAME_LEVELS);
+    }
+
+    fn make_texture(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        filter: Filter,
+        most_levels: usize,
+    ) -> (wgpu::Texture, wgpu::BindGroup) {
+        assert_eq!(rgba.len(), width as usize * height as usize * 4, "picture needs 4 bytes per pixel");
+        let levels = if filter == Filter::Smooth && most_levels > 1 {
+            let mut levels = smaller_and_smaller(width, height, rgba);
+            levels.truncate(most_levels);
+            levels
+        } else {
+            vec![(width, height, dimmed(rgba))]
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("picture"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        for (level, (width, height, bytes)) in levels.into_iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { mip_level: level as u32, ..texture.as_image_copy() },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            );
+        }
+        let group = self.show(&texture, filter);
+        (texture, group)
+    }
+
+    /// What a shader needs to read this picture.
+    fn show(&self, texture: &wgpu::Texture, filter: Filter) -> wgpu::BindGroup {
+        let mode = match filter {
+            Filter::Sharp => wgpu::FilterMode::Nearest,
+            Filter::Smooth => wgpu::FilterMode::Linear,
+        };
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: mode,
+            min_filter: mode,
+            // Blending two sizes of a picture (Linear) made drawing 14% slower.
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("picture"),
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        })
+    }
+
+    /// Shows a picture of a video in the place of an old picture.
+    pub fn update_video(&mut self, id: TextureId, picture: &VideoPicture) {
+        let videos = self.videos.get_or_insert_with(|| VideoPainter::new(&self.device));
+        if let Some(new) = videos.paint(&self.device, &self.queue, id, picture) {
+            let group = self.show(&new, Filter::Smooth);
+            self.textures[id.0 as usize] = (new, group);
+        }
+    }
+
+    /// Paints over a part of a picture.
+    pub fn update_texture(&mut self, id: TextureId, [x, y]: [u32; 2], [width, height]: [u32; 2], rgba: &[u8]) {
+        let mut place = self.textures[id.0 as usize].0.as_image_copy();
+        place.origin = wgpu::Origin3d { x, y, z: 0 };
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
+        };
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        self.queue.write_texture(place, &dimmed(rgba), layout, size);
+    }
+
+    /// Gets the next picture to draw on. This is where we wait if the card is behind.
+    /// `None` means the window cannot be drawn to right now.
+    pub fn begin(&mut self) -> Option<wgpu::SurfaceTexture> {
+        use wgpu::CurrentSurfaceTexture as Next;
+        match self.surface.get_current_texture() {
+            Next::Success(frame) | Next::Suboptimal(frame) => Some(frame),
+            Next::Outdated | Next::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                None
+            }
+            Next::Timeout | Next::Occluded | Next::Validation => None,
+        }
+    }
+
+    fn kit(&self) -> Kit<'_> {
+        Kit {
+            device: &self.device,
+            queue: &self.queue,
+            format: self.config.format,
+            size: [self.config.width, self.config.height],
+            camera: &self.camera_layout,
+            picture: &self.texture_layout,
+        }
+    }
+
+    pub fn set_shader(&mut self, id: Option<ShaderId>, source: &str) -> Result<ShaderId, String> {
+        let mut drawer = std::mem::take(&mut self.drawer);
+        let done = drawer.set_shader(&self.kit(), &sprite_lists(), id, source);
+        self.drawer = drawer;
+        done
+    }
+
+    pub fn draw(
+        &mut self,
+        frame: wgpu::SurfaceTexture,
+        clear: [f64; 3],
+        cameras: [&Mat4; 2],
+        tables: &mut [Table],
+        eye: &mut Sight,
+    ) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        for ((buffer, _), camera) in self.cameras.iter().zip(cameras) {
+            self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(camera));
+        }
+        self.batches.resize_with(tables.len(), || BatchBuffers {
+            places: std::array::from_fn(|_| Stream::new()),
+            looks: None,
+            mesh: None,
+        });
+
+        for (table, buffers) in tables.iter_mut().zip(&mut self.batches) {
+            if table.is_empty() || !table.kind.visible {
+                continue;
+            }
+            let direct = self.info.direct_upload;
+            if let Some(mesh) = &table.mesh {
+                let buffers = buffers.mesh.get_or_insert_with(MeshBuffers::new);
+                buffers.write(&self.device, &mut encoder, mesh, table.kind.layer, direct);
+                self.meshes.get_or_insert_with(|| MeshPipelines::new(&self.device, &self.layout, self.config.format));
+                continue;
+            }
+            for (column, stream) in buffers.places.iter_mut().enumerate() {
+                if std::mem::take(&mut table.moved[column]) {
+                    stream.write(&self.device, &mut encoder, cast_slice(table.column(column)), direct);
+                }
+            }
+            if table.looks_changed {
+                table.looks_changed = false;
+                let looks: &[u8] = cast_slice(table.looks());
+                let needed = looks.len() as u64;
+                if buffers.looks.as_ref().is_none_or(|b| b.size() < needed) {
+                    buffers.looks = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("sprite looks"),
+                        size: needed.next_power_of_two(),
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }));
+                }
+                self.queue.write_buffer(buffers.looks.as_ref().unwrap(), 0, looks);
+            }
+        }
+
+        // Low layers first, so higher ones are painted over them. Equal layers keep their order.
+        let mut order: Vec<usize> = (0..tables.len()).collect();
+        order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer));
+
+        let view = frame.texture.create_view(&Default::default());
+        let mut drawer = std::mem::take(&mut self.drawer);
+        drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1]);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sprites"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: drawer.target().unwrap_or(&view),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: clear[0],
+                            g: clear[1],
+                            b: clear[2],
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            // Solid things first, so soft edges blend with what is behind them.
+            let mut done = 0;
+            for wanted in [Blend::Cutout, Blend::Soft] {
+                let sprites = if wanted == Blend::Soft { &self.soft } else { &self.cutout };
+                pass.set_pipeline(sprites);
+                for (place, &i) in order.iter().enumerate() {
+                    let (table, buffers) = (&tables[i], &self.batches[i]);
+                    if table.kind.blend != wanted || table.is_empty() || !table.kind.visible {
+                        continue;
+                    }
+                    if wanted == Blend::Soft && drawer.between(&mut pass, &mut done, place, eye, &self.cameras, &self.textures) {
+                        pass.set_pipeline(sprites);
+                    }
+                    let own = drawer.shade(&mut pass, i, OWN as u32 + 1);
+                    pass.set_bind_group(0, &self.cameras[table.kind.fixed as usize].1, &[]);
+                    if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &buffers.mesh, &self.meshes) {
+                        meshes.draw(&mut pass, mesh, buffers, &self.textures);
+                        pass.set_pipeline(sprites);
+                        continue;
+                    }
+                    pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
+                    for (column, stream) in buffers.places.iter().enumerate() {
+                        pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
+                    }
+                    pass.set_vertex_buffer(OWN as u32, buffers.looks.as_ref().unwrap().slice(..));
+                    pass.draw(0..4, 0..table.len() as u32);
+                    if own {
+                        pass.set_pipeline(sprites);
+                    }
+                }
+            }
+            drawer.after(&mut pass, &mut done, eye, &self.cameras, &self.textures);
+        }
+        drawer.finish(&self.kit(), &mut encoder, &view, eye, &self.cameras[0].1);
+        self.drawer = drawer;
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
+        // Hands back finished upload buffers. Does not wait.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+}
+
+/// How the lists of a table are given to a shader.
+fn sprite_lists() -> [Option<wgpu::VertexBufferLayout<'static>>; OWN + 1] {
+    const ONE: [[wgpu::VertexAttribute; 1]; OWN] = [
+        wgpu::vertex_attr_array![0 => Float32],
+        wgpu::vertex_attr_array![1 => Float32],
+        wgpu::vertex_attr_array![2 => Float32],
+        wgpu::vertex_attr_array![3 => Float32],
+    ];
+    const LOOK: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![4 => Float32x2, 5 => Unorm16x4, 6 => Unorm8x4];
+    std::array::from_fn(|i| match i {
+        OWN => Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Look>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &LOOK,
+        }),
+        _ => column(&ONE[i]),
+    })
+}
+
+/// One list of numbers with one number for each sprite.
+fn column(attributes: &[wgpu::VertexAttribute]) -> Option<wgpu::VertexBufferLayout<'_>> {
+    Some(wgpu::VertexBufferLayout {
+        array_stride: size_of::<f32>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes,
+    })
+}
+
+fn depth_view(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&Default::default())
+}

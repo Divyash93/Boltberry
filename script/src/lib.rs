@@ -1,0 +1,359 @@
+//! Boltberry's own script language.
+//!
+//! A script is compiled to real machine code when the game starts. Lines that only change
+//! the berry itself run on 4 berries at the same time, without the user doing anything.
+//!
+//! This crate knows nothing about windows or drawing. It gets lists of numbers, changes them,
+//! and writes down what else should happen (berries to make or remove) in a [`Host`].
+
+mod check;
+mod clips;
+mod compile;
+mod effects;
+mod corners;
+mod grid;
+mod parts;
+mod patch;
+mod pieces;
+mod read;
+mod scene;
+mod tiles;
+
+pub use compile::{Ctx, Go, Host, Made, Program, Ray, Wish};
+pub use effects::{Asked, EFFECTS, EffectInfo, SCREEN, Shading};
+pub use parts::{Part, check_name, parts, rename};
+pub use pieces::alone;
+pub use read::{At, Glide, Sound, Tying};
+pub use grid::Grid;
+pub use scene::{Placed, Scene};
+pub use tiles::{Cell, EMPTY, Group, MOST, Map, Tile, cells};
+
+/// Columns every berry has, in the same order as in the engine.
+pub const X: usize = 0;
+pub const Y: usize = 1;
+pub const Z: usize = 2;
+pub const ANGLE: usize = 3;
+pub const OWN: usize = 4;
+
+/// Names of the ready made sounds. The engine has a sound for each of them.
+pub const SOUNDS: [&str; 9] =
+    ["coin", "jump", "hit", "shoot", "explode", "pop", "click", "win", "lose"];
+
+/// Keys, mouse buttons and gamepad buttons a script can ask for. Big letters do not matter there,
+/// so `padA` is fine too. The number of a key is its place in this list.
+pub const KEYS: [&str; 56] = [
+    "left", "right", "up", "down", "space", "enter", "shift", "escape", "a", "b", "c", "d", "e", "f",
+    "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "mouse", "rightmouse",
+    "pada", "padb", "padx", "pady", "padl1", "padr1", "padl2", "padr2", "padstart", "padback",
+];
+
+/// A mistake in a script, in words for the person who wrote it.
+#[derive(Clone, Debug)]
+pub struct Error {
+    pub at: At,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameInfo {
+    pub title: String,
+    pub size: [f32; 2],
+    pub background: [u8; 4],
+    /// True shows the pixels of picture files as sharp squares, for pixel art.
+    pub sharp: bool,
+    /// How much faster falling berries become each second.
+    pub gravity: f32,
+    /// The kind of berry that the camera follows.
+    pub camera: Option<usize>,
+    /// The camera shows nothing outside of a place this big.
+    pub world: Option<[f32; 2]>,
+    /// How big one part of an endless world is.
+    pub area: Option<[f32; 2]>,
+    /// Everything on the screen is coloured with this.
+    pub tint: [u8; 4],
+    /// Changes the whole picture.
+    pub shader: Option<Shading>,
+}
+
+impl Default for GameInfo {
+    fn default() -> Self {
+        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: None, world: None, area: None, tint: [255; 4], shader: None }
+    }
+}
+
+/// Which part of a text is at its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Picture {
+    #[default]
+    Ball,
+    Square,
+    /// Place in [`Program::pictures`].
+    File(usize),
+    /// A character that is moved by bones. Place in [`Program::bones`].
+    Bones(usize),
+    /// Place in [`Program::videos`].
+    Video(usize),
+}
+
+/// A picture file that a berry uses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureFile {
+    /// Where it is used first.
+    pub at: At,
+    pub name: String,
+    /// How many frames it has: side by side, and lines of them.
+    pub frames: [u32; 2],
+}
+
+/// An animation out of the pictures of one file, like `clip "run" 4 to 9 speed 12`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub name: String,
+    /// Counted from 0 through all lines of the file.
+    pub frames: Vec<u32>,
+    /// Pictures each second.
+    pub speed: f32,
+}
+
+/// A text in one language: its words, and which value comes behind each of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Words {
+    pub parts: Vec<String>,
+    pub values: Vec<usize>,
+}
+
+/// The columns of a value that glides: where to (not a number: nowhere new), seconds, how (as a [`Glide`]),
+/// and what goes on now: from, to, the time that is over, and all seconds (0: nothing).
+pub const GLIDE: [(&str, f32); 7] =
+    [("goal", f32::NAN), ("seconds", 0.0), ("how", 0.0), ("from", 0.0), ("to", 0.0), ("over", 0.0), ("all", 0.0)];
+
+/// An animation with bones that a script starts by its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    /// Where it is written first.
+    pub at: At,
+    pub kind: usize,
+    pub name: String,
+}
+
+/// What the script says about the size of a berry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wanted {
+    /// Nothing: as big as the picture is.
+    Own,
+    /// One number: the longer side. The picture keeps its shape.
+    Longest(f32),
+    /// Width and height.
+    Exact,
+}
+
+/// What a berry is for others that bump into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Body {
+    /// Everything goes through it.
+    #[default]
+    None,
+    Solid,
+    /// Only solid from above.
+    Platform,
+    /// It falls, is pushed and bounces. It also has the values vx, vy and ground.
+    Physics,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindInfo {
+    pub name: String,
+    /// Set for berries that are a text and not a picture.
+    pub text: Option<Align>,
+    pub picture: Picture,
+    /// Set for animated berries. They also have the values frame, row, flip and animate.
+    pub frames: Option<[u32; 2]>,
+    pub color: [u8; 4],
+    pub size: [f32; 2],
+    pub wanted: Wanted,
+    pub layer: f32,
+    pub reach: f32,
+    /// True when the script says how far it can touch.
+    pub reach_given: bool,
+    /// Half the width and height, if it touches with a box and not with a circle.
+    pub half: Option<[f32; 2]>,
+    /// True when the script says how big this box is.
+    pub box_given: bool,
+    /// The box has round ends: at the top and bottom, or left and right if it is wider than high.
+    pub capsule: bool,
+    /// The corners of a free shape, in parts that are not hollow. Then `half` is a box around it.
+    pub corners: Vec<Vec<[f32; 2]>>,
+    /// Its shape turns with `angle`. With physics it tips over, rolls, and has the value spin.
+    pub turns: bool,
+    /// Kinds that it goes through.
+    pub ignores: Vec<usize>,
+    pub body: Body,
+    pub bounce: f32,
+    /// None if the script does not say it. Then balls roll on, and boxes stop.
+    pub friction: Option<f32>,
+    pub weight: f32,
+    /// How strongly it falls. 1 is normal.
+    pub gravity: f32,
+    /// It stays in its place on the screen when the camera moves.
+    pub fixed: bool,
+    /// It finds its way to this kind of berry. Then it also has the value speed.
+    pub chase: Option<usize>,
+    /// True if it has words on it, which are its text blocks.
+    pub label: bool,
+    /// Its animations made of single pictures.
+    pub clips: Vec<Clip>,
+    /// Its states. The value `state` counts through them.
+    pub states: Vec<String>,
+    /// Can be chosen with keys or a gamepad, like in a menu.
+    pub choice: bool,
+    /// Goes on while the game is paused.
+    pub always: bool,
+    /// For something fixed: the corner or edge of the screen that it keeps its distance to, from -1 to 1.
+    pub corner: Option<[f32; 2]>,
+    /// Values that glide: their column, and the first of the [`GLIDE`] columns that belong to them.
+    pub glides: Vec<(usize, usize)>,
+    /// The clothes of a character with bones, if it has more than one kind.
+    pub skin: Option<String>,
+    /// The colour of its light. It also has the values light, how far it shines, and bright.
+    pub light: Option<[u8; 3]>,
+    /// Place in [`Program::effects`] of what it leaves behind. It also has the value stream.
+    pub stream: Option<usize>,
+    pub shader: Option<Shading>,
+    /// Name and first value of every column, starting with x, y, z and angle.
+    pub columns: Vec<(String, f32)>,
+}
+
+impl KindInfo {
+    /// True if the shape stands like `angle` says.
+    pub fn stands_turned(&self) -> bool {
+        self.turns || matches!(self.body, Body::Solid | Body::Platform)
+    }
+
+    /// Works out size and reach once the size of the picture file is known.
+    pub fn fit(&mut self, picture: [f32; 2]) {
+        match self.wanted {
+            Wanted::Own => self.size = picture,
+            Wanted::Longest(n) => self.size = picture.map(|side| side * n / picture[0].max(picture[1])),
+            Wanted::Exact => {}
+        }
+        self.shape_up();
+    }
+
+    /// Chooses with what it touches, if the script does not say so.
+    pub(crate) fn shape_up(&mut self) {
+        if self.reach_given || self.box_given {
+            return;
+        }
+        let small = self.size[0].min(self.size[1]);
+        match (self.body, self.picture) {
+            // Text does not touch anything unless it is asked to.
+            (Body::None, _) => self.reach = if self.text.is_some() { 0.0 } else { small * 0.45 },
+            (Body::Solid | Body::Physics, Picture::Ball) => self.reach = small * 0.48,
+            _ => self.half = Some(self.size.map(|s| s * 0.5)),
+        }
+    }
+}
+
+impl Default for KindInfo {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            text: None,
+            picture: Picture::Ball,
+            frames: None,
+            color: [255; 4],
+            size: [32.0; 2],
+            wanted: Wanted::Own,
+            layer: 0.0,
+            reach: 0.0,
+            reach_given: false,
+            half: None,
+            box_given: false,
+            capsule: false,
+            corners: Vec::new(),
+            turns: false,
+            ignores: Vec::new(),
+            body: Body::None,
+            bounce: 0.0,
+            friction: None,
+            weight: 1.0,
+            gravity: 1.0,
+            fixed: false,
+            light: None,
+            stream: None,
+            shader: None,
+            chase: None,
+            label: false,
+            clips: Vec::new(),
+            states: Vec::new(),
+            choice: false,
+            always: false,
+            corner: None,
+            glides: Vec::new(),
+            skin: None,
+            columns: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happens {
+    /// Once: when the game starts, or for each new berry.
+    Start,
+    Frame,
+    /// When this berry touches one of the other kind.
+    Touch(usize),
+    /// When this level begins.
+    Level(usize),
+    /// Works out the words of a text berry, or the words on any other.
+    Text,
+    /// For each part of an endless world that comes near. The size is in [`GameInfo::area`].
+    Area,
+}
+
+/// What is tied to what, for each `tie` in a script. The kinds of both berries in its block come first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tie {
+    pub me: Option<usize>,
+    pub other: Option<usize>,
+    /// The kind of the berry that was just made, if that one is tied and not this one.
+    pub new: Option<usize>,
+    /// None for `untie`. That is about `me`, or `other` if there is no `me`.
+    pub to: Option<To>,
+    pub how: Tying,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum To {
+    Me,
+    Other,
+    /// The berry that was made before this one.
+    Last,
+    /// The nearest berry of these kinds.
+    Nearest(Vec<usize>),
+}
+
+/// One `start`, `every` or `touch` part of a script.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub at: At,
+    /// None for the `game` part.
+    pub kind: Option<usize>,
+    pub happens: Happens,
+    /// True when it runs on 4 berries at once.
+    pub wide: bool,
+    /// Columns it changes.
+    pub changes_me: Vec<usize>,
+    pub changes_other: Vec<usize>,
+    /// Kinds that a `ray( )` in it looks for.
+    pub rays: Vec<usize>,
+}

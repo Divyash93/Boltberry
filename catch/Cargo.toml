@@ -1,0 +1,7 @@
+[package]
+name = "catch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+boltberry = { path = "../engine" }

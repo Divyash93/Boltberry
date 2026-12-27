@@ -1,0 +1,11 @@
+berry Coin
+  picture "coin.png"
+  size 32
+  layer 2
+  y = 350
+  fall = 200
+
+  every frame
+    y -= fall * dt
+    if y < -360
+      remove me

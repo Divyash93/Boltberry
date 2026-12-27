@@ -1,0 +1,10 @@
+[package]
+name = "boltberry-bones"
+version.workspace = true
+edition.workspace = true
+description = "Bone animation for Boltberry: plays, makes and saves Osteon 2D characters"
+
+[dependencies]
+glam = "0.34.4"
+serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
