@@ -256,7 +256,7 @@ impl Editor {
         self.program().kinds.iter().find(|k| k.name == *name).or(self.piece(name)).cloned()
     }
 
-    fn open_drawing(&mut self, berry: String) {
+    pub(super) fn open_drawing(&mut self, berry: String) {
         self.save_picture();
         self.ui.leave_field();
         (self.page, self.brush) = (Page::Draw, None);

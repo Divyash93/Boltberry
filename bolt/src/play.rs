@@ -375,6 +375,11 @@ impl Play {
         self.tape.as_ref()
     }
 
+    /// Holds the game, like F6.
+    pub fn stop_time(&mut self) {
+        self.monitor.held = true;
+    }
+
     /// Are the old frames played again right now?
     pub fn watches(&self) -> bool {
         self.watching.is_some()

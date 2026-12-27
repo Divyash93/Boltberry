@@ -27,6 +27,7 @@ mod signs;
 mod starters;
 mod tiles;
 mod timeline;
+mod tools;
 mod ui;
 mod why_part;
 
@@ -134,6 +135,12 @@ pub struct Editor {
     /// The berry that the next click places.
     brush: Option<String>,
     hold: Hold,
+    /// What the mouse does with chosen berries.
+    tool: tools::Tool,
+    /// Seconds since the game was started, if its small buttons are shown, and if one stops it.
+    run_time: f32,
+    pill: bool,
+    stops: bool,
     /// Painting tile maps.
     painter: Painter,
     /// The character on the page for bones.
@@ -227,6 +234,10 @@ impl Editor {
             about: None,
             brush: None,
             hold: Hold::Nothing,
+            tool: Default::default(),
+            run_time: 0.0,
+            pill: false,
+            stops: false,
             painter: Painter::default(),
             rig: None,
             rig_kit: Default::default(),
@@ -557,7 +568,7 @@ impl Editor {
                 if let Some(level) = level {
                     world.start_at(level);
                 }
-                self.playing = true;
+                (self.playing, self.run_time) = (true, 0.0);
             }
             Err(e) => self.message = e.lines().next().unwrap_or("").into(),
         }
@@ -678,58 +689,139 @@ impl Editor {
         Some(Icon { texture, uv, size: info.size.into() })
     }
 
+    /// Shows another page. All of them are always at the same place in the top bar.
+    fn go_to(&mut self, engine: &mut Engine, to: Page) {
+        self.message.clear();
+        match to {
+            Page::Draw => {
+                let about = self.about.clone().filter(|n| self.can_be_drawn(n));
+                let first = || self.program().kinds.iter().map(|k| k.name.clone()).find(|n| self.can_be_drawn(n));
+                match about.or_else(first) {
+                    Some(berry) => {
+                        self.close_rig();
+                        self.about = Some(berry.clone());
+                        self.open_drawing(berry);
+                    }
+                    None => self.message = "There is no berry with a picture yet".into(),
+                }
+            }
+            Page::Bones => {
+                let file = |k: &boltberry_script::KindInfo| {
+                    let part = self.outline.iter().find(|p| p.1.name.as_ref() == Some(&k.name))?;
+                    Some((k.name.clone(), part.1.setting("bones")?.trim_matches('"').to_string()))
+                };
+                let kinds = &self.program().kinds;
+                let about = kinds.iter().find(|k| Some(&k.name) == self.about.as_ref());
+                match about.and_then(file).or_else(|| kinds.iter().find_map(file)) {
+                    Some((berry, file)) => {
+                        self.about = Some(berry);
+                        self.open_rig(&file);
+                    }
+                    None => {
+                        // Pictures are animated on the page where they are drawn.
+                        self.go_to(engine, Page::Draw);
+                        if self.page == Page::Draw {
+                            self.message = "Add frames and clips here. For a character with bones: + Add something, in the scene".into();
+                        }
+                    }
+                }
+            }
+            _ => {
+                self.close_rig();
+                self.page = to;
+                if self.try_in.is_some() {
+                    self.load(engine);
+                }
+                if to != Page::Script {
+                    return;
+                }
+                let about = self.about.clone();
+                let part = self.outline.iter().find(|p| p.1.name == about && !p.1.effect);
+                // Back to where the cursor was, if that is about the same berry.
+                let here = self.code.path.clone().zip(Some(self.code.line()));
+                if let (Some((path, line)), Some(p)) = (here, part)
+                    && path == p.0
+                    && (p.1.lines[0]..=p.1.lines[1]).contains(&line)
+                {
+                    self.brush = None;
+                    return;
+                }
+                let part = part.map(|p| (p.0.clone(), p.1.lines[0]));
+                let first = self.book.texts.keys().next().map(|p| (p.clone(), 0));
+                if let Some((path, line)) = part.or(first) {
+                    self.open_script(path, line);
+                }
+            }
+        }
+    }
+
+    /// Has this berry a picture that can be drawn?
+    fn can_be_drawn(&self, berry: &str) -> bool {
+        self.program().kinds.iter().any(|k| {
+            let moves = matches!(k.picture, boltberry_script::Picture::Bones(_) | boltberry_script::Picture::Video(_));
+            k.name == berry && k.text.is_none() && !moves
+        })
+    }
+
     fn top_bar(&mut self) {
         let wide = self.ui.size.x;
         self.ui.rect(Rect::new(0.0, 0.0, wide, TOP), PANEL);
         self.ui.rect(Rect::new(0.0, TOP - 1.0, wide, 1.0), LINE);
-        let mut x = GAP;
+        const Y: f32 = 6.0;
+        const HIGH: f32 = 19.0;
+        // The most important button, in the middle.
+        let play = Rect::new((wide * 0.5 - 34.0).round(), Y - 1.0, 68.0, HIGH + 2.0);
+        if self.ui.over(play) {
+            self.hint = "Play the game (F5). There you can pause it and go back in time".into();
+        }
+        if self.ui.sign_button(play, Some(Sign::Play), "Play", Style::Main) {
+            self.later(|e, g| e.start_playing(g));
+        }
+
+        let mut x = 7.0;
         let mut next = |w: f32| {
-            let r = Rect::new(x, 6.0, w, 19.0);
+            let r = Rect::new(x, Y, w, HIGH);
             x += w + 2.0;
             r
         };
-        if self.ui.sign_button(next(62.0), Some(Sign::Home), "Games", Style::Ghost) {
+        let home = next(24.0);
+        if self.ui.over(home) {
+            self.hint = "All your games".into();
+        }
+        if self.ui.sign_button(home, Some(Sign::Home), "", Style::Ghost) {
             self.later(|e, g| e.go_home(g));
         }
-        // Both pages in one box.
-        next(8.0);
-        let (scene, script) = (next(62.0), next(62.0));
-        self.ui.round(Rect::new(scene.at.x - 2.0, 4.0, script.end().x - scene.at.x + 4.0, 23.0), DEEP, ROUND + 1.0);
-        if let (Page::Bones, Some(file)) = (self.page, self.rig_name()) {
-            let r = next(self.ui.width(&file, SMALL) + 34.0);
-            self.ui.sign_button(r, Some(Sign::Bones), &file, Style::On);
+        let title = self.program().game.title.clone();
+        let small = wide < 1000.0;
+        if !small {
+            let title = self.ui.fit(&title, SMALL, 130.0);
+            let room = next(self.ui.width(&title, SMALL) + 12.0);
+            self.ui.strong(&title, room.at.x + 2.0, room.middle().y, SMALL, TEXT, Align::Left);
         }
-        for (r, page, sign, name) in [(scene, Page::Scene, Sign::Scene, "Scene"), (script, Page::Script, Sign::Code, "Script")] {
-            let style = if self.page == page { Style::On } else { Style::Ghost };
-            if self.ui.sign_button(r, Some(sign), name, style) && self.page != page {
-                self.later(move |e, g| {
-                    e.close_rig();
-                    e.page = page;
-                    if e.try_in.is_some() {
-                        e.load(g);
-                    }
-                    if page == Page::Script {
-                        let about = e.about.clone();
-                        let part = e.outline.iter().find(|p| p.1.name == about && !p.1.effect);
-                        // Back to where the cursor was, if that is about the same berry.
-                        let here = e.code.path.clone().zip(Some(e.code.line()));
-                        if let (Some((path, line)), Some(p)) = (here, part)
-                            && path == p.0
-                            && (p.1.lines[0]..=p.1.lines[1]).contains(&line)
-                        {
-                            e.brush = None;
-                            return;
-                        }
-                        let part = part.map(|p| (p.0.clone(), p.1.lines[0]));
-                        let first = e.book.texts.keys().next().map(|p| (p.clone(), 0));
-                        if let Some((path, line)) = part.or(first) {
-                            e.open_script(path, line);
-                        }
-                    }
-                });
+
+        // The pages.
+        let mut pages = vec![
+            (Page::Scene, Sign::Scene, "Scene", "Place and change your berries"),
+            (Page::Script, Sign::Code, "Script", "Write what berries do"),
+            (Page::Draw, Sign::Brush, "Draw", "Draw the picture of the chosen berry, and its frames"),
+            (Page::Bones, Sign::Bones, "Animate", "Move a character with bones"),
+        ];
+        if self.page == Page::Shader {
+            pages.push((Page::Shader, Sign::Piece, "Shader", "Make a shader out of blocks"));
+        }
+        let places: Vec<Rect> = pages.iter().map(|p| next(if small { 26.0 } else { self.ui.width(p.2, SMALL) + signs::BIG + 18.0 })).collect();
+        let (from, to) = (places[0], places[places.len() - 1]);
+        self.ui.round(Rect::new(from.at.x - 2.0, Y - 2.0, to.end().x - from.at.x + 4.0, HIGH + 4.0), DEEP, ROUND + 1.0);
+        for (r, (page, sign, name, help)) in places.into_iter().zip(pages) {
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            let on = self.page == page;
+            if self.ui.sign_button(r, Some(sign), if small { "" } else { name }, if on { Style::On } else { Style::Ghost }) && !on {
+                self.later(move |e, g| e.go_to(g, page));
             }
         }
-        next(8.0);
+        next(4.0);
         for (sign, hint, back) in [(Sign::Undo, "Undo (Ctrl+Z)", true), (Sign::Redo, "Do it again (Ctrl+Y)", false)] {
             let r = next(24.0);
             if self.ui.over(r) {
@@ -739,39 +831,6 @@ impl Editor {
                 self.later(move |e, g| e.undo(g, back));
             }
         }
-        if self.page == Page::Scene {
-            next(8.0);
-            let name = if self.grid > 0.0 { self.grid.to_string() } else { String::new() };
-            let r = next(if self.grid > 0.0 { 42.0 } else { 24.0 });
-            if self.ui.over(r) {
-                self.hint = "Grid: off, 10, 20 or 50. Berries line up with it".into();
-            }
-            let style = if self.grid > 0.0 { Style::On } else { Style::Ghost };
-            if self.ui.sign_button(r, Some(Sign::Grid), &name, style) {
-                self.grid = match self.grid as i32 {
-                    0 => 10.0,
-                    10 => 20.0,
-                    20 => 50.0,
-                    _ => 0.0,
-                };
-            }
-            let r = next(58.0);
-            if self.ui.over(r) {
-                self.hint = "Paint a level out of tiles".into();
-            }
-            let on = self.painter.on;
-            if self.ui.sign_button(r, Some(Sign::Tiles), "Tiles", if on { Style::On } else { Style::Ghost }) {
-                self.later(move |e, _| e.show_painter(!on));
-            }
-        }
-        let play = Rect::new(wide - 60.0 - GAP, 5.0, 60.0, 21.0);
-        if self.ui.sign_button(play, Some(Sign::Play), "Play", Style::Main) {
-            self.later(|e, g| e.start_playing(g));
-        }
-        let title = self.program().game.title.clone();
-        let room = play.at.x - x - 30.0;
-        let title = self.ui.fit(&title, SMALL, room);
-        self.ui.text(&title, x + room * 0.5 + 10.0, TOP * 0.5, SMALL, DIM, Align::Center);
     }
 
     /// The line at the bottom: what just happened, or what can be done now.
@@ -918,11 +977,6 @@ impl Editor {
         self.try_in = Some(TRY);
     }
 
-    /// The file of the character on the page for bones.
-    fn rig_name(&self) -> Option<String> {
-        self.rig.as_ref().map(|r| self.name_of(r.file()))
-    }
-
     /// Keys that work on every page.
     fn use_keys(&mut self, engine: &mut Engine) {
         let ctrl = self.ui.held.ctrl && !self.ui.held.alt;
@@ -979,6 +1033,10 @@ impl Game for Editor {
                     self.held_page(engine, dt);
                 } else {
                     self.clear_held(engine);
+                    self.run_pill(engine, dt);
+                }
+                if std::mem::take(&mut self.stops) {
+                    self.stop_playing(engine);
                 }
                 return;
             }
@@ -1050,6 +1108,7 @@ impl Game for Editor {
                     self.panel();
                     self.berry_list();
                     self.level_tabs();
+                    self.tool_row();
                     self.mistake_box(self.work_area());
                 }
                 Page::Script => self.script_page(),

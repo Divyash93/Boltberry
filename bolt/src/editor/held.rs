@@ -3,7 +3,7 @@
 use super::why_part::Why;
 use super::*;
 
-/// How high the bar at the bottom is.
+/// How high the bar at the top is.
 pub(super) const HIGH: f32 = 38.0;
 pub(super) const OLD_WAY: Color = [150, 152, 148, 190];
 
@@ -41,7 +41,7 @@ impl Editor {
     pub(super) fn script_side(&self) -> Rect {
         let size = self.ui.size;
         let wide = if self.held.script { (size.x * 0.36).clamp(300.0, 560.0) } else { 0.0 };
-        Rect::new(size.x - wide, 0.0, wide, size.y - HIGH)
+        Rect::new(size.x - wide, HIGH, wide, size.y - HIGH)
     }
 
     /// Where the picture of the held game is. It gets smaller, so the script hides nothing of it.
@@ -50,7 +50,7 @@ impl Editor {
         if !self.held.script {
             return Rect::new(0.0, 0.0, size.x, size.y);
         }
-        let room = Rect::new(0.0, 0.0, self.script_side().at.x, size.y - HIGH).shrink(10.0);
+        let room = Rect::new(0.0, HIGH, self.script_side().at.x, size.y - HIGH).shrink(10.0);
         let size = size * (room.size / size).min_element();
         Rect { at: room.middle() - size * 0.5, size }
     }
@@ -144,6 +144,44 @@ impl Editor {
             engine.eye.screen.area = Some([place.at.x * s, place.at.y * s, place.size.x * s, place.size.y * s]);
             engine.eye.screen.unit = eyes[1].zoom;
         }
+    }
+
+    /// Pause and Stop over a running game. They are there at the start, and when the mouse comes to
+    /// the top of the window, so they hide nothing of the game.
+    pub(super) fn run_pill(&mut self, engine: &mut Engine, dt: f32) {
+        const SHOWS: f32 = 2.5;
+        self.run_time += dt;
+        let (s, size) = (engine.scale(), engine.size() / engine.scale());
+        let bed = Rect::new((size.x * 0.5 - 76.0).round(), 5.0, 152.0, 25.0);
+        let mouse = engine.mouse() / s;
+        let near = bed.shrink(-12.0).has(mouse) && (self.pill || mouse.y < 7.0);
+        let was = std::mem::replace(&mut self.pill, near || self.run_time < SHOWS);
+        if !self.pill {
+            if was && let Some(tables) = self.tables.as_ref().filter(|_| self.held.made == self.play.made) {
+                tables.clear(&mut engine.berries);
+            }
+            return;
+        }
+        if self.held.made != self.play.made || self.tables.is_none() {
+            self.tables = Some(Tables::over(engine, self.boxes));
+            self.held.made = self.play.made;
+        }
+        self.ui.begin(engine, dt);
+        self.ui.framed(bed, PANEL, LINE);
+        let r = |i: usize| Rect::new(bed.at.x + 3.0 + i as f32 * 74.0, bed.at.y + 3.0, 72.0, 19.0);
+        if self.ui.sign_button(r(0), Some(Sign::Pause), "Pause", Style::Ghost) {
+            self.play.stop_time();
+        }
+        if self.ui.sign_button(r(1), Some(Sign::Stop), "Stop", Style::Ghost) {
+            self.stops = true;
+        }
+        let tables = self.tables.as_mut().unwrap();
+        tables.clear(&mut engine.berries);
+        let window = engine.size().max(Vec2::ONE);
+        let view = self.play.world.as_ref().unwrap().views(window)[1];
+        let eye = Eye { zoom: window.x / view.width, center: view.center, window, angle: view.angle };
+        self.ui.draw(engine, tables, eye);
+        engine.eye.over.extend(tables.all());
     }
 
     /// Tries the script that was changed while the game is held.
@@ -246,7 +284,7 @@ impl Editor {
         let places: Vec<(u64, Vec2)> = tape.path().enumerate().map(|(i, p)| (tape.first() + i as u64, p)).collect();
         let now = places.iter().find(|p| p.0 + 1 == at).map(|p| on_screen(p.1)).filter(|p| p.is_finite());
         let new = line(places);
-        self.ui.only_in(Rect::new(0.0, 0.0, self.script_side().at.x, window.y - HIGH));
+        self.ui.only_in(Rect::new(0.0, HIGH, self.script_side().at.x, window.y - HIGH));
         for (lines, color, thick) in [(old, OLD_WAY, 1.5), (new, LEMON, 2.0)] {
             for (a, b) in lines {
                 self.ui.line(a, b, thick, color);
@@ -261,7 +299,7 @@ impl Editor {
     fn held_script(&mut self) {
         let side = self.script_side();
         self.ui.rect(side, PANEL);
-        self.ui.rect(Rect::new(side.at.x, 0.0, 1.0, side.size.y), LINE);
+        self.ui.rect(Rect::new(side.at.x, HIGH, 1.0, side.size.y), LINE);
         self.ui.only_in(side);
         let files: Vec<PathBuf> = self.book.texts.keys().cloned().collect();
         let mut x = side.at.x + 8.0;
@@ -269,7 +307,7 @@ impl Editor {
             let name = self.name_of(&path);
             let wide = self.ui.width(&name, SMALL) + 18.0;
             let on = self.code.path.as_ref() == Some(&path);
-            if self.ui.button(Rect::new(x, 5.0, wide, 20.0), &name, if on { Style::On } else { Style::Ghost }) {
+            if self.ui.button(Rect::new(x, HIGH + 5.0, wide, 20.0), &name, if on { Style::On } else { Style::Ghost }) {
                 self.later(move |e, _| {
                     if let Some(text) = e.book.texts.get(&path) {
                         e.code.open(path, text, 0);
@@ -280,18 +318,18 @@ impl Editor {
         }
         self.ui.free();
         let why = self.why_high();
-        self.code_area(Rect::new(side.at.x + 1.0, 30.0, side.size.x - 1.0, side.size.y - 30.0 - why));
+        self.code_area(Rect::new(side.at.x + 1.0, HIGH + 30.0, side.size.x - 1.0, side.size.y - 30.0 - why));
         if why > 0.0 {
             self.why_part(Rect::new(side.at.x + 1.0, side.end().y - why, side.size.x - 1.0, why));
         }
     }
 
-    /// The buttons and the slider at the bottom.
+    /// The buttons and the slider at the top.
     fn time_bar(&mut self) {
         let size = self.ui.size;
-        let bar = Rect::new(0.0, size.y - HIGH, size.x, HIGH);
+        let bar = Rect::new(0.0, 0.0, size.x, HIGH);
         self.ui.rect(bar, PANEL);
-        self.ui.rect(Rect::new(0.0, bar.at.y, size.x, 1.0), LINE);
+        self.ui.rect(Rect::new(0.0, HIGH - 1.0, size.x, 1.0), LINE);
         let Some(tape) = self.play.tape() else { return };
         let (first, at, end) = (tape.first(), tape.at, tape.end());
         let back = tape.seconds(at, end);
@@ -303,9 +341,12 @@ impl Editor {
         if self.ui.sign_button(Rect::new(GAP, y, 76.0, 21.0), Some(Sign::Play), "Go on", Style::Main) {
             self.later(|e, _| e.play.go_on());
         }
-        let (sign, name) = if watches { (Sign::Stop, "Stop") } else { (Sign::Repeat, "Again") };
+        let (sign, name) = if watches { (Sign::Pause, "Pause") } else { (Sign::Repeat, "Again") };
         if self.ui.sign_button(Rect::new(GAP + 82.0, y, 76.0, 21.0), Some(sign), name, if watches { Style::On } else { Style::Plain }) {
             self.later(move |e, g| if watches { e.play.stop_watching() } else { e.play.watch_again(g) });
+        }
+        if self.ui.sign_button(Rect::new(GAP + 164.0, y, 62.0, 21.0), Some(Sign::Stop), "Stop", Style::Ghost) {
+            self.stops = true;
         }
         let script = Rect::new(size.x - GAP - 76.0, y, 76.0, 21.0);
         let on = self.held.script;
@@ -320,7 +361,7 @@ impl Editor {
         }
 
         // The slider.
-        let line = Rect::new(GAP + 176.0, bar.at.y, why.at.x - GAP - 176.0 - 78.0, HIGH);
+        let line = Rect::new(GAP + 244.0, bar.at.y, why.at.x - GAP - 244.0 - 78.0, HIGH);
         let many = (end - first).max(1) as f32;
         let place = |frame: u64| line.at.x + (frame.max(first) - first) as f32 / many * line.size.x;
         let middle = line.middle().y;

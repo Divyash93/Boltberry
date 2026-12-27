@@ -83,7 +83,7 @@ impl Editor {
     pub(super) fn ask_why(&mut self, engine: &mut Engine, dt: f32) {
         let Some(at) = self.play.tape().map(|t| t.at) else { return };
         let game = self.game_place();
-        if self.ui.pressed(game) && self.ui.mouse.y < self.ui.size.y - HIGH {
+        if self.ui.pressed(game) && self.ui.mouse.y > HIGH {
             let hit = self.berry_at(engine, self.ui.mouse);
             if hit.is_some() {
                 (self.held.script, self.held.why.open) = (true, true);
@@ -186,7 +186,7 @@ impl Editor {
         }
         let (Some(world), s) = (self.play.world.as_ref(), self.ui.scale) else { return };
         let on_screen = |eye: Eye, p: Vec2| eye.pixel(p) / s;
-        let room = Rect::new(0.0, 0.0, self.script_side().at.x, self.ui.size.y - HIGH);
+        let room = Rect::new(0.0, HIGH, self.script_side().at.x, self.ui.size.y - HIGH);
         if let Some(berry) = self.held.why.berry {
             let Some(row) = engine.berries.row(berry) else { return };
             let Some(info) = world.kinds().iter().position(|k| *k == berry.kind()).map(|i| &world.program().kinds[i]) else { return };

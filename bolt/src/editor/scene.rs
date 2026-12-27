@@ -46,9 +46,9 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
 /// The space a berry takes, for clicking on it and drawing a frame around it.
 #[derive(Clone, Copy)]
 pub struct Area {
-    middle: Vec2,
-    half: Vec2,
-    angle: f32,
+    pub middle: Vec2,
+    pub half: Vec2,
+    pub angle: f32,
 }
 
 impl Area {
@@ -135,11 +135,14 @@ fn ring(engine: &mut Engine, table: KindId, middle: Vec2, corners: &[Vec2], colo
 }
 
 /// What the held mouse button is doing.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Hold {
     Nothing,
-    /// Moving all chosen berries. `main` is the one under the mouse.
-    Berries { main: usize, grip: Vec2, from: Vec2, start: Vec2, moved: bool },
+    /// Moving all chosen berries. `main` is the one under the mouse, and `only` is 0 for a way
+    /// that it can not go.
+    Berries { main: usize, grip: Vec2, from: Vec2, start: Vec2, moved: bool, only: Vec2 },
+    /// Turning them or changing their size.
+    Grip(super::tools::Grip),
     /// Carrying a new berry out of the list.
     New,
     /// Choosing with a box that starts here in the world.
@@ -150,7 +153,7 @@ pub enum Hold {
 
 impl Hold {
     pub fn moves(&self) -> bool {
-        matches!(self, Hold::Berries { .. } | Hold::Tiles)
+        matches!(self, Hold::Berries { .. } | Hold::Tiles | Hold::Grip(_))
     }
 }
 
@@ -202,7 +205,7 @@ impl Editor {
         };
         let hint = "A level has its own berries. All others go away when it begins";
         if levels.is_empty() {
-            let r = Rect::new(area.at.x + 7.0, area.at.y + 7.0, 58.0, 19.0);
+            let r = Rect::new(area.at.x + 170.0, area.at.y + 9.0, 58.0, 19.0);
             if self.ui.over(r) {
                 self.hint = hint.into();
             }
@@ -336,12 +339,12 @@ impl Editor {
         Eye { zoom, center: self.look - off / zoom, window, angle: 0.0 }
     }
 
-    fn area(&self, i: usize) -> Area {
+    pub fn area(&self, i: usize) -> Area {
         let shown = &self.shown[i];
         let world = self.play.world.as_ref().unwrap();
         let info = &world.program().kinds[shown.kind];
         let angle = shown.values[ANGLE];
-        let (mut middle, mut half) = (shown.place(), Vec2::from(info.size) * 0.5);
+        let (mut middle, mut half) = (shown.place(), Vec2::from(info.size) * 0.5 * self.size_now(shown.kind));
         if let Some(align) = info.text {
             let width = world.text_widths.iter().find(|t| (t.0, t.1) == (shown.kind, shown.row));
             half.x = width.map_or(half.x, |t| t.2 * 0.5);
@@ -455,7 +458,7 @@ impl Editor {
             self.message.clear();
             if let Some(name) = self.brush.clone() {
                 self.place_new(engine, &name, tidy(point));
-            } else {
+            } else if !self.take_handle(point) {
                 let found = self.find(point, 4.0 * s / eye.zoom);
                 match found {
                     Some(i) if self.ui.held.ctrl => {
@@ -471,7 +474,7 @@ impl Editor {
                             self.choose(vec![i]);
                         }
                         let start = self.shown[i].place();
-                        self.hold = Hold::Berries { main: i, grip: start - point, from: mouse, start, moved: false };
+                        self.hold = Hold::Berries { main: i, grip: start - point, from: mouse, start, moved: false, only: Vec2::ONE };
                     }
                     None => {
                         if !self.ui.held.ctrl {
@@ -482,12 +485,15 @@ impl Editor {
                 }
             }
         }
-        if let Hold::Berries { main, grip, from, start, moved } = self.hold {
+        self.drag_handle(point);
+        if let Hold::Berries { main, grip, from, start, moved, only } = self.hold {
             // A click with a shaking hand is not a move.
             let moved = moved || mouse.distance(from) > 3.0;
-            self.hold = Hold::Berries { main, grip, from, start, moved };
+            self.hold = Hold::Berries { main, grip, from, start, moved, only };
             if moved && main < self.shown.len() {
-                let by = tidy(point + grip) - self.shown[main].place();
+                let to = tidy(point + grip);
+                let to = Vec2::new(if only.x == 0.0 { start.x } else { to.x }, if only.y == 0.0 { start.y } else { to.y });
+                let by = to - self.shown[main].place();
                 for i in &self.selected {
                     let place = self.shown[*i].place() + by;
                     self.shown[*i].put(place);
@@ -501,6 +507,7 @@ impl Editor {
                         self.write_places(engine, "");
                     }
                 }
+                Hold::Grip(grip) => self.drop_handle(engine, grip),
                 Hold::New if inside => {
                     if let Some(name) = self.brush.take()
                         && self.broken.is_none()
@@ -524,6 +531,7 @@ impl Editor {
                 _ => {}
             }
         }
+        self.draw_handles();
     }
 
     fn use_scene_keys(&mut self, engine: &mut Engine) {
@@ -546,6 +554,7 @@ impl Editor {
         if self.painter.on {
             return self.painter_keys();
         }
+        let plain = !self.ui.held.ctrl && !self.ui.held.alt;
         let ctrl = self.ui.held.ctrl && !self.ui.held.alt;
         let mut step = Vec2::ZERO;
         for press in std::mem::take(&mut self.ui.presses) {
@@ -558,6 +567,7 @@ impl Editor {
                 (Some(Key::ArrowRight), _) => step.x += far,
                 (Some(Key::ArrowUp), _) => step.y += far,
                 (Some(Key::ArrowDown), _) => step.y -= far,
+                (_, letter) if plain => drop(self.tool_key(letter.map(|l| l.to_ascii_lowercase()))),
                 _ => {}
             }
         }
@@ -673,6 +683,7 @@ impl Editor {
         engine.screen = engine.camera;
         engine.background = [0.0048, 0.0052, 0.0048];
         let squares = self.painter_squares(eye).zip(Some(self.painter_edge()));
+        let sizes: Vec<Vec2> = (0..self.program().kinds.len()).map(|k| self.size_now(k)).collect();
         let world = self.play.world.as_mut().unwrap();
         for table in world.kinds() {
             engine.berries.table_mut(*table).clear();
@@ -697,7 +708,12 @@ impl Editor {
                 faint_letters.extend(world.letters().iter().flatten().map(|t| (*t, engine.berries.table(*t).len())));
             }
             for berry in &self.shown {
-                engine.berries.table_mut(world.kinds()[berry.kind]).add_values(&berry.values);
+                let table = engine.berries.table_mut(world.kinds()[berry.kind]);
+                let row = table.add_values(&berry.values);
+                let bigger = sizes[berry.kind];
+                if bigger != Vec2::ONE {
+                    table.looks_mut()[row].size *= bigger;
+                }
             }
             // A character that will be placed is drawn like the others. For the rest a picture is enough.
             let brush = self.brush.as_ref().and_then(|n| world.program().kinds.iter().position(|k| k.name == *n));

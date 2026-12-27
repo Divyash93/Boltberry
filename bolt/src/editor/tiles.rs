@@ -352,6 +352,8 @@ impl Editor {
                 && let Some(tool) = TOOLS.iter().find(|t| Some(t.2) == press.letter)
             {
                 self.painter.tool = tool.0;
+            } else if !self.ui.held.ctrl && matches!(press.letter, Some('t' | 'g')) {
+                self.tool_key(press.letter);
             }
         }
     }
