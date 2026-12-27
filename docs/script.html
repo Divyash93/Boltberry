@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html" aria-current=page>Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#menus-and-pause">Menus and pause</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a></nav></aside><main>
 <h1>Script commands</h1>
 <p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
 belong together start further to the right.</p>
@@ -348,6 +348,73 @@ belong together start further to the right.</p>
 <tr><td><code>always</code></td><td>This berry goes on in a pause, like a menu</td></tr>
 <tr><td><code>fixed top left</code></td><td>Like <code>fixed</code>, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle</td></tr>
 </tbody></table></div>
+<h2 id="sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</h2><pre><code><span class="k">game</span>
+  volume = <span class="d">0.7</span>
+  <span class="k">music</span> = <span class="d">1</span>
+  name = <span class="s">""</span>
+  <span class="k">save</span> volume <span class="k">music</span> name
+
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Volume</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">100</span>
+    <span class="k">make</span> <span class="n">Music</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">50</span>
+    <span class="k">make</span> <span class="n">Name</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">0</span>
+    <span class="k">make</span> <span class="n">Hello</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">-60</span>
+
+<span class="k">berry</span> <span class="n">Volume</span>
+  slider volume <span class="d">0</span> <span class="k">to</span> <span class="d">1</span>
+
+<span class="k">berry</span> <span class="n">Music</span>
+  switch <span class="k">music</span>
+
+<span class="k">berry</span> <span class="n">Name</span>
+  field name <span class="s">"Your name"</span> most <span class="d">12</span>
+
+<span class="k">berry</span> <span class="n">Hello</span>
+  <span class="k">text</span> <span class="s">"Hello {name}!"</span></code></pre>
+<p>They change a value of the game, or one of the berry itself. The mouse, the arrow keys and a gamepad all work.</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>slider volume 0 to 1</code></td><td>The player moves this value between the two ends. <code>step 0.1</code> at the end makes it jump. The ends can be values too: <code>0 to most</code></td></tr>
+<tr><td><code>switch music</code></td><td>Turns this value on and off: 1 and 0</td></tr>
+<tr><td><code>bar health 0 to 100</code></td><td>Shows how big a value is. The player can not change it. It can have a <code>label</code></td></tr>
+<tr><td><code>field name "Your name"</code></td><td>The player writes words into this value. The words in quotes are shown while it is empty, and <code>most 12</code> is how many letters fit in. <code>typing = 1</code> opens it, and <code>entered</code> is 1 when Enter was pressed</td></tr>
+<tr><td><code>round 12</code></td><td>A box in one color with round corners, for buttons and panels. Without <code>picture</code></td></tr>
+<tr><td><code>wide 400</code></td><td>For a <code>text</code>: longer words go on in the next line. <code>\n</code> begins a new line too</td></tr>
+<tr><td><code>letters 30</code></td><td>For a <code>text</code>: 30 letters come each second, one after the other. <code>ready</code> is 1 when all are there</td></tr>
+</tbody></table></div>
+<p>Values can hold words: <code>name = "Anna"</code>. They can be compared with <code>==</code> and <code>!=</code>, put together with <code>+</code>, and saved. <code>length(name)</code> is how many letters they have.</p>
+<h2 id="characters-that-talk">Characters that talk</h2><pre><code>dialog <span class="n">Meeting</span>
+  say <span class="s">"Welcome to my shop!"</span> by <span class="s">"Old man"</span>
+  choose <span class="s">"A sword, for 15 gold?"</span> by <span class="s">"Old man"</span>
+    <span class="s">"Yes"</span> <span class="k">if</span> gold &gt;= <span class="d">15</span>
+      gold -= <span class="d">15</span>
+      say <span class="s">"Take good care of it!"</span> by <span class="s">"Old man"</span>
+    <span class="s">"No"</span>
+      say <span class="s">"Come back soon."</span> by <span class="s">"Old man"</span>
+
+<span class="k">game</span>
+  gold = <span class="d">20</span>
+
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Player</span>
+    <span class="k">make</span> <span class="n">Man</span> <span class="k">at</span> <span class="d">200</span>, <span class="d">0</span>
+
+<span class="k">berry</span> <span class="n">Player</span>
+  <span class="k">every</span> <span class="k">frame</span>
+    x += (<span class="k">key</span> <span class="k">right</span> - <span class="k">key</span> <span class="k">left</span>) * <span class="d">200</span> * dt
+
+<span class="k">berry</span> <span class="n">Man</span>
+  <span class="k">touch</span> <span class="n">Player</span>
+    <span class="k">if</span> <span class="k">pressed</span> e
+      talk <span class="n">Meeting</span></code></pre>
+<p>The box with the words comes by itself. While somebody talks, the game does not see the keys, but it goes on. To stop it, write <code>paused = 1</code> in the dialog, and <code>paused = 0</code> at its end.</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>dialog Meeting</code></td><td>What is said, line by line. All other instructions work in it too, also <code>if</code> and <code>else</code></td></tr>
+<tr><td><code>say "Hello {name}" by "Anna"</code></td><td>Shows this until the player presses Space, Enter or the mouse. Without <code>by</code>, no name is shown</td></tr>
+<tr><td><code>choose "Which one?"</code></td><td>Under it stand up to 8 answers in quotes, and under each answer what happens then. <code>"Yes" if gold &gt; 5</code> shows an answer only sometimes</td></tr>
+<tr><td><code>talk Meeting</code></td><td>Begins it, if nobody is talking. In a dialog it goes on with the other one</td></tr>
+<tr><td><code>stop talking</code></td><td>Ends it. <code>talking</code> is 1 while somebody talks</td></tr>
+</tbody></table></div>
+<p>To change how it looks, make your own berries called <code>TalkBox</code>, <code>TalkName</code>, <code>TalkText</code>, <code>TalkMore</code> or <code>TalkChoice</code>. They know <code>talk.words</code> and <code>talk.name</code>. Your own TalkText goes on with <code>talk.next = 1</code>, and an answer is picked with <code>talk.picked = 2</code>.</p>
 <h2 id="keys-that-the-player-can-change">Keys that the player can change</h2><p>Give a key a name under <code>game</code>, and the player can choose another one while playing:</p>
 <pre><code><span class="k">game</span>
   keys jump space w padA

@@ -657,6 +657,88 @@ Berries that the game's own `start` makes stay in every level. All others go whe
 | `always` | This berry goes on in a pause, like a menu |
 | `fixed top left` | Like `fixed`, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle |
 
+### Sliders, switches, bars and text fields
+
+    game
+      volume = 0.7
+      music = 1
+      name = ""
+      save volume music name
+
+      start
+        make Volume at 0, 100
+        make Music at 0, 50
+        make Name at 0, 0
+        make Hello at 0, -60
+
+    berry Volume
+      slider volume 0 to 1
+
+    berry Music
+      switch music
+
+    berry Name
+      field name "Your name" most 12
+
+    berry Hello
+      text "Hello {name}!"
+
+They change a value of the game, or one of the berry itself. The mouse, the arrow keys and a gamepad all work.
+
+| Write | What it does |
+|---|---|
+| `slider volume 0 to 1` | The player moves this value between the two ends. `step 0.1` at the end makes it jump. The ends can be values too: `0 to most` |
+| `switch music` | Turns this value on and off: 1 and 0 |
+| `bar health 0 to 100` | Shows how big a value is. The player can not change it. It can have a `label` |
+| `field name "Your name"` | The player writes words into this value. The words in quotes are shown while it is empty, and `most 12` is how many letters fit in. `typing = 1` opens it, and `entered` is 1 when Enter was pressed |
+| `round 12` | A box in one color with round corners, for buttons and panels. Without `picture` |
+| `wide 400` | For a `text`: longer words go on in the next line. `\n` begins a new line too |
+| `letters 30` | For a `text`: 30 letters come each second, one after the other. `ready` is 1 when all are there |
+
+Values can hold words: `name = "Anna"`. They can be compared with `==` and `!=`, put together with `+`, and saved.
+`length(name)` is how many letters they have.
+
+### Characters that talk
+
+    dialog Meeting
+      say "Welcome to my shop!" by "Old man"
+      choose "A sword, for 15 gold?" by "Old man"
+        "Yes" if gold >= 15
+          gold -= 15
+          say "Take good care of it!" by "Old man"
+        "No"
+          say "Come back soon." by "Old man"
+
+    game
+      gold = 20
+
+      start
+        make Player
+        make Man at 200, 0
+
+    berry Player
+      every frame
+        x += (key right - key left) * 200 * dt
+
+    berry Man
+      touch Player
+        if pressed e
+          talk Meeting
+
+The box with the words comes by itself. While somebody talks, the game does not see the keys, but it goes on. To stop it,
+write `paused = 1` in the dialog, and `paused = 0` at its end.
+
+| Write | What it does |
+|---|---|
+| `dialog Meeting` | What is said, line by line. All other instructions work in it too, also `if` and `else` |
+| `say "Hello {name}" by "Anna"` | Shows this until the player presses Space, Enter or the mouse. Without `by`, no name is shown |
+| `choose "Which one?"` | Under it stand up to 8 answers in quotes, and under each answer what happens then. `"Yes" if gold > 5` shows an answer only sometimes |
+| `talk Meeting` | Begins it, if nobody is talking. In a dialog it goes on with the other one |
+| `stop talking` | Ends it. `talking` is 1 while somebody talks |
+
+To change how it looks, make your own berries called `TalkBox`, `TalkName`, `TalkText`, `TalkMore` or `TalkChoice`. They know
+`talk.words` and `talk.name`. Your own TalkText goes on with `talk.next = 1`, and an answer is picked with `talk.picked = 2`.
+
 ### Keys that the player can change
 
 Give a key a name under `game`, and the player can choose another one while playing:

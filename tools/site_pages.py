@@ -257,7 +257,7 @@ belong together start further to the right.</p>
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
     from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
-                   "Levels, and saving", "Menus and pause", "Keys that the player can change", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
+                   "Levels, and saving", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "Endless worlds", "Other languages", "Tile maps, and pieces"]
     for title in from_readme:
         side.append(title)
         text = part(title)
@@ -294,7 +294,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "Menus and dialogs", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -349,6 +349,19 @@ Nothing is written down while you play, so your game does not get slower. The la
 <p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("Shadows, relief, water and trails")}
+
+{h2("Menus and dialogs")}
+{picture("talk", "An old man offers a sword for 15 gold, with three answers to choose from")}
+<p>Under <strong>Dialogs</strong> on the left, press <strong>+</strong>. A dialog is written like a play: who says what, which answers there
+are, and what happens then. The box, the letters that come one by one and the answers are ready made, and you can change how they look.</p>
+{picture("menu", "The editor with a settings menu: sliders, switches, a text field and a bar")}
+<ul>
+<li>Choose a berry and press <strong>+ Add something</strong>. Under <strong>For menus</strong> are Slider, Switch, Bar, Text field and Round corners.</li>
+<li>On the right, write which value it changes, like <code>volume</code>.</li>
+<li>A text can have several lines, or come letter by letter: <strong>Line length</strong> and <strong>Letter by letter</strong>.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+{more("Sliders, switches, bars and text fields", "Sliders and text fields")}{more("Characters that talk", "Dialogs")}
 
 {h2(side[0])}
 <p>A berry you make once can stand in the game many times. Change its size or color once, and all coins change.</p>
