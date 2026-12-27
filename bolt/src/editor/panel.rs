@@ -78,7 +78,7 @@ impl Flow {
 }
 
 /// Splits off a button on the right.
-fn with_button(r: Rect, wide: f32) -> (Rect, Rect) {
+pub(super) fn with_button(r: Rect, wide: f32) -> (Rect, Rect) {
     (
         Rect::new(r.at.x, r.at.y, r.size.x - wide - 5.0, r.size.y),
         Rect::new(r.end().x - wide, r.at.y, wide, r.size.y),
@@ -1148,6 +1148,9 @@ impl Editor {
                 self.change(&format!("{of} value {name}"), message, move |d| d.value(berry.as_deref(), &name, Some(new)));
             }
         }
+        if berry.is_none() {
+            self.lists_part(f);
+        }
         let r = f.row(ROW);
         let (field, button) = with_button(r, 24.0);
         if self.ui.over(field) {
@@ -1169,6 +1172,16 @@ impl Editor {
                     e.new_value.clear();
                 }
             });
+        }
+        if of == "game" {
+            let r = f.row(ROW);
+            if self.ui.over(r) {
+                self.hint = "Many values under one name, like high scores or what is in a bag. Write its name above first".into();
+            }
+            if self.ui.sign_button(r, Some(Sign::Plus), "List", Style::Plain) {
+                let typed = self.new_value.clone();
+                self.new_list(&typed);
+            }
         }
     }
 
@@ -1211,7 +1224,7 @@ impl Editor {
         self.keys_part(f);
         self.game_eye_part(f, part.as_ref().map(|p| &p.1));
 
-        let count = part.as_ref().map_or(0, |p| p.1.values.len());
+        let count = part.as_ref().map_or(0, |p| p.1.values.len() + p.1.words.len()) + self.program().lists.len();
         if self.section(f, Sign::Values, "Values for everyone", count > 0, &count.to_string()) {
             match &part {
                 Some((_, part)) => self.values_part(f, None, part),

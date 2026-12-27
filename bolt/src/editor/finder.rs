@@ -54,7 +54,8 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 16] = [
+const GAME: [(&str, &str, &str); 17] = [
+    ("List", "Values for everyone", "array table inventory bag items high scores many collection"),
     ("Title", "", "name of the game"),
     ("Screen", "", "size window resolution width height"),
     ("Pictures", "", "smooth sharp pixel art filter"),

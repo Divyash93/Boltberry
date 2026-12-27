@@ -130,7 +130,13 @@ impl Monitor {
             let mut values = vec![("Berries".to_string(), counts.into_iter().map(|(n, c)| (n.clone(), c.to_string())).collect::<Vec<_>>())];
             let shared = program.shared.iter().zip(&world.ctx.host.shared).enumerate().filter(|(_, (s, _))| !s.0.contains(' '));
             let show = |i: usize, v: f32| if program.shared_texts.contains(&i) { world.ctx.host.words(v).to_string() } else { number(v) };
-            values.push(("Game".into(), shared.map(|(i, (s, v))| (s.0.clone(), show(i, *v))).collect()));
+            let lists = program.lists.iter().zip(&world.ctx.host.lists).map(|(info, list)| {
+                let show = |v: &f32| if info.texts { world.ctx.host.words(*v).to_string() } else { number(*v) };
+                let some: Vec<String> = list.iter().take(8).map(show).collect();
+                let more = if list.len() > some.len() { format!(" and {} more", list.len() - some.len()) } else { String::new() };
+                (info.name.clone(), if list.is_empty() { "empty".into() } else { some.join(", ") + &more })
+            });
+            values.push(("Game".into(), shared.map(|(i, (s, v))| (s.0.clone(), show(i, *v))).chain(lists).collect()));
             values.extend(under(world, engine, views));
             for (name, values) in values.into_iter().filter(|v| !v.1.is_empty()) {
                 lines.push((name, LEMON));

@@ -19,6 +19,7 @@ mod held;
 mod finder;
 mod home;
 mod list;
+mod lists_part;
 mod machine;
 mod panel;
 mod pieces;

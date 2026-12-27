@@ -53,7 +53,7 @@ fn block(lines: &[&str], head: usize) -> usize {
 }
 
 /// The text with other lines in place of `count` lines.
-fn with_lines(text: &str, at: usize, count: usize, new: &[String]) -> String {
+pub(super) fn with_lines(text: &str, at: usize, count: usize, new: &[String]) -> String {
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<&str> = text.lines().collect();
     let at = at.min(lines.len());

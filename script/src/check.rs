@@ -8,6 +8,7 @@ use crate::tiles::{Group, Map, Tile, cells};
 use crate::widgets::{self, Source, Tool, Widget};
 use crate::words::number_of;
 use crate::corners::cut;
+use crate::lists::{Change, ListInfo};
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
     ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, Tie, To, Wanted, Words, X, Y, Z,
@@ -40,13 +41,33 @@ pub enum Num {
     Say(usize, Vec<Num>),
     /// Something that the machine code can not find out itself.
     Host(Find, Vec<Num>),
+    /// One value of a list, and its place from 1 on.
+    Item(usize, Box<Num>),
+    /// How many values a list has.
+    Long(usize),
 }
 
-/// What [`Num::Host`] finds out.
+/// What [`Num::Host`] finds out, or [`Do::List`] does. For lists, the first value is which one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Find {
     /// How many letters these words have.
     Length,
+    /// Where in a list this value is, or 0.
+    Place,
+    Sum,
+    Highest,
+    Lowest,
+    /// All of a list behind each other, as words.
+    Join,
+    /// Any one of them. It gets a random number from 0 to 1.
+    Pick,
+    Add,
+    Remove,
+    RemoveAt,
+    Clear,
+    /// Down, and if it has words.
+    Sort,
+    Shuffle,
 }
 
 /// Things done to one number.
@@ -81,6 +102,9 @@ pub enum Do {
     Me(usize, Num),
     Other(usize, Num),
     Shared(usize, Num),
+    /// List, place, and the new value.
+    Item(usize, Num, Num),
+    List(Find, Vec<Num>),
     If(Yes, Vec<Do>, Vec<Do>),
     Repeat(Num, Vec<Do>),
     Make(usize, Vec<(usize, Num)>),
@@ -110,6 +134,8 @@ pub struct Checked {
     pub shared: Vec<(String, f32)>,
     /// Shared values that are words.
     pub shared_texts: Vec<usize>,
+    pub lists: Vec<ListInfo>,
+    pub saved_lists: Vec<usize>,
     pub kinds: Vec<KindInfo>,
     pub peeks: Vec<(usize, usize)>,
     /// The text around the values of every `show`.
@@ -548,6 +574,9 @@ impl Scope<'_> {
     }
 
     fn unknown<T>(&self, at: At, name: &str) -> Result<T> {
+        if self.list_named(name).is_some() {
+            return fail(at, format!("\"{name}\" is a list. Take one of it, like {name}[1], or count({name}) for how many there are"));
+        }
         let mine = self.kind.iter().flat_map(|k| &self.all.kinds[*k].columns).map(|(n, _)| n.as_str());
         let known = mine
             .chain(self.all.shared.iter().map(|(n, _)| n.as_str()))
@@ -581,8 +610,86 @@ impl Scope<'_> {
             Num::Peek(i) => of(Some(self.all.peeks[*i].0), &self.all.peeks[*i].1),
             Num::Shared(i) => self.all.shared_texts.contains(i),
             Num::Local(i) => self.word_locals.contains(i),
+            Num::Item(i, _) => self.all.lists[*i].texts,
+            Num::Host(Find::Join, _) => true,
+            Num::Host(Find::Pick, values) => matches!(values[0], Num::Const(i) if self.all.lists[i as usize].texts),
             _ => false,
         }
+    }
+
+    fn list_named(&self, name: &str) -> Option<usize> {
+        self.all.lists.iter().position(|l| l.name == name)
+    }
+
+    fn list(&self, at: At, name: &str) -> Result<usize> {
+        self.list_named(name).map_or_else(|| {
+            let hint = guess(name, self.all.lists.iter().map(|l| l.name.as_str()));
+            let hint = if hint.is_empty() { format!(". Under \"game\", write: list {name}") } else { hint };
+            fail(at, format!("There is no list called \"{name}\"{hint}"))
+        }, Ok)
+    }
+
+    /// A value that can be in this list.
+    fn item(&mut self, at: At, list: usize, value: &Expr) -> Result<Num> {
+        let value = self.any(at, value)?;
+        let ListInfo { name, texts, .. } = &self.all.lists[list];
+        match (*texts, self.is_text(&value)) {
+            (true, false) => fail(at, format!("\"{name}\" is a list of words, but this is a number. Put it in quotes, like: \"{{score}}\"")),
+            (false, true) => fail(at, format!("\"{name}\" is a list of numbers, but these are words. Under \"game\", write: list {name} of words")),
+            _ => Ok(value),
+        }
+    }
+
+    /// `add 5 to scores` and everything else that changes a whole list.
+    fn change_list(&mut self, at: At, name: &str, change: &Change) -> Result<Do> {
+        let list = self.list(at, name)?;
+        let mut values = vec![Num::Const(list as f32)];
+        let what = match change {
+            Change::Add(value, place) => {
+                values.push(self.item(at, list, value)?);
+                if let Some(place) = place {
+                    values.push(self.num(at, place)?);
+                }
+                Find::Add
+            }
+            Change::Remove(value) => {
+                values.push(self.item(at, list, value)?);
+                Find::Remove
+            }
+            Change::RemoveAt(place) => {
+                values.push(self.num(at, place)?);
+                Find::RemoveAt
+            }
+            Change::Clear => Find::Clear,
+            Change::Sort(down) => {
+                values.extend([*down, self.all.lists[list].texts].map(|b| Num::Const(b as u8 as f32)));
+                Find::Sort
+            }
+            Change::Shuffle => Find::Shuffle,
+        };
+        Ok(Do::List(what, values))
+    }
+
+    /// `for each item in scores`
+    fn each(&mut self, at: At, name: &str, place: Option<&str>, list: &str, lines: &[Line]) -> Result<Do> {
+        let list = self.list(at, list)?;
+        let outside = self.locals.len();
+        let i = self.new_local(place.unwrap_or("place of it"));
+        let item = self.new_local(name);
+        if self.all.lists[list].texts {
+            self.word_locals.push(item);
+        }
+        let mut inside = vec![Do::Local(item, Num::Item(list, Num::Local(i).into()))];
+        inside.extend(self.lines(lines)?);
+        self.locals.truncate(outside);
+        // It ends sooner when some are removed, and what is added now waits for the next time.
+        let there = Yes::Compare(Op::LessEqual, Num::Local(i), Num::Long(list));
+        let next = Do::Local(i, Num::Op(Op::Add, Num::Local(i).into(), Num::Const(1.0).into()));
+        let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
+        Ok(Do::If(always, vec![
+            Do::Local(i, Num::Const(0.0)),
+            Do::Repeat(Num::Long(list), vec![next, Do::If(there, inside, Vec::new())]),
+        ], Vec::new()))
     }
 
     /// A value that must be a number.
@@ -722,6 +829,10 @@ impl Scope<'_> {
                 }
             },
             Expr::Call(name, parts) => return self.call(at, name, parts),
+            Expr::Item(name, place) => {
+                let list = self.list(at, name)?;
+                Num::Item(list, self.num(at, place)?.into())
+            }
             Expr::Key(key, fresh) => {
                 Num::Flag(Yes::Key(key + if *fresh { crate::KEYS.len() } else { 0 }).into())
             }
@@ -833,6 +944,9 @@ impl Scope<'_> {
             return self.ray(at, parts);
         }
         if name == "count" {
+            if let [Expr::Name(name)] = parts && let Some(list) = self.list_named(name) {
+                return Ok(Num::Long(list));
+            }
             let [Expr::Name(kind)] = parts else {
                 return fail(at, "Count needs the name of a berry, like: count(Coin)");
             };
@@ -842,7 +956,32 @@ impl Scope<'_> {
             }
             return Ok(Num::Count(self.kind_named(at, kind)?));
         }
+        const LISTS: [(&str, Find); 6] =
+            [("has", Find::Place), ("find", Find::Place), ("sum", Find::Sum), ("highest", Find::Highest), ("lowest", Find::Lowest), ("pick", Find::Pick)];
+        if let Some((_, what)) = LISTS.iter().find(|l| l.0 == name) {
+            let looks = *what == Find::Place;
+            let (Some(Expr::Name(list)), true) = (parts.first(), parts.len() == 1 + looks as usize) else {
+                return fail(at, format!("Write it like this: {name}(scores{})", if looks { ", 5" } else { "" }));
+            };
+            let list = self.list(at, list)?;
+            let mut values = vec![Num::Const(list as f32)];
+            if looks {
+                values.push(self.item(at, list, &parts[1])?);
+            } else if *what == Find::Pick {
+                values.push(Num::Random(Num::Const(0.0).into(), Num::Const(1.0).into()));
+            } else if self.all.lists[list].texts {
+                return fail(at, format!("\"{}\" is a list of words. {name}( ) needs numbers", self.all.lists[list].name));
+            }
+            let found = Num::Host(*what, values);
+            if name == "has" {
+                return Ok(Num::Flag(Yes::Compare(Op::NotEqual, found, Num::Const(0.0)).into()));
+            }
+            return Ok(found);
+        }
         if name == "length" {
+            if let [Expr::Name(name)] = parts && let Some(list) = self.list_named(name) {
+                return Ok(Num::Long(list));
+            }
             let [words] = parts else { return fail(at, "Length needs words, like: length(name)") };
             let words = self.any(at, words)?;
             if !self.is_text(&words) {
@@ -867,7 +1006,7 @@ impl Scope<'_> {
         let many = [("random", 2), ("min", 2), ("max", 2), ("clamp", 3), ("distance", 4)];
         let wanted = one.iter().map(|(n, _)| (*n, 1)).chain(many);
         let Some((_, wanted)) = wanted.clone().find(|(n, _)| *n == name) else {
-            let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray", "length"]));
+            let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray", "length", "has", "find", "sum", "highest", "lowest", "pick"]));
             return fail(at, format!("I do not know \"{name}( )\"{hint}"));
         };
         if n.len() != wanted {
@@ -961,6 +1100,24 @@ impl Scope<'_> {
             }
             What::If(check, yes, no) => {
                 Do::If(self.yes(at, check)?, self.lines(yes)?, self.lines(no)?)
+            }
+            What::Each(name, place, list, lines) => self.each(at, name, place.as_deref(), list, lines)?,
+            What::List(name, change) => self.change_list(at, name, change)?,
+            What::SetItem(name, place, op, value) => {
+                let list = self.list(at, name)?;
+                let (place, mut value) = (self.num(at, place)?, self.any(at, value)?);
+                let old = Num::Item(list, place.clone().into());
+                match (self.all.lists[list].texts, op) {
+                    (true, Some(Op::Add)) => value = self.joined(old, value),
+                    (true, Some(_)) => return fail(at, format!("\"{name}\" has words in it. Nobody can calculate with them")),
+                    (is, _) if is != self.is_text(&value) => {
+                        let [is, new] = if is { ["words", "a number"] } else { ["numbers", "words"] };
+                        return fail(at, format!("\"{name}\" is a list of {is}, but this is {new}"));
+                    }
+                    (_, Some(op)) => value = Num::Op(*op, old.into(), value.into()),
+                    _ => {}
+                }
+                Do::Item(list, place, value)
             }
             What::Repeat(times, lines) => Do::Repeat(self.num(at, times)?, self.lines(lines)?),
             What::Make(name, values) => {
@@ -1167,6 +1324,19 @@ impl Scope<'_> {
         })
     }
 
+    /// A value in a text. A list is shown with everything in it.
+    fn shown(&mut self, at: At, e: &Expr) -> Result<Num> {
+        if let Expr::Name(name) = e
+            && let Some(list) = self.list_named(name)
+            && !self.locals.iter().any(|l| l.0 == *name)
+            && !self.kind.is_some_and(|k| column_of(&self.all.kinds[k], name).is_some())
+        {
+            let texts = self.all.lists[list].texts as u8 as f32;
+            return Ok(Num::Host(Find::Join, vec![Num::Const(list as f32), Num::Const(texts)]));
+        }
+        self.any(at, e)
+    }
+
     /// Remembers the words of a text. Gives back their place and the values between them.
     fn text(&mut self, at: At, pieces: &[Piece]) -> Result<(usize, Vec<Num>)> {
         let mut text = vec![String::new()];
@@ -1181,7 +1351,7 @@ impl Scope<'_> {
                     }
                     let value = match action {
                         Some(i) => Num::Const(i as f32),
-                        None => self.any(at, e)?,
+                        None => self.shown(at, e)?,
                     };
                     if self.is_text(&value) {
                         texts.push(values.len());
@@ -1228,7 +1398,7 @@ fn side_by_side(lines: &[Do]) -> bool {
         match n {
             Num::Random(..) | Num::Other(_) | Num::Ray(..) | Num::Say(..) | Num::Host(..) => false,
             Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => num(a) && num(b),
-            Num::One(_, a) => num(a),
+            Num::One(_, a) | Num::Item(_, a) => num(a),
             Num::Flag(y) => yes(y),
             _ => true,
         }
@@ -1256,6 +1426,7 @@ fn work(lines: &[Do]) -> usize {
             Num::Op(_, a, b) | Num::Min(a, b) | Num::Max(a, b) => 1 + num(a) + num(b),
             Num::One(One::Sin | One::Cos, a) => 12 + num(a),
             Num::One(_, a) => 1 + num(a),
+            Num::Item(_, a) => 6 + num(a),
             Num::Flag(y) => yes(y),
             _ => 0,
         }
@@ -1390,6 +1561,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
     for part in parts.iter_mut().filter(|p| !p.states.is_empty()) {
         rules.push((part.name.clone().unwrap_or_default(), crate::states::connect(part)?));
     }
+    all.lists = crate::lists::lists_of(&parts)?;
     let endless = parts.iter().any(|p| p.blocks.iter().any(|b| matches!(b.1, When::Area(_))));
     let mut seen_game = false;
 
@@ -1436,6 +1608,8 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("save", Setting::Words(w)) => saved.extend(w.iter().map(|w| (*at, w.clone()))),
                     ("tile", Setting::Tile(tile)) => tiles.push((*at, tile.clone())),
                     ("tile", _) => return fail(*at, "Write a tile like this: tile \"#\" Ground"),
+                    ("list", Setting::List(_)) => {}
+                    ("list", _) => return fail(*at, "Write a list like this: list scores, or: list items \"Sword\", \"Shield\""),
                     ("save", _) => return fail(*at, "Write which values to keep, like: save best"),
                     ("shader", _) => {}
                     ("font", Setting::Text(file)) => all.game.font = Some(font_file(&mut all, *at, file)),
@@ -1447,7 +1621,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("keys", _) => return fail(*at, "Write a name, and the keys for it, like: keys jump space w padA"),
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "tile", "shader", "tint", "font", "keys"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }
@@ -1916,6 +2090,12 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
         let name = if name == "language" { "language now".into() } else { name };
         if name == "language now" {
             hidden(&mut all, name.clone(), 0.0);
+        }
+        if let Some(i) = all.lists.iter().position(|l| l.name == name) {
+            if !all.saved_lists.contains(&i) {
+                all.saved_lists.push(i);
+            }
+            continue;
         }
         let Some(i) = all.shared.iter().position(|(n, _)| *n == name) else {
             let hint = guess(&name, all.shared.iter().map(|s| s.0.as_str()));

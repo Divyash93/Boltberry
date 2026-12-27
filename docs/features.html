@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#lists">Lists</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -80,6 +80,18 @@ extra file for it. It is written in the script, and the editor draws it as boxes
 </ul>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 <p><a href="script.html#state-machines">The commands</a></p>
+
+<h2 id="lists">Lists</h2>
+<p>High scores, what is in a bag, the cards of a game: a list holds many values under one name. <code>add "Key" to bag</code>,
+<code>remove "Key" from bag</code>, <code>bag[1]</code>, <code>for each item in bag</code>, <code>sort scores down</code> and
+<code>shuffle cards</code> read like normal sentences, and become machine code like everything else.</p>
+<ul>
+<li>Make one in the game settings, under <strong>Values for everyone</strong>, with <strong>+ List</strong>.</li>
+<li>One click saves it, so high scores are still there tomorrow.</li>
+<li>F3 shows what is in every list while the game runs, and going back in time brings the old values back.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+<p><a href="script.html#lists">The commands</a></p>
 
 <h2 id="menus-and-dialogs">Menus and dialogs</h2>
 <figure><a href="pics/talk.webp"><img src="pics/talk.webp" width="1600" height="841" alt="An old man offers a sword for 15 gold, with three answers to choose from" loading=lazy></a></figure>
@@ -266,6 +278,17 @@ the camera is there.</p>
 </tbody></table></div>
 <p>A game that uses none of them is as fast as before.</p>
 <pre><code>cargo run --release -p boltberry --example effect_speed</code></pre>
+<p>States and lists in scripts, same laptop, without drawing, the middle of 200 to 400 frames:</p>
+<div class="scroll"><table class="cmd"><thead><tr><th>What a script does in each frame</th><th>Time</th></tr></thead><tbody>
+<tr><td>10,000 berries with a state machine of 3 states</td><td>0.03 ms</td></tr>
+<tr><td>100,000 of them</td><td>0.22 ms</td></tr>
+<tr><td><code>for each</code> over a list with 100,000 values, adding them up</td><td>0.25 ms</td></tr>
+<tr><td><code>sum( )</code> of the same list</td><td>0.09 ms</td></tr>
+<tr><td>100,000 berries that each read one value of a list</td><td>0.07 ms</td></tr>
+<tr><td><code>shuffle</code> and <code>sort</code> 100,000 values</td><td>3.6 ms</td></tr>
+</tbody></table></div>
+<pre><code>cargo test --release -p bolt -- --ignored --nocapture speed_of_states
+cargo test --release -p bolt -- --ignored --nocapture speed_of_lists</code></pre>
 <h3>Scripts</h3>
 <p>Scripts are turned into real machine code when the game starts, in about 1.4 ms for a small script. When berries only change themselves, 4 of them are updated at the same time. Nobody has to ask for it.</p>
 <p>Milliseconds to update all berries once, on one CPU core, against the same work written by hand in Rust:</p>

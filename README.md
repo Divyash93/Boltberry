@@ -131,6 +131,20 @@ A game that uses none of them is as fast as before.
 
     cargo run --release -p boltberry --example effect_speed
 
+States and lists in scripts, same laptop, without drawing, the middle of 200 to 400 frames:
+
+| What a script does in each frame | Time |
+|---|---:|
+| 10,000 berries with a state machine of 3 states | 0.03 ms |
+| 100,000 of them | 0.22 ms |
+| `for each` over a list with 100,000 values, adding them up | 0.25 ms |
+| `sum( )` of the same list | 0.09 ms |
+| 100,000 berries that each read one value of a list | 0.07 ms |
+| `shuffle` and `sort` 100,000 values | 3.6 ms |
+
+    cargo test --release -p bolt -- --ignored --nocapture speed_of_states
+    cargo test --release -p bolt -- --ignored --nocapture speed_of_lists
+
 Not compared with other engines yet.
 
 ## The editor
@@ -634,6 +648,46 @@ blocks that you connect with the mouse. The blocks are kept in the first line of
 
 Berries that the game's own `start` makes stay in every level. All others go when their level ends.
 
+### Lists
+
+A list holds many values under one name: high scores, what is in a bag, the cards of a game. Write it under `game`, and
+every berry can use it:
+
+    game
+      list scores 50, 30, 10
+      list bag "Sword", "Shield"
+      points = 0
+      save scores
+      every frame
+        if pressed enter
+          add points to scores
+          sort scores down
+          if count(scores) > 10
+            remove item 11 from scores
+        show "Best: {scores[1]}   In the bag: {bag}"
+
+    berry Potion
+      touch Hero
+        add "Potion" to bag
+        remove me
+
+    berry Hero
+      physics
+
+| Write | What it does |
+|---|---|
+| `list scores` | An empty list. `list bag "Sword", "Shield"` has something in it from the start. A list has numbers or words, not both, and an empty one for words is `list bag of words` |
+| `scores[1]` | The first value, `scores[2]` the second one. Change it with `scores[1] = 5` or `scores[1] += 5`. A place that is not there gives 0, or no words |
+| `add 5 to scores` | At the end. `add 5 to scores at 1` puts it in front |
+| `remove 5 from scores` | Takes out the first 5. `remove item 2 from scores` takes out what is in the second place, `clear scores` everything |
+| `for each item in bag` | Does the lines under it for every value. `for each item, place in bag` also knows its place, from 1 on |
+| `count(bag)`, `has(bag, "Sword")`, `find(bag, "Sword")` | How many there are, if this is in it, and in which place, or 0 |
+| `sum(scores)`, `highest(scores)`, `lowest(scores)`, `pick(bag)` | `pick` takes any one of them, by chance |
+| `sort scores`, `sort scores down`, `shuffle bag` | From low to high or from A to Z, the other way round, or all mixed |
+| `show "{bag}"` | Shows everything in it, with commas |
+
+With `save scores` a list is kept when the game is closed. In the editor, lists are in the game settings below the values.
+
 ### Menus and pause
 
     berry Start
@@ -954,7 +1008,9 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
 - **Looks**: shadows from the sun, lamps that shine in one direction, and things that swim in water.
-- **Playing**: touch screens, games for several players over the internet.
+- **Playing**: touch screens, games for several players over the internet. In menus: lists that open or scroll.
+- **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
+  into each other by a time that you choose.
 - **Making games**: games for phones, the web, Mac and Linux.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.

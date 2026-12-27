@@ -63,7 +63,7 @@ const KNOWN: &[&str] = &[
     "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "rope", "rod", "hinge", "strength", "last",
     "shadow", "relief", "water", "above", "waves", "reflect", "flow", "trail", "thick", "stands", "font", "corners", "keys", "ask", "reset", "rumble",
     "slider", "switch", "bar", "field", "step", "most", "round", "wide", "letters", "shown", "ready", "typing", "entered", "length",
-    "any", "after", "end", "dialog", "say", "by", "choose", "talk", "talking",
+    "any", "after", "end", "list", "add", "from", "sort", "shuffle", "for", "each", "item", "has", "find", "sum", "highest", "lowest", "pick", "dialog", "say", "by", "choose", "talk", "talking",
 ];
 
 /// The parts of a line with their colours. Places are bytes.

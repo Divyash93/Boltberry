@@ -38,6 +38,8 @@ pub enum Expr {
     /// `other.speed` or `Player.x`
     Of(String, String),
     Call(String, Vec<Expr>),
+    /// `scores[1]`
+    Item(String, Box<Expr>),
     /// Is this key down? With `true`: was it pressed just now?
     Key(usize, bool),
     /// The same for something that the game gave a name, like `key jump`.
@@ -68,6 +70,11 @@ pub enum What {
     Set(Option<String>, String, Option<Op>, Expr),
     If(Expr, Vec<Line>, Vec<Line>),
     Repeat(Expr, Vec<Line>),
+    /// A name for each value, maybe one for its place, and the list.
+    Each(String, Option<String>, String, Vec<Line>),
+    List(String, crate::lists::Change),
+    /// `scores[1] += 5`
+    SetItem(String, Expr, Option<Op>, Expr),
     Make(String, Vec<(At, String, Expr)>),
     /// How big one square is, the top left corner, and the rows of letters.
     Map(f32, [Expr; 2], Vec<(At, String)>),
@@ -159,6 +166,8 @@ pub enum Setting {
     Range(Vec<f32>, Vec<f32>),
     /// `slider volume 0 to 1`
     Widget(crate::widgets::Written),
+    /// `list scores 5, 3, 1`
+    List(crate::lists::Written),
     /// `"wave.wgsl" speed power`
     File(String, Vec<String>),
 }
@@ -204,9 +213,9 @@ pub(crate) struct Row {
     pub tokens: Vec<Token>,
 }
 
-const SIGNS: [&str; 22] = [
+const SIGNS: [&str; 24] = [
     "+=", "-=", "*=", "/=", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "%", "(", ")",
-    ",", ".", "{", "}",
+    ",", ".", "{", "}", "[", "]",
 ];
 
 /// Words that mean something in the language and can not be used as names.
@@ -315,7 +324,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A name the user may choose.
-    fn new_name(&mut self, wanted: &str) -> Result<String> {
+    pub fn new_name(&mut self, wanted: &str) -> Result<String> {
         let name = self.any_name(wanted)?;
         if RESERVED.contains(&name.as_str()) {
             return fail(self.at, format!("\"{name}\" is a word of the language. Choose another name"));
@@ -383,6 +392,12 @@ impl<'a> Reader<'a> {
         Ok(Expr::Op(op, left.into(), right.into()))
     }
 
+    /// The sign that sets a value: `=`, or one like `+=` with what it does.
+    fn change(&mut self) -> Option<Option<Op>> {
+        let signs = [("=", None), ("+=", Some(Op::Add)), ("-=", Some(Op::Sub)), ("*=", Some(Op::Mul)), ("/=", Some(Op::Div))];
+        signs.into_iter().find(|(sign, _)| self.sign(sign)).map(|s| s.1)
+    }
+
     fn compare(&mut self) -> Option<Op> {
         let ops = [
             ("<", Op::Less),
@@ -420,7 +435,16 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn single(&mut self) -> Result<Expr> {
+    /// The place in `scores[1]`, after the first sign.
+    fn place(&mut self) -> Result<Expr> {
+        let place = self.expr()?;
+        if !self.sign("]") {
+            return fail(self.at, format!("I expected a closing ] here{}", self.seen()));
+        }
+        Ok(place)
+    }
+
+    pub fn single(&mut self) -> Result<Expr> {
         if self.sign("-") {
             return Ok(match self.single()? {
                 Expr::Number(n) => Expr::Number(-n),
@@ -470,6 +494,9 @@ impl<'a> Reader<'a> {
                 parts.push(self.expr()?);
             }
             return Ok(Expr::Call(name, parts));
+        }
+        if self.sign("[") {
+            return Ok(Expr::Item(name, self.place()?.into()));
         }
         if self.sign(".") {
             return Ok(Expr::Of(name, self.any_name("a name after the dot")?));
@@ -543,7 +570,18 @@ impl<'a> Rows<'a> {
             }
             let mut inside = Some(inside);
             let mut ties = Vec::new();
-            let what = if let Some(ask) = effects::read(&mut r)? {
+            let what = if let Some(what) = crate::lists::read_line(&mut r)? {
+                what
+            } else if let Some((name, place, list)) = crate::lists::read_each(&mut r)? {
+                What::Each(name, place, list, some_lines(at, inside.take().unwrap())?)
+            } else if let [Token::Name(name), Token::Sign("["), ..] = r.tokens {
+                r.tokens = &r.tokens[2..];
+                let place = r.place()?;
+                let Some(op) = r.change() else {
+                    return fail(at, format!("To change it, write: {name}[1] = 5"));
+                };
+                What::SetItem(name.clone(), place, op, r.expr()?)
+            } else if let Some(ask) = effects::read(&mut r)? {
                 What::Ask(ask)
             } else if r.word("if") {
                 What::If(r.expr()?, some_lines(at, inside.take().unwrap())?, Vec::new())
@@ -693,9 +731,7 @@ impl<'a> Rows<'a> {
                     owner = Some(name);
                     name = r.any_name("a name after the dot")?;
                 }
-                let signs =
-                    [("=", None), ("+=", Some(Op::Add)), ("-=", Some(Op::Sub)), ("*=", Some(Op::Mul)), ("/=", Some(Op::Div))];
-                let Some((_, op)) = signs.into_iter().find(|(sign, _)| r.sign(sign)) else {
+                let Some(op) = r.change() else {
                     return fail(at, format!("I do not know what to do with \"{name}\". To change it, write: {name} = 5"));
                 };
                 What::Set(owner, name, op, r.expr()?)
@@ -962,6 +998,13 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 continue;
             }
             nothing_inside(&inside)?;
+            if matches!(r.tokens, [Token::Name(a), Token::Name(_), ..] if a == "list") {
+                if part.name.is_some() {
+                    return fail(at, "A list belongs to the game. Write it under \"game\", then every berry can use it");
+                }
+                part.settings.push((at, "list".into(), crate::lists::read(at, &r.tokens[1..])?));
+                continue;
+            }
             let mut name = r.new_name("a value, a setting, or: every frame")?;
             if r.sign(".") {
                 // Like `vignette.size 0.5`.

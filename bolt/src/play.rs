@@ -172,7 +172,7 @@ impl Play {
         self.made += 1;
         engine.berries = Berries::default();
         let mut world = World::new(version.program.clone(), &mut engine.berries, &self.pictures, random);
-        if !world.program().saved.is_empty() || !world.program().actions.is_empty() {
+        if !world.program().saved.is_empty() || !world.program().saved_lists.is_empty() || !world.program().actions.is_empty() {
             world.use_saved(&std::fs::read_to_string(self.keep_file()).unwrap_or_default());
         }
         self.kept = world.saved();

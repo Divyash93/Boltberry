@@ -374,7 +374,9 @@ impl Editor {
             self.ui.rect(Rect::new(place(changed) - 0.5, middle - 5.0, 1.0, 10.0), LEMON);
         }
         let over = self.ui.over(line);
-        if self.ui.pressed(line) {
+        // A quick click is already over in the same frame.
+        let clicked = self.ui.pressed(line);
+        if clicked {
             self.held.drags = true;
             self.ui.leave_field();
         }
@@ -385,7 +387,7 @@ impl Editor {
         self.ui.text(&time, line.end().x + 70.0, middle, SMALL, DIM, Align::Right);
 
         let mut to = None;
-        if self.held.drags {
+        if self.held.drags || clicked {
             let part = ((self.ui.mouse.x - line.at.x) / line.size.x).clamp(0.0, 1.0);
             to = Some(first + (part * many).round() as u64);
         }

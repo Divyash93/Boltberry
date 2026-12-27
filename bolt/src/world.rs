@@ -403,7 +403,7 @@ impl World {
 
     /// About how many bytes a clone needs.
     pub fn weight(&self) -> usize {
-        self.casts.iter().map(Cast::weight).sum::<usize>() + self.chases.iter().map(Chase::weight).sum::<usize>() + 4096
+        self.casts.iter().map(Cast::weight).sum::<usize>() + self.chases.iter().map(Chase::weight).sum::<usize>() + self.ctx.host.lists.iter().map(|l| l.capacity() * 4).sum::<usize>() + 4096
     }
 
     /// Writes down from now on what happens, or stops with that. Gives back what was written.
@@ -511,6 +511,11 @@ impl World {
         for (value, kept) in new.ctx.host.shared.iter_mut().zip(kept) {
             if let Some(i) = kept {
                 *value = self.ctx.host.shared[i];
+            }
+        }
+        for (i, list) in new.program.lists.iter().enumerate() {
+            if let Some(old) = self.program.lists.iter().position(|o| o == list) {
+                new.ctx.host.lists[i] = std::mem::take(&mut self.ctx.host.lists[old]);
             }
         }
         new_berries.take_ties(berries, |kind| {
@@ -733,6 +738,9 @@ impl World {
                             self.ctx.host.shared[i] = *first;
                         }
                     }
+                    for (list, info) in self.ctx.host.lists.iter_mut().zip(&self.program.lists) {
+                        list.clone_from(&info.first);
+                    }
                     if let Some(paused) = self.places.paused {
                         self.ctx.host.shared[paused] = 0.0;
                     }
@@ -901,7 +909,19 @@ impl World {
             value.is_finite().then(|| format!("{} {value}\n", self.program.shared[*i].0))
         };
         let values: String = self.program.saved.iter().filter_map(line).collect();
-        values + &self.bindings.saved(&self.program)
+        let lists = self.program.saved_lists.iter().map(|i| {
+            let (list, info) = (&self.ctx.host.lists[*i], &self.program.lists[*i]);
+            // First the list becomes empty, then every value has its own line.
+            let mut lines = format!("list {}\n", info.name);
+            for v in list.iter().filter(|v| v.is_finite()) {
+                lines += &match info.texts {
+                    true => format!("{}[] \"{}\"\n", info.name, words_of(*v).replace('\n', " ")),
+                    false => format!("{}[] {v}\n", info.name),
+                };
+            }
+            lines
+        });
+        values + &lists.collect::<String>() + &self.bindings.saved(&self.program)
     }
 
     /// Takes over what [`World::saved`] gave back. Names that the game does not know are left out.
@@ -911,6 +931,23 @@ impl World {
                 continue;
             }
             let line = line.trim();
+            let list = |name: &str| self.program.saved_lists.iter().copied().find(|i| self.program.lists[*i].name == name);
+            if let Some((name, value)) = line.split_once("[] ") {
+                let Some(i) = list(name) else { continue };
+                let value = match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                    Some(words) if self.program.lists[i].texts => number_of(words),
+                    None if !self.program.lists[i].texts => value.parse().unwrap_or(f32::NAN),
+                    _ => continue,
+                };
+                if value.is_finite() {
+                    self.ctx.host.lists[i].push(value);
+                }
+                continue;
+            }
+            if let Some(i) = line.strip_prefix("list ").and_then(list) {
+                self.ctx.host.lists[i].clear();
+                continue;
+            }
             if let Some((name, words)) = line.split_once(" \"").and_then(|(name, words)| Some((name, words.strip_suffix('"')?))) {
                 let place = self.program.saved.iter().find(|i| self.program.shared[**i].0 == name && self.program.shared_texts.contains(i));
                 if let Some(place) = place {
@@ -1479,6 +1516,53 @@ mod tests {
         t.press(&[], FAR, false).press(&[], FAR, false).press(&["h"], FAR, true);
         t.press(&[], FAR, false).press(&[], FAR, false).press(&[], FAR, false);
         assert_eq!((t.values("Hero", "state"), t.values("Hero", "health")), (vec![4.0], vec![0.0]));
+    }
+
+    #[test]
+    fn lists_are_saved_and_begin_again() {
+        let script = "game\n  list best\n  list bag \"Map\"\n  list now 1, 2\n  save best bag\n  every frame\n    if pressed up\n      add 7 to best\n      add \"a \\ b\" to bag\n      clear now\n    if pressed down\n      restart game\n";
+        let mut t = Test::new(script);
+        t.press(&["up"], [0.0; 2], true);
+        assert_eq!(t.world.saved(), "list best\nbest[] 7\nlist bag\nbag[] \"Map\"\nbag[] \"a \\ b\"\n");
+        t.press(&["up"], [0.0; 2], true);
+        t.press(&["down"], [0.0; 2], true);
+        t.press(&[], [0.0; 2], true);
+        let counts = |t: &Test| t.world.ctx.host.lists.iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(counts(&t), [2, 3, 2], "only what is saved stays");
+        let saved = t.world.saved();
+        let mut new = Test::new(script);
+        new.world.use_saved(&saved);
+        new.world.use_saved("list other\nother[] 5\nbest[] words\nbag[] 3\nnow[] 9\nlist now\n");
+        assert_eq!((new.world.saved(), counts(&new)), (saved, vec![2, 3, 2]));
+        new.world.use_saved("list bag\n");
+        assert_eq!(counts(&new), [2, 0, 2], "an empty list stays empty");
+    }
+
+    /// Run it with: cargo test --release -p bolt -- --ignored --nocapture speed_of_lists
+    #[test]
+    #[ignore = "only for measuring"]
+    fn speed_of_lists() {
+        let fill = "  list a\n  sum = 0\n  start\n    repeat 100000\n      add random(0, 100) to a\n";
+        let berries = "    repeat 100000\n      make A at random(0, 100), 0\n";
+        for (name, script) in [
+            ("nothing", format!("game\n{fill}")),
+            ("for each over 100000 values", format!("game\n{fill}  every frame\n    for each v in a\n      sum += v\n")),
+            ("write 100000 values", format!("game\n{fill}  every frame\n    for each v, i in a\n      a[i] = v * 1.01\n")),
+            ("sum( ) of 100000 values", format!("game\n{fill}  every frame\n    sum = sum(a)\n")),
+            ("sort 100000 values", format!("game\n{fill}  every frame\n    shuffle a\n    sort a\n")),
+            ("100000 berries, no list", format!("game\n{fill}{berries}berry A\n  every frame\n    x += 0.5\n")),
+            ("100000 berries read one value each", format!("game\n{fill}{berries}berry A\n  every frame\n    x += a[x]\n    if x > 90000\n      x = 1\n")),
+        ] {
+            let mut t = Test::new(&script);
+            let mut times = Vec::new();
+            for _ in 0..200 {
+                let start = std::time::Instant::now();
+                t.step(1.0 / 60.0);
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            times.sort_by(f64::total_cmp);
+            println!("{name}: {:.3} ms each frame", times[100]);
+        }
     }
 
     #[test]

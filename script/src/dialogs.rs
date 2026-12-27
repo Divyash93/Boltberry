@@ -97,6 +97,16 @@ pub(crate) fn said(mut rows: Rows) -> Result<Vec<Said>> {
     }
 }
 
+/// Is this true for some of the lines in a dialog?
+pub(crate) fn any_lines(said: &[Said], check: &mut impl FnMut(&[Line]) -> bool) -> bool {
+    said.iter().any(|s| match s {
+        Said::Line(line) => check(std::slice::from_ref(line)),
+        Said::If(_, _, a, b) => any_lines(a, check) || any_lines(b, check),
+        Said::Choose(_, _, _, answers) => answers.iter().any(|a| any_lines(&a.then, check)),
+        Said::Say(..) => false,
+    })
+}
+
 fn some(at: At, inside: Rows) -> Result<Vec<Said>> {
     let all = said(inside)?;
     if all.is_empty() { fail(at, "Nothing is inside this. Put the next lines further to the right") } else { Ok(all) }

@@ -278,7 +278,7 @@ berry Coin
         fn state(&self) -> Vec<u32> {
             let tables = self.world.kinds().iter().map(|k| self.berries.table(*k));
             let columns = tables.flat_map(|t| (0..t.width()).flat_map(|c| t.column(c).iter()));
-            columns.chain(&self.world.ctx.host.shared).map(|v| v.to_bits()).chain([self.world.ctx.host.random]).collect()
+            columns.chain(&self.world.ctx.host.shared).chain(self.world.ctx.host.lists.iter().flatten()).map(|v| v.to_bits()).chain([self.world.ctx.host.random]).collect()
         }
 
         fn record(&mut self, frames: u64) -> Vec<Vec<u32>> {
@@ -319,6 +319,14 @@ berry Coin
         // Coins came and went.
         assert!(states.iter().map(Vec::len).collect::<std::collections::HashSet<_>>().len() > 5);
         t.same_again(&states, &[390, 45, 200, 0, 31]);
+    }
+
+    #[test]
+    fn lists_do_the_same_again() {
+        let script = "game\n  list a 1\n  list names\n  sum = 0\n  every frame\n    add random(0, 9) to a\n    if count(a) > 30\n      remove item 1 from a\n      shuffle a\n    if key left\n      sort a\n      add \"n{count(names)}\" to names\n    a[3] = a[2] + 1\n    sum = pick(a) + sum(a)\n";
+        let mut t = Test::with(script);
+        let states = t.record(300);
+        t.same_again(&states, &[250, 31, 100, 299, 0]);
     }
 
     #[test]

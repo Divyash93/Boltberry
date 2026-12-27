@@ -7,6 +7,7 @@
 
 use crate::effects::{Asked, EffectInfo};
 use crate::check::{Checked, Code, Do, Find, Num, One, Yes, check};
+use crate::lists::{ListInfo, Seen};
 use crate::words::{number_of, words_of};
 use crate::read::{Op, Piece, Sound, read};
 use crate::tiles::Map;
@@ -36,6 +37,9 @@ pub struct Ctx {
     peeks: *const f32,
     counts: *const f32,
     keys: *const u8,
+    lists: *const Seen,
+    /// What is written to a place that a list does not have ends here.
+    nowhere: f32,
     pub dt: f32,
     pub time: f32,
     pub host: Host,
@@ -46,6 +50,10 @@ pub struct Ctx {
 pub struct Host {
     /// Values from the `game` part.
     pub shared: Vec<f32>,
+    /// Everything in the lists of the game.
+    pub lists: Vec<Vec<f32>>,
+    /// Where the machine code finds them.
+    pub(crate) seen: Vec<Seen>,
     /// First berry's value for every entry of [`Program::peeks`].
     pub peeks: Vec<f32>,
     /// How many berries of each kind there are.
@@ -81,7 +89,7 @@ pub struct Host {
     /// Particles, shake, flash and fade, in the order they were asked for.
     pub asked: Vec<Asked>,
     pub random: u32,
-    values: Vec<f32>,
+    pub(crate) values: Vec<f32>,
     first_values: Vec<Vec<f32>>,
     texts: Vec<Vec<Words>>,
     /// How the key for each of [`Program::actions`] is called, for texts.
@@ -198,6 +206,8 @@ impl Host {
     fn empty() -> Self {
         Self {
             shared: Vec::new(),
+            lists: Vec::new(),
+            seen: Vec::new(),
             peeks: Vec::new(),
             counts: Vec::new(),
             keys: [0; KEYS.len() * 2],
@@ -237,6 +247,7 @@ impl Ctx {
     pub fn new(program: &Program, random: u32) -> Box<Self> {
         let host = Host {
             shared: program.shared.iter().map(|(_, v)| *v).collect(),
+            lists: program.lists.iter().map(|l| l.first.clone()).collect(),
             peeks: vec![0.0; program.peeks.len()],
             counts: vec![0.0; program.kinds.len()],
             random: random | 1,
@@ -247,7 +258,17 @@ impl Ctx {
             ..Host::empty()
         };
         let none = std::ptr::null_mut();
-        Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host })
+        Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host })
+    }
+}
+
+impl Ctx {
+    /// Tells the machine code where the lists are now.
+    fn find_lists(&mut self) {
+        let host = &mut self.host;
+        host.seen.clear();
+        host.seen.extend(host.lists.iter_mut().map(Seen::of));
+        self.lists = host.seen.as_ptr();
     }
 }
 
@@ -349,6 +370,9 @@ unsafe extern "C" fn host_say(ctx: *mut Ctx, text: u32) -> f32 {
 }
 
 unsafe extern "C" fn host_find(ctx: *mut Ctx, what: u32) -> f32 {
+    if what != LENGTH {
+        return unsafe { crate::lists::find(ctx, what) };
+    }
     let host = unsafe { &mut (*ctx).host };
     let found = match what {
         LENGTH => words_of(host.values[0]).chars().count() as f32,
@@ -388,7 +412,10 @@ unsafe extern "C" fn host_ask(ctx: *mut Ctx, what: u32) {
 
 /// A new random number from 0 up to, but not including, 1.
 unsafe extern "C" fn host_random(ctx: *mut Ctx) -> f32 {
-    let r = unsafe { &mut (*ctx).host.random };
+    next_random(unsafe { &mut (*ctx).host.random })
+}
+
+pub(crate) fn next_random(r: &mut u32) -> f32 {
     *r ^= *r << 13;
     *r ^= *r >> 17;
     *r ^= *r << 5;
@@ -438,6 +465,9 @@ impl Part {
 pub struct Program {
     pub game: GameInfo,
     pub shared: Vec<(String, f32)>,
+    pub lists: Vec<ListInfo>,
+    /// Lists that are kept when the game is closed.
+    pub saved_lists: Vec<usize>,
     pub kinds: Vec<KindInfo>,
     pub blocks: Vec<Block>,
     /// Kind and column of every value that is read from the first berry of a kind.
@@ -510,8 +540,8 @@ impl Program {
             _ => None,
         };
         let translated = Arc::new(checked.languages.iter().map(|l| l.1.iter().filter_map(whole).collect()).collect());
-        let Checked { game, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, .. } = checked;
-        Ok(Self { game, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files })
+        let Checked { game, lists, saved_lists, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, .. } = checked;
+        Ok(Self { game, lists, saved_lists, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files })
     }
 
     /// Makes the code for [`Host::tells`] ready. False if that is not possible.
@@ -549,6 +579,7 @@ impl Program {
         ctx.peeks = ctx.host.peeks.as_ptr();
         ctx.counts = ctx.host.counts.as_ptr();
         ctx.keys = ctx.host.keys.as_ptr();
+        ctx.find_lists();
         let telling = self.telling.get().and_then(Option::as_ref).filter(|_| ctx.host.tells);
         unsafe {
             telling.unwrap_or(&self.functions).functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
@@ -559,6 +590,7 @@ impl Program {
     /// comes out is the same as from [`Program::run`].
     pub fn cut<'a>(&self, block: usize, ctx: &mut Ctx, me: &[*mut f32], rows: Range<usize>, size: usize, parts: &'a mut Parts) -> &'a mut [Part] {
         assert!(self.blocks[block].wide && !ctx.host.tells);
+        ctx.find_lists();
         // Always 4 berries together, so the same ones are together as without parts.
         let size = size.next_multiple_of(4);
         let count = rows.len().div_ceil(size);
@@ -567,7 +599,7 @@ impl Program {
             let start = rows.start + i * size;
             if parts.0.len() == i {
                 let none = std::ptr::null_mut();
-                let own = Ctx { shared: none, peeks: none, counts: none, keys: none as _, dt: 0.0, time: 0.0, host: Host::empty() };
+                let own = Ctx { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host: Host::empty() };
                 parts.0.push(Part { code: self.functions.functions[block], ctx: own, me: me.as_ptr(), rows: 0..0 });
             }
             let part = &mut parts.0[i];
@@ -576,6 +608,7 @@ impl Program {
             part.ctx.peeks = ctx.host.peeks.as_ptr();
             part.ctx.counts = ctx.host.counts.as_ptr();
             part.ctx.keys = ctx.host.keys.as_ptr();
+            part.ctx.lists = ctx.lists;
             (part.ctx.dt, part.ctx.time) = (ctx.dt, ctx.time);
         }
         &mut parts.0
@@ -748,7 +781,7 @@ fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(us
                 num(a, visit, keys);
                 num(b, visit, keys);
             }
-            Num::One(_, a) => num(a, visit, keys),
+            Num::One(_, a) | Num::Item(_, a) => num(a, visit, keys),
             Num::Ray(_, ends) => ends.iter().for_each(|n| num(n, visit, keys)),
             Num::Say(_, values) | Num::Host(_, values) => values.iter().for_each(|n| num(n, visit, keys)),
             Num::Flag(y) => yes(y, visit, keys),
@@ -772,6 +805,11 @@ fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut impl FnMut(us
     for line in lines {
         match line {
             Do::Local(_, n) | Do::Me(_, n) | Do::Other(_, n) | Do::Shared(_, n) => num(n, visit, keys),
+            Do::Item(_, place, n) => {
+                num(place, visit, keys);
+                num(n, visit, keys);
+            }
+            Do::List(_, set) => set.iter().for_each(|n| num(n, visit, keys)),
             Do::If(y, a, b) => {
                 yes(y, visit, keys);
                 each_num(a, visit, keys);
@@ -1004,6 +1042,34 @@ impl Writer<'_> {
         self.b.ins().load(I64, MemFlagsData::trusted(), self.ctx, offset_of!(Ctx, shared) as i32)
     }
 
+    /// Where a list starts, and how many values it has.
+    fn list(&mut self, list: usize) -> (Value, Value) {
+        let trusted = MemFlagsData::trusted();
+        let all = self.b.ins().load(I64, trusted, self.ctx, offset_of!(Ctx, lists) as i32);
+        let [start, count] = [offset_of!(Seen, start), offset_of!(Seen, count)].map(|part| {
+            self.b.ins().load(I64, trusted, all, (list * size_of::<Seen>() + part) as i32)
+        });
+        (start, count)
+    }
+
+    /// If the list has this place, and where it is, counted from 0.
+    fn place(&mut self, count: Value, number: Value) -> (Value, Value) {
+        let number = self.b.ins().fcvt_to_sint_sat(I64, number);
+        let place = self.b.ins().iadd_imm_s(number, -1);
+        (self.b.ins().icmp(IntCC::UnsignedLessThan, place, count), place)
+    }
+
+    fn item(&mut self, start: Value, count: Value, number: Value) -> Value {
+        let (there, place) = self.place(count, number);
+        // The first place can always be read, even if the list is empty.
+        let first = self.b.ins().iconst(I64, 0);
+        let place = self.b.ins().select(there, place, first);
+        let from = self.address(start, place);
+        let value = self.b.ins().load(F32, MemFlagsData::trusted(), from, 0);
+        let zero = self.b.ins().f32const(0.0);
+        self.b.ins().select(there, value, zero)
+    }
+
     fn lines(&mut self, lines: &[Do]) {
         for line in lines {
             self.line(line);
@@ -1050,6 +1116,18 @@ impl Writer<'_> {
                 let value = self.num(n);
                 let place = self.shared_place();
                 self.b.ins().store(trusted, value, place, *i as i32 * 4);
+            }
+            Do::Item(list, place, n) => {
+                let (place, value) = (self.num(place), self.num(n));
+                let (start, count) = self.list(*list);
+                let (there, place) = self.place(count, place);
+                let to = self.address(start, place);
+                let nowhere = self.b.ins().iadd_imm_s(self.ctx, offset_of!(Ctx, nowhere) as i64);
+                let to = self.b.ins().select(there, to, nowhere);
+                self.b.ins().store(trusted, value, to, 0);
+            }
+            Do::List(what, values) => {
+                self.found(self.host.find, *what as usize, values);
             }
             Do::If(check, yes, no) if self.wide => {
                 let check = self.yes(check);
@@ -1244,6 +1322,26 @@ impl Writer<'_> {
             Num::Const(n) | Num::Word(n) => self.constant(*n),
             Num::Say(what, values) => self.found(self.host.say, *what, values),
             Num::Host(what, values) => self.found(self.host.find, *what as usize, values),
+            Num::Long(list) => {
+                let count = self.list(*list).1;
+                let count = self.b.ins().fcvt_from_uint(F32, count);
+                self.spread(count)
+            }
+            Num::Item(list, place) => {
+                let number = self.num(place);
+                let (start, count) = self.list(*list);
+                if !self.wide {
+                    return self.item(start, count, number);
+                }
+                // Each of the 4 berries can want another one.
+                let mut all = self.constant(0.0);
+                for i in 0..4 {
+                    let one = self.b.ins().extractlane(number, i);
+                    let value = self.item(start, count, one);
+                    all = self.b.ins().insertlane(all, value, i);
+                }
+                all
+            }
             Num::Me(c) => self.b.use_var(find(&self.mine, *c)),
             Num::Local(i) => self.b.use_var(self.locals[*i]),
             Num::Other(c) => {

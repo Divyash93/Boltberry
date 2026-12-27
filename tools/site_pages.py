@@ -257,7 +257,7 @@ belong together start further to the right.</p>
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
     from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
-                   "Levels, and saving", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces"]
+                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces"]
     for title in from_readme:
         side.append(title)
         text = part(title)
@@ -294,7 +294,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Menus and dialogs", *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Lists", "Menus and dialogs", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -361,6 +361,18 @@ extra file for it. It is written in the script, and the editor draws it as boxes
 </ul>
 <p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
 {more("State machines")}
+
+{h2("Lists")}
+<p>High scores, what is in a bag, the cards of a game: a list holds many values under one name. <code>add "Key" to bag</code>,
+<code>remove "Key" from bag</code>, <code>bag[1]</code>, <code>for each item in bag</code>, <code>sort scores down</code> and
+<code>shuffle cards</code> read like normal sentences, and become machine code like everything else.</p>
+<ul>
+<li>Make one in the game settings, under <strong>Values for everyone</strong>, with <strong>+ List</strong>.</li>
+<li>One click saves it, so high scores are still there tomorrow.</li>
+<li>F3 shows what is in every list while the game runs, and going back in time brings the old values back.</li>
+</ul>
+<p class="note">Version 0.1.0, the download, does not have this yet. Build Boltberry yourself, or wait for the next version.</p>
+{more("Lists")}
 
 {h2("Menus and dialogs")}
 {picture("talk", "An old man offers a sword for 15 gold, with three answers to choose from")}
