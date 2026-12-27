@@ -540,7 +540,12 @@ impl Gpu {
         let mut order: Vec<usize> = (0..tables.len()).collect();
         order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer));
 
-        let over = eye.over.map_or(usize::MAX, |k| k.0 as usize);
+        let mut over = vec![false; tables.len()];
+        for kind in &eye.over {
+            if let Some(over) = over.get_mut(kind.0 as usize) {
+                *over = true;
+            }
+        }
         let view = frame.texture.create_view(&Default::default());
         let mut drawer = std::mem::take(&mut self.drawer);
         drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1]);
@@ -576,7 +581,7 @@ impl Gpu {
             for wanted in [Blend::Cutout, Blend::Soft] {
                 let sprites = if wanted == Blend::Soft { &self.soft } else { &self.cutout };
                 pass.set_pipeline(sprites);
-                for (place, &i) in order.iter().enumerate().filter(|(_, i)| **i < over) {
+                for (place, &i) in order.iter().enumerate().filter(|(_, i)| !over[**i]) {
                     let (table, buffers) = (&tables[i], &self.batches[i]);
                     if table.kind.blend != wanted || table.is_empty() || !table.kind.visible {
                         continue;
@@ -606,8 +611,8 @@ impl Gpu {
         }
         drawer.finish(&self.kit(), &mut encoder, &view, eye, &self.cameras[0].1);
         self.drawer = drawer;
-        if order.iter().any(|i| *i >= over && !tables[*i].is_empty()) {
-            self.draw_over(&mut encoder, &view, tables, order.iter().copied().filter(|i| *i >= over));
+        if order.iter().any(|i| over[*i] && !tables[*i].is_empty()) {
+            self.draw_over(&mut encoder, &view, tables, order.iter().copied().filter(|i| over[*i]));
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);

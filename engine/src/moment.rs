@@ -158,7 +158,7 @@ mod tests {
         }
         let ends = [0, 1].map(|row| b.name(boxes, row).unwrap());
         b.tie(ends[0], ends[1], Tie::Rope, Some(60.0), None);
-        let mut frame = |b: &mut Berries, n: usize| {
+        let frame = |b: &mut Berries, n: usize| {
             b.table_mut(walls).column_mut(Y)[2] = (n as f32 * 0.05).sin() * 30.0 - 40.0;
             if n % 40 == 7 {
                 b.table_mut(boxes).remove(n / 40 + 3);

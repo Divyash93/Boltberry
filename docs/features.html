@@ -104,8 +104,18 @@ box, a capsule or, in a script, your own corners.</p>
 
 <h2 id="light-and-effects">Light and effects</h2>
 <figure><a href="pics/cave.webp"><img src="pics/cave.webp" width="1600" height="841" alt="A dark cave with torches and glowing coins" loading=lazy></a></figure>
-<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. In Game settings you make the world dark and choose
-glow, vignette, scanlines and big pixels. You can make your own particles too.</p>
+<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. You can make your own particles too.</p>
+<figure><a href="pics/effects.webp"><img src="pics/effects.webp" width="1600" height="841" alt="The screen effects in the editor, with bloom and round blur open" loading=lazy></a></figure>
+<p>In Game settings you change the whole picture, and the scene shows it while you drag:</p>
+<ul>
+<li><strong>Light:</strong> exposure, brightness, contrast, shadows, highlights, and night.</li>
+<li><strong>Bloom:</strong> amount, threshold, softness, size and color.</li>
+<li><strong>Color:</strong> temperature, tint, vibrance, saturation, grey, and an own color for shadows, midtones and highlights.</li>
+<li><strong>Details:</strong> sharpen and noise.</li>
+<li><strong>Vignette and round blur:</strong> amount, size, softness, roundness and where the middle is.</li>
+<li><strong>Old screen:</strong> lines and big pixels.</li>
+</ul>
+<p>Every one of them is also a word of the script, so a game can change it while it runs. What you do not use costs no time.</p>
 <p><a href="script.html#particles-light-and-screen-effects">The commands</a></p>
 
 <h2 id="levels-and-saving">Levels and saving</h2>
@@ -168,12 +178,17 @@ the camera is there.</p>
 <pre><code>cargo run --release -p boltberry --example physics_speed</code></pre>
 <p>Particles, lights and screen effects, same laptop, window 1280 x 720, screen sync off. This is the usual time for one whole frame, middle of four rounds:</p>
 <div class="scroll"><table class="cmd"><thead><tr><th>What is shown</th><th>Time</th><th>FPS</th></tr></thead><tbody>
-<tr><td>An empty window</td><td>1.0 ms</td><td>959</td></tr>
-<tr><td>100,000 particles, 8 pixels big</td><td>3.1 ms</td><td>320</td></tr>
-<tr><td>20,000 particles, 24 pixels big</td><td>4.5 ms</td><td>221</td></tr>
-<tr><td>Darkness with 50 lights</td><td>1.2 ms</td><td>868</td></tr>
-<tr><td>Vignette and scanlines</td><td>1.1 ms</td><td>926</td></tr>
-<tr><td>Glow, grey and blocky</td><td>2.4 ms</td><td>415</td></tr>
+<tr><td>An empty window</td><td>0.8 ms</td><td>1210</td></tr>
+<tr><td>100,000 particles, 8 pixels big</td><td>3.1 ms</td><td>327</td></tr>
+<tr><td>20,000 particles, 24 pixels big</td><td>3.9 ms</td><td>257</td></tr>
+<tr><td>Darkness with 50 lights</td><td>1.0 ms</td><td>1051</td></tr>
+<tr><td>Vignette and scanlines</td><td>0.8 ms</td><td>1193</td></tr>
+<tr><td>All of light and color</td><td>2.0 ms</td><td>503</td></tr>
+<tr><td>The widest bloom</td><td>1.6 ms</td><td>633</td></tr>
+<tr><td>Sharpen</td><td>1.9 ms</td><td>517</td></tr>
+<tr><td>Noise</td><td>2.3 ms</td><td>443</td></tr>
+<tr><td>Round blur</td><td>2.9 ms</td><td>347</td></tr>
+<tr><td>Light, color, bloom, sharpen, noise and blur at once</td><td>3.7 ms</td><td>274</td></tr>
 </tbody></table></div>
 <p>A game that uses none of them is as fast as before.</p>
 <pre><code>cargo run --release -p boltberry --example effect_speed</code></pre>

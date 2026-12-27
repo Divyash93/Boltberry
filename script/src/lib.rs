@@ -20,7 +20,7 @@ mod scene;
 mod tiles;
 
 pub use compile::{Ctx, Go, Host, Made, Program, Ray, Wish};
-pub use effects::{Asked, EFFECTS, EffectInfo, SCREEN, Shading};
+pub use effects::{Asked, Control, EFFECTS, EffectInfo, SCREEN, Shading, control_place, screen_word};
 pub use parts::{Part, check_name, parts, rename};
 pub use pieces::alone;
 pub use read::{At, Glide, Sound, Tying};

@@ -385,8 +385,10 @@ impl Scope<'_> {
                         Num::Flag(yes.into())
                     }
                     // Like `dark`: also there if the game part does not say anything about it.
-                    n if effects::SCREEN.iter().any(|s| s.0 == n) => self.hidden(format!("effect {n}"), 0.0),
-                    _ => return self.unknown(at, name),
+                    _ => match effects::screen_word(name) {
+                        Some(c) => self.hidden(format!("effect {}", c.name), c.first),
+                        None => return self.unknown(at, name),
+                    },
                 }
             }
             Expr::Of(owner, name) => match owner.as_str() {
@@ -419,6 +421,12 @@ impl Scope<'_> {
                         self.mouse(name)
                     } else {
                         self.hidden(format!("camera {name}"), (name == "zoom") as u8 as f32)
+                    }
+                }
+                _ if !self.all.kinds.iter().any(|k| k.name == *owner) && !effects::parts_of(owner).is_empty() => {
+                    match effects::screen_word(&format!("{owner}.{name}")) {
+                        Some(c) => self.hidden(format!("effect {}", c.name), c.first),
+                        None => return fail(at, format!("\"{owner}\" has only: {}", effects::parts_of(owner).join(", "))),
                     }
                 }
                 _ => {
@@ -949,11 +957,12 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("shader", _) => {}
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "world", "save", "tile", "shader", "tint"].into_iter().chain(effects::SCREEN.iter().map(|s| s.0)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "world", "save", "tile", "shader", "tint"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }
             }
+            effects::finish_screen(&mut all);
             for (at, name, value) in &part.values {
                 if all.shared.iter().any(|(n, _)| n == name) {
                     return fail(*at, format!("\"{name}\" is already there"));

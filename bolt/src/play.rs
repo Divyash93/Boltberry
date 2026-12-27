@@ -305,6 +305,16 @@ impl Play {
     }
 
     /// Berries have their shaders in the editor too. Without `visible`, nothing has one.
+    /// Shows a kind, or without one the background, in another colour while it is being chosen.
+    pub fn paint(&mut self, berries: &mut boltberry::Berries, kind: Option<&str>, color: [u8; 4]) {
+        // These are for going back in time, which the editor does not do. The world must have the
+        // program for itself to change it.
+        if self.tape.is_none() {
+            (self.version, self.newest) = (None, None);
+            self.world.as_mut().unwrap().paint(berries, kind, color);
+        }
+    }
+
     pub fn show_shaders(&self, engine: &mut Engine, visible: bool, time: f32) {
         engine.eye.shaded.clear();
         if let (true, Some(world)) = (visible, &self.world) {

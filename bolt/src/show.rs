@@ -1,8 +1,8 @@
 //! Brings what scripts say about particles, lights, screen effects and shaders to the engine.
 
 use crate::world::{Pictures, World};
-use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, ShaderId, Vec2, View, X, Y};
-use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading};
+use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, ShaderId, Vec2, View, X, Y};
+use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading, control_place};
 
 /// How strongly the camera shakes between `shake on` and `shake off`.
 const SHAKING: f32 = 6.0;
@@ -21,7 +21,7 @@ pub struct Show {
     /// The text of every shader of the program, and its name in the engine.
     shaders: Vec<(String, Option<ShaderId>)>,
     /// Where the numbers of the screen effects are, in the order of [`SCREEN`].
-    places: [Option<usize>; SCREEN.len()],
+    places: Vec<Option<usize>>,
     effects: Vec<EffectInfo>,
     shake: f32,
     shaking: bool,
@@ -38,6 +38,68 @@ fn light(color: [u8; 3]) -> [f32; 3] {
         c if c <= 0.04045 => c / 12.92,
         c => ((c + 0.055) / 1.055).powf(2.4),
     })
+}
+
+/// The screen effects. `value` gives the numbers in the order of [`SCREEN`], or None for one
+/// that no script talks about.
+pub fn screen(value: impl Fn(usize) -> Option<f32>, time: f32) -> Screen {
+    let number = |i: usize| {
+        let c = &SCREEN[i];
+        let given = value(i).filter(|v| !v.is_nan()).unwrap_or(c.first);
+        given.clamp(c.range[0], c.range[1])
+    };
+    macro_rules! n {
+        ($name:literal) => {
+            number(const { control_place($name) })
+        };
+    }
+    let color = |c: [f32; 3]| c.map(|c| c as u8);
+    Screen {
+        exposure: n!("exposure"),
+        brightness: n!("brightness"),
+        contrast: n!("contrast"),
+        shadows: n!("shadows"),
+        highlights: n!("highlights"),
+        temperature: n!("temperature"),
+        tint: n!("tint"),
+        vibrance: n!("vibrance"),
+        saturation: n!("saturation"),
+        tones: [
+            (color([n!("shadows.red"), n!("shadows.green"), n!("shadows.blue")]), n!("shadows.strength")),
+            (color([n!("midtones.red"), n!("midtones.green"), n!("midtones.blue")]), n!("midtones.strength")),
+            (color([n!("highlights.red"), n!("highlights.green"), n!("highlights.blue")]), n!("highlights.strength")),
+        ],
+        glow: n!("bloom"),
+        glow_from: n!("bloom.threshold"),
+        glow_soft: n!("bloom.softness"),
+        glow_size: n!("bloom.size"),
+        glow_color: color([n!("bloom.red"), n!("bloom.green"), n!("bloom.blue")]),
+        sharpen: n!("sharpen"),
+        sharpen_size: n!("sharpen.size"),
+        noise: n!("noise"),
+        noise_size: n!("noise.size"),
+        // New dots 24 times in a second, like in a film.
+        noise_seed: if n!("noise.still") > 0.0 { 0.0 } else { (time * 24.0).floor() % 997.0 },
+        vignette: n!("vignette"),
+        vignette_shape: Middle {
+            size: n!("vignette.size"),
+            softness: n!("vignette.softness"),
+            roundness: n!("vignette.roundness"),
+            middle: [n!("vignette.x"), n!("vignette.y")],
+        },
+        vignette_color: color([n!("vignette.red"), n!("vignette.green"), n!("vignette.blue")]),
+        blur: n!("blur"),
+        blur_shape: Middle {
+            size: n!("blur.size"),
+            softness: n!("blur.softness"),
+            roundness: n!("blur.roundness"),
+            middle: [n!("blur.x"), n!("blur.y")],
+        },
+        grey: n!("grey"),
+        scanlines: n!("scanlines"),
+        blocky: n!("blocky"),
+        ..Default::default()
+    }
 }
 
 fn effect(e: &EffectInfo, gravity: f32, pictures: &Pictures) -> Effect {
@@ -90,7 +152,7 @@ impl Show {
 
     /// Takes over what a new or changed program needs. Gives back what is wrong with a shader.
     pub fn use_program(&mut self, engine: &mut Engine, program: &Program, pictures: &Pictures, sources: Vec<String>) -> Option<String> {
-        self.places = SCREEN.map(|s| program.find(&format!("effect {}", s.0)));
+        self.places = SCREEN.iter().map(|s| program.find(&format!("effect {}", s.name))).collect();
         self.effects = program.effects.clone();
         engine.eye.effects.set(self.effects.iter().map(|e| effect(e, program.game.gravity, pictures)).collect());
         let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some();
@@ -165,24 +227,18 @@ impl Show {
         self.shade(engine, world, time);
 
         let shared = &world.ctx.host.shared;
-        let number = |i: usize| self.places[i].map_or(0.0, |p| shared[p]).max(0.0);
-        let [glow, vignette, grey, scanlines, blocky] = [1, 2, 3, 4, 5].map(number);
         let own = world.program().game.shader.as_ref();
         let shader = own.and_then(|s| {
             Some((self.shader(s)?, std::array::from_fn(|i| s.own.get(i).map_or(0.0, |p| shared[*p]))))
         });
         let view = views[1];
         engine.eye.size = (view.window * view.width / view.window.x).into();
-        engine.eye.screen = boltberry::Screen {
-            glow,
-            vignette,
-            grey,
-            scanlines,
-            blocky,
+        engine.eye.screen = Screen {
             fade: self.fade.step(dt),
             flash: self.flash.step(dt),
             unit: view.window.x / view.width,
             shader,
+            ..screen(|i| self.places.get(i)?.map(|p| shared[p]), time)
         };
 
         let strong = if self.shaking { self.shake.max(SHAKING) } else { self.shake };
@@ -223,7 +279,7 @@ impl Show {
     fn lights(&self, engine: &mut Engine, world: &World) {
         let lights = &mut engine.eye.lights;
         lights.shining.iter_mut().for_each(Vec::clear);
-        let dark = self.places[0].map_or(0.0, |p| world.ctx.host.shared[p]);
+        let dark = self.places.first().copied().flatten().map_or(0.0, |p| world.ctx.host.shared[p]);
         let [r, g, b, _] = world.program().game.tint;
         // Half as much light looks much brighter than half, so the number is bent.
         let left = if dark > 0.0 { (1.0 - dark.min(1.0)).powf(2.2) } else { 1.0 };
@@ -248,6 +304,20 @@ impl Show {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_word_reaches_the_screen() {
+        assert!(!screen(|_| None, 1.0).needed());
+        let usual = screen(|i| Some(SCREEN[i].usual), 1.0);
+        assert_eq!((usual.exposure, usual.blur, usual.vignette_shape.size, usual.noise_seed), (0.5, 6.0, 0.6, 0.0));
+        // Each one changes something, and nonsense is no harm.
+        let plain = format!("{:?}", screen(|_| None, 1.0));
+        for (i, c) in SCREEN.iter().enumerate().skip(1) {
+            let other = if c.first == c.range[1] { c.range[0] } else { c.range[1] };
+            assert_ne!(format!("{:?}", screen(|k| (k == i).then_some(other), 1.0)), plain, "{}", c.name);
+            assert_eq!(format!("{:?}", screen(|k| (k == i).then_some(f32::NAN), 1.0)), plain, "{}", c.name);
+        }
+    }
 
     #[test]
     fn a_cover_comes_and_goes() {

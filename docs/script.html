@@ -208,9 +208,16 @@ belong together start further to the right.</p>
 <tr><td><code>direction</code>, <code>spread</code>, <code>gravity</code>, <code>slow</code>, <code>spin</code>, <code>glow</code>, <code>picture</code>, <code>layer</code>, <code>fixed</code></td><td>Also in an <code>effect</code>: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up</td></tr>
 <tr><td><code>light 200</code></td><td>This berry shines 200 far. <code>light 200 255 180 80</code> has a colour, <code>bright 2</code> is stronger. Scripts can change <code>light</code> and <code>bright</code></td></tr>
 <tr><td><code>dark 0.8</code></td><td>Under <code>game</code>: how dark it is without a light. <code>fixed</code> berries in front of the world stay bright</td></tr>
-<tr><td><code>glow</code>, <code>vignette</code>, <code>grey</code>, <code>scanlines</code>, <code>blocky 4</code></td><td>Under <code>game</code>: bright things shine, dark corners, no colours, lines like an old television, big pixels</td></tr>
-<tr><td><code>dark = 0.5</code>, <code>grey += dt</code></td><td>All of them are values that every script can change while the game runs</td></tr>
-<tr><td><code>tint 160 170 255</code></td><td>Under <code>game</code>: the colour of the daylight</td></tr>
+<tr><td><code>exposure</code>, <code>brightness</code>, <code>contrast</code>, <code>shadows</code>, <code>highlights</code></td><td>Under <code>game</code>: the light of the whole picture. <code>exposure 1</code> is twice as much light, <code>shadows 0.3</code> makes only the dark parts brighter</td></tr>
+<tr><td><code>bloom 1</code></td><td>Bright things shine. Also <code>bloom.threshold</code> <code>bloom.softness</code> <code>bloom.size</code> and <code>bloom.color 80 160 255</code>. The old word <code>glow</code> means the same</td></tr>
+<tr><td><code>temperature</code>, <code>tint 0.2</code>, <code>vibrance</code>, <code>saturation</code>, <code>grey</code></td><td>Cold or warm, green or pink, more colour where there is little, more or less of all colours, no colours</td></tr>
+<tr><td><code>shadows.color 40 90 220</code>, <code>shadows.strength 0.3</code></td><td>A colour only for the dark parts. Also <code>midtones.</code> and <code>highlights.</code></td></tr>
+<tr><td><code>sharpen 1</code>, <code>noise 0.2</code></td><td>Clear edges, and dots like in an old film. Also <code>sharpen.size</code> <code>noise.size</code>, and <code>noise.still</code> for dots that do not move</td></tr>
+<tr><td><code>vignette 0.8</code></td><td>Dark corners. Also <code>vignette.size</code> <code>vignette.softness</code> <code>vignette.roundness</code> <code>vignette.color 0 0 0</code>, and <code>vignette.x</code> <code>vignette.y</code> for the clear middle</td></tr>
+<tr><td><code>blur 8</code></td><td>Everything around a sharp middle is blurred. Also <code>blur.size</code> <code>blur.softness</code> <code>blur.roundness</code> <code>blur.x</code> <code>blur.y</code></td></tr>
+<tr><td><code>scanlines</code>, <code>blocky 4</code></td><td>Lines like an old television, big pixels</td></tr>
+<tr><td><code>dark = 0.5</code>, <code>grey += dt</code>, <code>blur.x = x</code></td><td>All of them are values that every script can change while the game runs. A colour is <code>bloom.red</code>, <code>bloom.green</code> and <code>bloom.blue</code></td></tr>
+<tr><td><code>tint 160 170 255</code></td><td>Under <code>game</code>, with three numbers: the colour of the daylight</td></tr>
 <tr><td><code>shake 12</code>, <code>shake on</code>, <code>shake off</code></td><td>Shakes the camera</td></tr>
 <tr><td><code>flash 0.2 seconds</code>, <code>fade out 1 seconds</code>, <code>fade in 1 seconds</code></td><td>A bright flash, and to black and back. With another colour: <code>flash color 255 0 0</code></td></tr>
 </tbody></table></div>

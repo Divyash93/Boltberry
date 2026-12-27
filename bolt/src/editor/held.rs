@@ -119,7 +119,13 @@ impl Editor {
         if self.play.holds() {
             let eyes = [0, 1].map(|i| self.held_eye(i));
             [engine.camera, engine.screen] = eyes.map(|e| Camera::flat(e.center, e.window / e.zoom));
-            self.ui.draw(engine, self.tables.as_mut().unwrap(), eyes[1]);
+            let tables = self.tables.as_mut().unwrap();
+            self.ui.draw(engine, tables, eyes[1]);
+            engine.eye.over = tables.all().collect();
+            // The screen effects shrink together with the game.
+            let (place, s) = (self.game_place(), self.ui.scale);
+            engine.eye.screen.area = Some([place.at.x * s, place.at.y * s, place.size.x * s, place.size.y * s]);
+            engine.eye.screen.unit = eyes[1].zoom;
         }
     }
 

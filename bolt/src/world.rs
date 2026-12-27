@@ -345,7 +345,7 @@ impl World {
     /// Shows a kind, or without one the background, in another colour. The script stays as it is.
     /// The editor uses this while a colour is being chosen, because it needs no compiling.
     pub fn paint(&mut self, berries: &mut Berries, kind: Option<&str>, color: [u8; 4]) {
-        let program = Rc::get_mut(&mut self.program).expect("the editor has no copies of what it shows");
+        let Some(program) = Rc::get_mut(&mut self.program) else { return };
         let Some(name) = kind else {
             program.game.background = color;
             return;

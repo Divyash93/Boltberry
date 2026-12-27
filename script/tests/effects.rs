@@ -66,7 +66,7 @@ fn settings_become_numbers() {
          berry Lamp\n  light 200 255 180 80\n  bright = 2\n  stream Boom\n  wobble = 3\n  shader \"wave.wgsl\" wobble light\n  every frame\n    light = 100\n    stream = 0\n",
     );
     let first = |name: &str| p.shared[p.find(name).unwrap()].1;
-    assert_eq!((first("effect dark"), first("effect glow"), first("effect grey")), (0.7, 0.6, 0.0));
+    assert_eq!((first("effect dark"), first("effect bloom"), first("effect grey")), (0.7, 0.6, 0.0));
     let (boom, fire, lamp) = (&p.effects[0], &p.effects[1], &p.kinds[0]);
     assert_eq!((boom.life, boom.size, boom.color[1]), ([1.0, 2.0], [10.0, 0.0], [0, 0, 255, 0]));
     // The rest of an effect with a ready made name stays as it was.
@@ -76,6 +76,23 @@ fn settings_become_numbers() {
     assert_eq!(lamp.shader.as_ref().unwrap().own, [column("wobble"), column("light")]);
     assert_eq!((lamp.stream, p.game.shader.as_ref().unwrap().file), (Some(0), 0));
     assert_eq!(p.shaders.iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["screen.wgsl", "wave.wgsl"]);
+}
+
+#[test]
+fn screen_effects_have_many_numbers() {
+    let p = program(
+        "game\n  exposure -0.5\n  bloom 1\n  bloom.size 0.8\n  glow.color 10 20 30\n  shadows.color 1 2 3\n  tint 0.4\n  noise\n  noise.still\n  vignette.x -200\n  shadows = 7\n\
+         berry Eye\n  every frame\n    blur.x = x\n    blur = 5\n    highlights.strength += dt\n    shadows += 1\n",
+    );
+    let first = |name: &str| p.shared[p.find(name).unwrap_or_else(|| panic!("{name}"))].1;
+    let all = ["exposure", "bloom", "bloom.size", "bloom.green", "shadows.blue", "shadows.strength", "tint", "noise.still", "vignette.x", "blur.x"];
+    assert_eq!(all.map(|n| first(&format!("effect {n}"))), [-0.5, 1.0, 0.8, 20.0, 3.0, 0.3, 0.4, 1.0, -200.0, 0.0]);
+    // Own values with the same name stay what they were.
+    assert_eq!(first("shadows"), 7.0);
+    assert!(p.find("effect shadows").is_none());
+    // Three numbers are still the colour of the daylight.
+    let p = program("game\n  tint 160 170 255\n");
+    assert_eq!((p.game.tint, p.find("effect tint")), ([160, 170, 255, 255], None));
 }
 
 #[test]
@@ -96,6 +113,11 @@ fn mistakes_say_how_to_write_it() {
         ("berry A\n  text \"a\"\n  shader \"a.wgsl\"\n", "picture"),
         ("game\n  dark 5\n", "from 0 to 1"),
         ("game\n  vignete 1\n", "vignette"),
+        ("game\n  exposure 9\n", "from -4 to 4"),
+        ("game\n  vignette.sise 1\n", "vignette.size"),
+        ("game\n  vignette.size = 1\n", "vignette.size 0.5"),
+        ("game\n  bloom.color 5\n", "bloom.color"),
+        ("berry A\n  every frame\n    blur.wide = 1\n", "size, softness"),
         ("effect Boom\n  live 1\n", "Did you mean \"life\"?"),
         ("effect Boom\n  speed = 1\n", "speed 5"),
         ("effect Boom\n  life 0\n", "0.01"),

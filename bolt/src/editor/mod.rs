@@ -105,6 +105,8 @@ pub struct Editor {
     ui: Ui,
     /// A colour that is being dragged: whose it is, and how it looks now.
     painting: Option<(Option<String>, [u8; 4])>,
+    /// A screen effect that is being dragged.
+    dialing: Option<panel::effects_part::Dialing>,
     tables: Option<Tables>,
     /// The picture for all boxes of the editor.
     boxes: TextureId,
@@ -196,6 +198,7 @@ impl Editor {
             book: Book::default(),
             ui: Ui::default(),
             painting: None,
+            dialing: None,
             tables: None,
             boxes: TextureId::default(),
             stage: None,
@@ -546,7 +549,7 @@ impl Editor {
     fn stop_playing(&mut self, engine: &mut Engine) {
         self.playing = false;
         self.tables = None;
-        engine.eye.over = None;
+        engine.eye.over.clear();
         self.play.keep_values();
         self.message.clear();
         engine.speaker.stop_music();
@@ -1009,6 +1012,11 @@ impl Game for Editor {
             {
                 self.set_color(berry.as_deref(), color);
             }
+            if !self.ui.down
+                && let Some(dialing) = self.dialing.take()
+            {
+                self.set(None, &dialing.name, Some(dialing.text));
+            }
             self.use_keys(engine);
             for file in engine.dropped().to_vec() {
                 self.take_file(engine, &file);
@@ -1060,6 +1068,7 @@ impl Game for Editor {
                 let creator = self.show_creator(engine, page);
                 let eye = self.rig_eye().unwrap_or(creator);
                 self.ui.draw(engine, self.tables.as_mut().unwrap(), eye);
+                self.scene_effects(engine, page == Page::Scene && self.page == page);
                 let title = match page {
                     Page::Home => "Boltberry editor".into(),
                     _ => format!("{} - Boltberry editor", self.program().game.title),

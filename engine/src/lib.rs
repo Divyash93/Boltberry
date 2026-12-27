@@ -50,7 +50,7 @@ pub use physics::{Body, Moves, Shape, Tie};
 pub use picture::{Frames, Picture};
 pub use rays::Rays;
 pub use run::{Config, Engine, FrameTimes, Game, Press, run};
-pub use screen::Screen;
+pub use screen::{Middle, Screen};
 pub use shaders::ShaderId;
 pub use sound::{Sounding, Clip, SOUNDS, SoundId, Speaker};
 pub use sprites::Look;

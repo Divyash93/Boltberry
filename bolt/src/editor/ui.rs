@@ -293,9 +293,7 @@ impl Tables {
 
     /// For drawing over a game, whatever its camera and its screen effects do.
     pub fn over(engine: &mut Engine, boxes: TextureId) -> Self {
-        let tables = Self::add(engine, boxes, true);
-        engine.eye.over = Some(tables.boxes);
-        tables
+        Self::add(engine, boxes, true)
     }
 
     fn add(engine: &mut Engine, boxes: TextureId, fixed: bool) -> Self {
@@ -310,9 +308,13 @@ impl Tables {
         }
     }
 
+    pub fn all(&self) -> impl Iterator<Item = KindId> {
+        [self.boxes, self.top, self.text].into_iter().chain(self.icons.values().copied())
+    }
+
     pub fn clear(&self, berries: &mut Berries) {
-        for table in [self.boxes, self.top, self.text].iter().chain(self.icons.values()) {
-            berries.table_mut(*table).clear();
+        for table in self.all() {
+            berries.table_mut(table).clear();
         }
     }
 }
@@ -819,6 +821,11 @@ impl Ui {
 
     /// A number from 0 to 255 that is changed by dragging.
     pub fn slider(&mut self, id: &str, r: Rect, value: u8) -> Option<u8> {
+        self.dial(id, r, value as f32, [0.0, 255.0], 0.0, false).map(|n| n.round() as u8).filter(|n| *n != value)
+    }
+
+    /// Any number that is changed by dragging. The line is lit from `usual` on.
+    pub fn dial(&mut self, id: &str, r: Rect, value: f32, [low, high]: [f32; 2], usual: f32, dim: bool) -> Option<f32> {
         let room = r.size.x;
         if self.pressed(r) {
             self.hold = Some(id.into());
@@ -829,15 +836,22 @@ impl Ui {
         const THIN: f32 = 2.0;
         let line = Rect::new(r.at.x, r.middle().y - THIN * 0.5, room, THIN);
         self.round(line, LIT, 1.0);
-        let x = value as f32 / 255.0 * room;
+        let place = |n: f32| ((n - low) / (high - low)).clamp(0.0, 1.0) * room;
+        let (x, from) = (place(value), place(usual));
         let held = self.over(r) || self.hold.as_deref() == Some(id);
-        self.round(Rect::new(line.at.x, line.at.y, x, THIN), LEMON_SOFT, 1.0);
+        self.round(Rect::new(line.at.x + x.min(from), line.at.y, (x - from).abs(), THIN), if dim { LEMON_DEEP } else { LEMON_SOFT }, 1.0);
+        if from > 0.0 && from < room {
+            // Where nothing is changed.
+            self.rect(Rect::new(line.at.x + from, line.at.y - 1.0, 1.0, THIN + 2.0), FAINT);
+        }
         let knob = Rect::new(line.at.x + (x - KNOB * 0.5).clamp(0.0, room - KNOB), r.middle().y - KNOB * 0.5, KNOB, KNOB);
-        self.round(knob, if held { LEMON } else { TEXT }, KNOB * 0.5);
+        self.round(knob, if held { LEMON } else if dim { DIM } else { TEXT }, KNOB * 0.5);
         if self.hold.as_deref() != Some(id) {
             return None;
         }
-        let new = ((self.mouse.x - r.at.x) / room * 255.0).round().clamp(0.0, 255.0) as u8;
+        let new = low + ((self.mouse.x - r.at.x) / room).clamp(0.0, 1.0) * (high - low);
+        // Easy to put back.
+        let new = if (place(new) - from).abs() < 2.5 { usual } else { new };
         (new != value).then_some(new)
     }
 

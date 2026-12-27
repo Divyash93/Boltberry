@@ -6,7 +6,7 @@
 use boltberry::*;
 use std::time::Instant;
 
-const TESTS: [&str; 7] = [
+const TESTS: [&str; 13] = [
     "nothing",
     "100,000 particles, 8 big",
     "100,000 particles, 4 big",
@@ -14,8 +14,14 @@ const TESTS: [&str; 7] = [
     "dark with 50 lights",
     "vignette and scanlines",
     "glow, grey and blocky",
+    "all of light and color",
+    "the widest bloom",
+    "sharpen",
+    "noise",
+    "round blur",
+    "everything at once",
 ];
-const SECONDS: f32 = 1.5;
+const SECONDS: f32 = 1.0;
 
 struct Speed {
     test: usize,
@@ -110,6 +116,27 @@ impl Game for Speed {
             }
             5 => (e.screen.vignette, e.screen.scanlines) = (0.5, 0.3),
             6 => (e.screen.glow, e.screen.grey, e.screen.blocky, e.screen.unit) = (0.6, 0.5, 4.0, 1.0),
+            7.. => {
+                let s = &mut e.screen;
+                let any = |test| self.test == test || self.test == 12;
+                if any(7) {
+                    (s.exposure, s.brightness, s.contrast, s.shadows, s.highlights) = (0.3, 0.1, 0.1, 0.1, 0.1);
+                    (s.temperature, s.tint, s.vibrance, s.saturation) = (0.3, 0.1, 0.2, 0.1);
+                    s.tones = [([60, 110, 200], 0.3); 3];
+                }
+                if any(8) {
+                    (s.glow, s.glow_size) = (1.0, 1.0);
+                }
+                if any(9) {
+                    s.sharpen = 1.0;
+                }
+                if any(10) {
+                    (s.noise, s.noise_seed) = (0.2, (self.clock * 24.0).floor());
+                }
+                if any(11) {
+                    s.blur = 12.0;
+                }
+            }
             _ => {}
         }
         self.updates.push(begun.elapsed().as_secs_f32() + engine.times().draw);

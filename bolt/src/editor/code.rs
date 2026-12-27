@@ -57,7 +57,9 @@ const KNOWN: &[&str] = &[
     "left", "right", "top", "bottom", "label", "choice", "chosen", "clip", "speed", "states", "state", "lasted", "busy",
     "area", "language", "stick", "stick2", "trigger",
     "effect", "burst", "shake", "flash", "fade", "light", "bright", "stream", "shader", "tint", "dark", "glow", "vignette",
-    "grey", "scanlines", "blocky", "amount", "spread",
+    "grey", "scanlines", "blocky", "amount", "spread", "exposure", "brightness", "contrast", "shadows", "midtones", "highlights",
+    "bloom", "threshold", "softness", "temperature", "vibrance", "saturation", "sharpen", "noise", "still", "roundness", "blur",
+    "red", "green", "blue",
     "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "rope", "rod", "hinge", "strength", "last",
 ];
 

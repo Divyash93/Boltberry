@@ -1,7 +1,11 @@
 //! The parts of the right side that are for the eye: light, particles, screen effects and shaders.
 
 use super::*;
-use boltberry_script::{EFFECTS, EffectInfo, SCREEN, Shading};
+use boltberry_script::{EFFECTS, EffectInfo, Shading};
+
+#[path = "screen_part.rs"]
+mod screen_part;
+pub use screen_part::Dialing;
 
 /// What a new shader file has in it: the picture as it is, with a wave.
 const NEW_SHADER: &str = "// Works out the colour of every pixel. Change a number, save, and look.
@@ -30,6 +34,11 @@ pub struct Open {
     effect: Option<String>,
     /// Shader files in the game's folder.
     pub shaders: Vec<String>,
+    /// Groups of screen effects that are open, and the colour that is open.
+    groups: Vec<&'static str>,
+    color: Option<&'static str>,
+    /// The scene shows the game without screen effects.
+    pub plain: bool,
 }
 
 fn range_text([a, b]: [f32; 2]) -> String {
@@ -163,25 +172,7 @@ impl Editor {
 
     /// For the game: what is done to the whole screen, and its own particles.
     pub(super) fn game_eye_part(&mut self, f: &mut Flow, part: Option<&Part>) {
-        const HELP: [&str; SCREEN.len()] = [
-            "0 is day, 1 is black night. Berries with a light shine in it",
-            "Bright things shine. For space, magic and neon",
-            "Dark corners",
-            "0 has all colours, 1 is black and white",
-            "Dark lines like on an old television",
-            "Big square pixels of this size",
-        ];
-        f.title(&mut self.ui, Sign::Eye, "Screen effects");
-        for ((name, usual, most), help) in SCREEN.into_iter().zip(HELP) {
-            let place = self.program().find(&format!("effect {name}"));
-            let value = place.map_or(0.0, |i| self.program().shared[i].1);
-            let label = name[..1].to_uppercase() + &name[1..];
-            let from = f.y;
-            self.one_number(f, part, &label, name, value, if most > 10.0 { 1.0 } else { 0.1 }, [0.0, most]);
-            if self.ui.over(Rect::new(f.x, from, f.wide, ROW)) {
-                self.hint = format!("{help}. Often used: {}. Scripts can change it: {name} = {}", number_text(usual), number_text(usual));
-            }
-        }
+        self.screen_part(f, part);
         let now = self.program().game.shader.clone();
         self.shader_choice(f, None, now.as_ref());
 

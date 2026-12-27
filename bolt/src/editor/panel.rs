@@ -243,14 +243,14 @@ impl Editor {
     }
 
     /// Changes one setting of a berry, or of the game.
-    fn set(&mut self, part: Option<&str>, name: &'static str, to: Option<String>) {
-        let part = part.map(String::from);
+    pub(super) fn set(&mut self, part: Option<&str>, name: &str, to: Option<String>) {
+        let (part, name) = (part.map(String::from), name.to_string());
         let message = match &to {
             Some(to) => format!("{name} {to}"),
             None => format!("{name} is automatic again"),
         };
         let group = format!("{} {name}", part.as_deref().unwrap_or("game"));
-        self.change(&group, message, move |d| d.put(part.as_deref(), name, to.as_deref()));
+        self.change(&group, message, move |d| d.put(part.as_deref(), &name, to.as_deref()));
     }
 
     fn berry_part(&mut self, f: &mut Flow, path: PathBuf, part: &Part, kind: &KindInfo) {
@@ -786,7 +786,7 @@ impl Editor {
                 let berry = berry.map(String::from);
                 self.painting = Some((berry.clone(), color));
                 self.later(move |e, g| {
-                    e.play.world.as_mut().unwrap().paint(&mut g.berries, berry.as_deref(), color);
+                    e.play.paint(&mut g.berries, berry.as_deref(), color);
                 });
             }
         }

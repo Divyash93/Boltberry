@@ -82,7 +82,12 @@ pub fn parts(text: &str) -> Result<Vec<Part>, Error> {
             deep = Some(row.indent);
             part.space = space_of(lines[line]);
         }
-        let [Token::Name(name), rest @ ..] = &row.tokens[..] else { continue };
+        let (name, rest) = match &row.tokens[..] {
+            // Like `vignette.size 0.5`.
+            [Token::Name(of), Token::Sign("."), Token::Name(name), rest @ ..] => (&format!("{of}.{name}"), rest),
+            [Token::Name(name), rest @ ..] => (name, rest),
+            _ => continue,
+        };
         if part.level {
             continue;
         }

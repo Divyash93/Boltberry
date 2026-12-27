@@ -113,12 +113,17 @@ usual time for one whole frame, middle of four rounds:
 
 | What is shown | Time | FPS |
 |---|---:|---:|
-| An empty window | 1.0 ms | 959 |
-| 100,000 particles, 8 pixels big | 3.1 ms | 320 |
-| 20,000 particles, 24 pixels big | 4.5 ms | 221 |
-| Darkness with 50 lights | 1.2 ms | 868 |
-| Vignette and scanlines | 1.1 ms | 926 |
-| Glow, grey and blocky | 2.4 ms | 415 |
+| An empty window | 0.8 ms | 1210 |
+| 100,000 particles, 8 pixels big | 3.1 ms | 327 |
+| 20,000 particles, 24 pixels big | 3.9 ms | 257 |
+| Darkness with 50 lights | 1.0 ms | 1051 |
+| Vignette and scanlines | 0.8 ms | 1193 |
+| All of light and color | 2.0 ms | 503 |
+| The widest bloom | 1.6 ms | 633 |
+| Sharpen | 1.9 ms | 517 |
+| Noise | 2.3 ms | 443 |
+| Round blur | 2.9 ms | 347 |
+| Light, color, bloom, sharpen, noise and blur at once | 3.7 ms | 274 |
 
 A game that uses none of them is as fast as before.
 
@@ -180,7 +185,10 @@ Good to know:
 - **Pieces**: what many berries share. Make one at the bottom left, or make one out of a berry on the
   right side. Then click it in every berry that should use it.
 - **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
-  shader. Screen effects and your own particles are in "Game settings".
+  shader. Your own particles are in "Game settings".
+- **Screen effects**: in "Game settings", in groups that open: Light, Bloom, Color, Details, Vignette, Round
+  blur and Old screen. Drag a slider and the scene shows it at once. The small cross puts one number back,
+  "Reset" a whole group. "Only in the game" keeps the scene plain while you build.
 - **Go back in time**: press F6 while you play. The game stands still, and a bar shows the last minute.
   Drag it back to before a jump, change a number in the script next to the game, and the same keys are
   played again. The grey line is the way the player went first, the green line is the way now. "Again"
@@ -439,9 +447,16 @@ If one of two is removed, the rope is gone too. Ropes are not drawn.
 | `direction`, `spread`, `gravity`, `slow`, `spin`, `glow`, `picture`, `layer`, `fixed` | Also in an `effect`: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up |
 | `light 200` | This berry shines 200 far. `light 200 255 180 80` has a colour, `bright 2` is stronger. Scripts can change `light` and `bright` |
 | `dark 0.8` | Under `game`: how dark it is without a light. `fixed` berries in front of the world stay bright |
-| `glow`, `vignette`, `grey`, `scanlines`, `blocky 4` | Under `game`: bright things shine, dark corners, no colours, lines like an old television, big pixels |
-| `dark = 0.5`, `grey += dt` | All of them are values that every script can change while the game runs |
-| `tint 160 170 255` | Under `game`: the colour of the daylight |
+| `exposure`, `brightness`, `contrast`, `shadows`, `highlights` | Under `game`: the light of the whole picture. `exposure 1` is twice as much light, `shadows 0.3` makes only the dark parts brighter |
+| `bloom 1` | Bright things shine. Also `bloom.threshold` `bloom.softness` `bloom.size` and `bloom.color 80 160 255`. The old word `glow` means the same |
+| `temperature`, `tint 0.2`, `vibrance`, `saturation`, `grey` | Cold or warm, green or pink, more colour where there is little, more or less of all colours, no colours |
+| `shadows.color 40 90 220`, `shadows.strength 0.3` | A colour only for the dark parts. Also `midtones.` and `highlights.` |
+| `sharpen 1`, `noise 0.2` | Clear edges, and dots like in an old film. Also `sharpen.size` `noise.size`, and `noise.still` for dots that do not move |
+| `vignette 0.8` | Dark corners. Also `vignette.size` `vignette.softness` `vignette.roundness` `vignette.color 0 0 0`, and `vignette.x` `vignette.y` for the clear middle |
+| `blur 8` | Everything around a sharp middle is blurred. Also `blur.size` `blur.softness` `blur.roundness` `blur.x` `blur.y` |
+| `scanlines`, `blocky 4` | Lines like an old television, big pixels |
+| `dark = 0.5`, `grey += dt`, `blur.x = x` | All of them are values that every script can change while the game runs. A colour is `bloom.red`, `bloom.green` and `bloom.blue` |
+| `tint 160 170 255` | Under `game`, with three numbers: the colour of the daylight |
 | `shake 12`, `shake on`, `shake off` | Shakes the camera |
 | `flash 0.2 seconds`, `fade out 1 seconds`, `fade in 1 seconds` | A bright flash, and to black and back. With another colour: `flash color 255 0 0` |
 

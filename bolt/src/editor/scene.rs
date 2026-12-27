@@ -82,6 +82,11 @@ impl Stage {
         };
         Self { screen: add(-999.0), grid: add(-998.0), marks: add(980.0) }
     }
+
+    /// Frames and everything else that is over the game.
+    pub fn marks(&self) -> KindId {
+        self.marks
+    }
 }
 
 fn sprite(engine: &mut Engine, table: KindId, middle: Vec2, size: Vec2, angle: f32, color: Color) {

@@ -7,16 +7,111 @@ use crate::{Error, KindInfo, Picture, PictureFile, X, Y};
 /// Ready made effects. The first ones are what most games need.
 pub const EFFECTS: [&str; 6] = ["sparks", "explosion", "smoke", "fire", "dust", "magic"];
 
-/// Screen effects that are one number: the name, the number if only the word is written, and
-/// the biggest number. Scripts can change them while the game runs.
-pub const SCREEN: [(&str, f32, f32); 6] = [
-    ("dark", 0.8, 1.0),
-    ("glow", 0.6, 4.0),
-    ("vignette", 0.5, 1.0),
-    ("grey", 1.0, 1.0),
-    ("scanlines", 0.3, 1.0),
-    ("blocky", 4.0, 64.0),
+/// A number of a screen effect. Scripts can change it while the game runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Control {
+    pub name: &'static str,
+    /// If only the word is written.
+    pub usual: f32,
+    /// If the word is not written at all.
+    pub first: f32,
+    pub range: [f32; 2],
+}
+
+const fn control(name: &'static str, usual: f32, first: f32, range: [f32; 2]) -> Control {
+    Control { name, usual, first, range }
+}
+
+/// Every number of all screen effects.
+pub const SCREEN: [Control; 52] = [
+    control("dark", 0.8, 0.0, [0.0, 1.0]),
+    control("bloom", 0.6, 0.0, [0.0, 4.0]),
+    control("vignette", 0.5, 0.0, [0.0, 1.0]),
+    control("grey", 1.0, 0.0, [0.0, 1.0]),
+    control("scanlines", 0.3, 0.0, [0.0, 1.0]),
+    control("blocky", 4.0, 0.0, [0.0, 64.0]),
+    control("exposure", 0.5, 0.0, [-4.0, 4.0]),
+    control("brightness", 0.2, 0.0, [-1.0, 1.0]),
+    control("contrast", 0.2, 0.0, [-1.0, 1.0]),
+    control("shadows", 0.3, 0.0, [-1.0, 1.0]),
+    control("highlights", 0.3, 0.0, [-1.0, 1.0]),
+    control("bloom.threshold", 0.5, 0.5, [0.0, 1.0]),
+    control("bloom.softness", 0.5, 0.5, [0.0, 1.0]),
+    control("bloom.size", 0.25, 0.25, [0.0, 1.0]),
+    control("bloom.red", 255.0, 255.0, [0.0, 255.0]),
+    control("bloom.green", 255.0, 255.0, [0.0, 255.0]),
+    control("bloom.blue", 255.0, 255.0, [0.0, 255.0]),
+    control("temperature", 0.3, 0.0, [-1.0, 1.0]),
+    control("tint", 0.2, 0.0, [-1.0, 1.0]),
+    control("vibrance", 0.4, 0.0, [-1.0, 1.0]),
+    control("saturation", 0.3, 0.0, [-1.0, 1.0]),
+    control("shadows.strength", 0.3, 0.0, [0.0, 1.0]),
+    control("shadows.red", 60.0, 60.0, [0.0, 255.0]),
+    control("shadows.green", 110.0, 110.0, [0.0, 255.0]),
+    control("shadows.blue", 200.0, 200.0, [0.0, 255.0]),
+    control("midtones.strength", 0.3, 0.0, [0.0, 1.0]),
+    control("midtones.red", 200.0, 200.0, [0.0, 255.0]),
+    control("midtones.green", 90.0, 90.0, [0.0, 255.0]),
+    control("midtones.blue", 140.0, 140.0, [0.0, 255.0]),
+    control("highlights.strength", 0.3, 0.0, [0.0, 1.0]),
+    control("highlights.red", 255.0, 255.0, [0.0, 255.0]),
+    control("highlights.green", 180.0, 180.0, [0.0, 255.0]),
+    control("highlights.blue", 90.0, 90.0, [0.0, 255.0]),
+    control("sharpen", 0.6, 0.0, [0.0, 4.0]),
+    control("sharpen.size", 1.0, 1.0, [0.5, 16.0]),
+    control("noise", 0.15, 0.0, [0.0, 1.0]),
+    control("noise.size", 1.0, 1.0, [0.5, 32.0]),
+    control("noise.still", 1.0, 0.0, [0.0, 1.0]),
+    control("vignette.size", 0.6, 0.6, [0.0, 1.5]),
+    control("vignette.softness", 0.8, 0.8, [0.0, 1.5]),
+    control("vignette.roundness", 1.0, 0.0, [-1.0, 1.0]),
+    control("vignette.x", 0.0, 0.0, [-8192.0, 8192.0]),
+    control("vignette.y", 0.0, 0.0, [-8192.0, 8192.0]),
+    control("vignette.red", 0.0, 0.0, [0.0, 255.0]),
+    control("vignette.green", 0.0, 0.0, [0.0, 255.0]),
+    control("vignette.blue", 0.0, 0.0, [0.0, 255.0]),
+    control("blur", 6.0, 0.0, [0.0, 64.0]),
+    control("blur.size", 0.4, 0.4, [0.0, 1.5]),
+    control("blur.softness", 0.6, 0.6, [0.0, 1.5]),
+    control("blur.roundness", 1.0, 0.0, [-1.0, 1.0]),
+    control("blur.x", 0.0, 0.0, [-8192.0, 8192.0]),
+    control("blur.y", 0.0, 0.0, [-8192.0, 8192.0]),
 ];
+
+/// The place of a word in [`SCREEN`], for code that knows that it is there.
+pub const fn control_place(name: &str) -> usize {
+    let name = name.as_bytes();
+    let mut i = 0;
+    while i < SCREEN.len() {
+        let other = SCREEN[i].name.as_bytes();
+        let mut same = name.len() == other.len();
+        let mut at = 0;
+        while same && at < name.len() {
+            same = name[at] == other[at];
+            at += 1;
+        }
+        if same {
+            return i;
+        }
+        i += 1;
+    }
+    panic!("no such screen effect")
+}
+
+/// The number that a word like `blur` or `vignette.size` means. `glow` is an older word for `bloom`.
+pub fn screen_word(name: &str) -> Option<&'static Control> {
+    let new = match name.strip_prefix("glow") {
+        Some(rest) if rest.is_empty() || rest.starts_with('.') => format!("bloom{rest}"),
+        _ => name.into(),
+    };
+    SCREEN.iter().find(|s| s.name == new)
+}
+
+/// What can stand behind the dot of a screen effect.
+pub(crate) fn parts_of(owner: &str) -> Vec<&'static str> {
+    let owner = if owner == "glow" { "bloom" } else { owner };
+    SCREEN.iter().filter_map(|s| s.name.strip_prefix(owner)?.strip_prefix('.')).collect()
+}
 
 /// How the particles of an effect look and move.
 #[derive(Clone, Debug, PartialEq)]
@@ -370,19 +465,43 @@ pub(crate) fn check_effect(all: &mut Checked, part: &Part) -> Result<()> {
 
 /// One word of a screen effect in the `game` part. False if it is another setting.
 pub(crate) fn check_screen(all: &mut Checked, at: At, name: &str, setting: &Setting) -> Result<bool> {
+    let mut give = |c: &Control, value: f32| {
+        let place = crate::check::hidden(all, format!("effect {}", c.name), value);
+        all.shared[place].1 = value;
+    };
+    if name == "tint" && !matches!(setting, Setting::Numbers(n) if n.len() == 1) {
+        all.game.tint = crate::check::color(at, name, setting)?;
+        return Ok(true);
+    }
+    if let Some(owner) = name.strip_suffix(".color") {
+        let Some(red) = screen_word(&format!("{owner}.red")) else { return Ok(false) };
+        let color = crate::check::color(at, name, setting)?;
+        let place = SCREEN.iter().position(|s| s.name == red.name).unwrap();
+        for (c, value) in SCREEN[place..].iter().zip(&color[..3]) {
+            give(c, *value as f32);
+        }
+        return Ok(true);
+    }
+    let Some(c) = screen_word(name) else { return Ok(false) };
     let plain = matches!(setting, Setting::Words(w) if w.is_empty());
-    match name {
-        "tint" => all.game.tint = crate::check::color(at, name, setting)?,
-        _ => {
-            let Some((_, usual, most)) = SCREEN.iter().find(|s| s.0 == name) else { return Ok(false) };
-            let value = if plain { *usual } else { one(at, name, setting, &format!("{name}, or with a number: {name} {usual}"))? };
-            if !(0.0..=*most).contains(&value) {
-                return fail(at, format!("The number for {name} goes from 0 to {most}"));
-            }
-            crate::check::hidden(all, format!("effect {name}"), value);
+    let value = if plain { c.usual } else { one(at, name, setting, &format!("{name}, or with a number: {name} {}", c.usual))? };
+    let [low, high] = c.range;
+    if !(low..=high).contains(&value) {
+        return fail(at, format!("The number for {name} goes from {low} to {high}"));
+    }
+    give(c, value);
+    Ok(true)
+}
+
+/// A colour for the shadows without a strength is meant to be seen.
+pub(crate) fn finish_screen(all: &mut Checked) {
+    for part in ["shadows", "midtones", "highlights"] {
+        let there = |all: &Checked, word: &str| all.shared.iter().any(|s| s.0 == format!("effect {part}.{word}"));
+        if there(all, "red") && !there(all, "strength") {
+            let usual = screen_word(&format!("{part}.strength")).unwrap().usual;
+            crate::check::hidden(all, format!("effect {part}.strength"), usual);
         }
     }
-    Ok(true)
 }
 
 fn shader_file(all: &mut Checked, at: At, file: &str) -> usize {

@@ -25,9 +25,9 @@ pub struct Sight {
     /// Makes everything ready for lights and for screen effects before they are used, so the
     /// first explosion does not make the game stop for a moment.
     pub expect: [bool; 2],
-    /// This kind and all that were added after it are drawn over everything else, and nothing on
-    /// the screen changes them: no dark, no fading and no shader.
-    pub over: Option<KindId>,
+    /// These kinds are drawn over everything else, and nothing on the screen changes them: no
+    /// dark, no fading and no shader.
+    pub over: Vec<KindId>,
 }
 
 /// Screen colours to amounts of light, the same as in the shaders.
@@ -161,13 +161,22 @@ impl Kit<'_> {
 
     /// Drawing onto one picture. Without `clear`, everything must be drawn over.
     pub fn pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, view: &wgpu::TextureView, clear: Option<wgpu::Color>) -> wgpu::RenderPass<'e> {
+        Self::begin(encoder, view, wgpu::LoadOp::Clear(clear.unwrap_or(wgpu::Color::BLACK)))
+    }
+
+    /// The same, but what is there stays.
+    pub fn pass_on<'e>(&self, encoder: &'e mut wgpu::CommandEncoder, view: &wgpu::TextureView) -> wgpu::RenderPass<'e> {
+        Self::begin(encoder, view, wgpu::LoadOp::Load)
+    }
+
+    fn begin<'e>(encoder: &'e mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'e> {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("eye"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear.unwrap_or(wgpu::Color::BLACK)), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             ..Default::default()
         })

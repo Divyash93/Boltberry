@@ -154,9 +154,7 @@ pub enum Setting {
 }
 
 /// Settings that are only one word.
-pub(crate) const FLAGS: [&str; 13] = [
-    "solid", "platform", "physics", "turns", "fixed", "always", "choice", "dark", "glow", "vignette", "grey", "scanlines", "blocky",
-];
+pub(crate) const FLAGS: [&str; 7] = ["solid", "platform", "physics", "turns", "fixed", "always", "choice"];
 
 /// The `game` part, one `berry`, one `piece` or one `level`.
 #[derive(Clone, Debug)]
@@ -908,7 +906,14 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 continue;
             }
             nothing_inside(&inside)?;
-            let name = r.new_name("a value, a setting, or: every frame")?;
+            let mut name = r.new_name("a value, a setting, or: every frame")?;
+            if r.sign(".") {
+                // Like `vignette.size 0.5`.
+                name = format!("{name}.{}", r.any_name("what of it, like: vignette.size 0.5")?);
+                if r.sign("=") {
+                    return fail(at, format!("Write it without \"=\" here, like: {name} 0.5"));
+                }
+            }
             if r.sign("=") {
                 part.values.push((at, name, r.expr()?));
                 r.end()?;
@@ -932,7 +937,7 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                         })
                         .collect::<Result<_>>()?,
                 ),
-                [] if FLAGS.contains(&name.as_str()) => Setting::Words(Vec::new()),
+                [] if FLAGS.contains(&name.as_str()) || crate::effects::screen_word(&name).is_some() => Setting::Words(Vec::new()),
                 [] => return fail(at, format!("\"{name}\" needs a value, like: {name} = 5")),
                 _ => {
                     let (mut numbers, mut first) = (Vec::new(), None);

@@ -381,8 +381,18 @@ berry Hook
 
 {h2(side[6])}
 {picture("cave", "A dark cave with torches and glowing coins")}
-<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. In Game settings you make the world dark and choose
-glow, vignette, scanlines and big pixels. You can make your own particles too.</p>
+<p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. You can make your own particles too.</p>
+{picture("effects", "The screen effects in the editor, with bloom and round blur open")}
+<p>In Game settings you change the whole picture, and the scene shows it while you drag:</p>
+<ul>
+<li><strong>Light:</strong> exposure, brightness, contrast, shadows, highlights, and night.</li>
+<li><strong>Bloom:</strong> amount, threshold, softness, size and color.</li>
+<li><strong>Color:</strong> temperature, tint, vibrance, saturation, grey, and an own color for shadows, midtones and highlights.</li>
+<li><strong>Details:</strong> sharpen and noise.</li>
+<li><strong>Vignette and round blur:</strong> amount, size, softness, roundness and where the middle is.</li>
+<li><strong>Old screen:</strong> lines and big pixels.</li>
+</ul>
+<p>Every one of them is also a word of the script, so a game can change it while it runs. What you do not use costs no time.</p>
 {more("Particles, light and screen effects")}
 
 {h2(side[7])}
