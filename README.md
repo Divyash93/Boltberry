@@ -200,13 +200,16 @@ Good to know:
   letters of the scripts are, if it starts with your last game, where your games are kept, the grid and the
   rulers, and a list of all keys. They count for every game.
 - **Tools**: Choose (Q), Move (W), Turn (E), Scale (R) and Shear (Y). Red handles go sideways, green ones go
-  up and down, and the blue ring turns. They change only the berries that you chose. With Shift they go
+  up and down, and the blue ring turns. The red arrows over and under a berry slant it. They change only the berries that you chose. With Shift they go
   in steps. Move, Turn, Scale and Shear work with many chosen berries at once.
 - **The list on the left** sorts berries by itself: background, world, and on the screen. Find
   one by its name. The eye hides a berry while you build. In the game it is always there.
 - **Your own groups**: choose a berry in the list and press the folder next to "Berries". Write a name for
   the group, then drag more berries into it. A click folds it. With the right button you rename it, hide all
   of it, or remove only the group. In the script it is one line in each berry: `group "Enemies"`.
+- **Parent and child**: "In the scene", in the list on the left, shows every berry that is placed. Drag one onto
+  another one, and it sticks to it: it moves, turns and grows with it. Drag it onto the words "In the scene"
+  and it is free again. Or use "Sticks to" on the right side. A lemon line in the scene shows who belongs together.
 - **New berry**: the button at the bottom left. Or drop a .png file into the window.
 - **At the bottom** are Files, Mistakes and Animation. Drag a picture from Files into the scene and it is
   a berry. Drag a sound there and it plays from the start. A click plays it once.
@@ -384,6 +387,60 @@ with all change together:
 
 `size` is for every berry of a kind and stays the same while the game runs. `scale` is for one berry and can always change.
 Berries that never use these words cost nothing extra.
+
+### Parent and child
+
+A berry can stick to another one, its parent. Then it moves, turns and grows with it, like a hat on a head. Put
+its `make` inside of the other one:
+
+    game
+      start
+        make Player at 0, 0
+          make Hat at 0, 30
+          make Sword at 25, 0
+            angle = 20
+
+    berry Player
+      health = 10
+      every frame
+        if key right
+          x += 200 * dt
+          scalex = 1
+        if key left
+          x -= 200 * dt
+          scalex = -1
+
+    berry Hat
+      size 20
+
+    berry Sword
+      picture square
+      size 30 6
+      every frame
+        if parent
+          if parent.health < 1
+            unstick
+
+Inside of a `make`, the place is counted from the parent: `0, 30` is 30 above the Player. Everywhere else, `x`
+and `y` are the place in the world, also for a child. A child can still move by itself, then it walks around
+on its parent. With `scalex = -1` the parent turns around with everything on it. `flip` turns only its own picture.
+
+| Write | What it does |
+|---|---|
+| `make Hat at 0, 30` inside of a `make` | The Hat sticks to the berry above it. A child can have children too |
+| `stick to other` | Under `touch`: it sticks to what it touches, and stays where it is |
+| `stick to Player` | It sticks to the nearest Player. Under a `make`, the new berry sticks |
+| `stick to me` | Under a `make`: the new berry sticks to the one that makes it |
+| `unstick`, `unstick other` | It goes its own way again |
+| `parent` | 1 as long as it has a parent. For questions, like `if parent` |
+| `parent.health` | A value of its parent, for example for a health bar. A child can read it, but not change it |
+
+When the parent is removed, its children go too. Write `unstick` before, if one should stay. A berry with
+`physics` does not fall and pushes nobody as long as it sticks to another one. When it is let go, it flies on as fast as
+it was carried.
+
+In the editor: choose a berry, press the button at "Sticks to" on the right side, and click its parent. Or drag it
+onto its parent in the list "In the scene" on the left.
 
 ### Walls and physics
 

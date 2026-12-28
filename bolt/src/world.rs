@@ -16,10 +16,11 @@ mod talk;
 
 pub use widgets::Typed;
 use boltberry::{
-    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, Stretch, Stretches, TextureId, Vec2, View, Writing,
+    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Heir, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, Stretch, Stretches, TextureId, Vec2, View, Writing,
     X, Y, Z, cores,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -53,6 +54,10 @@ pub struct World {
     chases: Vec<Chase>,
     eyes: Option<Box<Eyes>>,
     knots: Knots,
+    /// What children want to know about their parents.
+    heirs: Vec<Heir>,
+    /// For these kinds, the column that is 1 as long as they have a parent.
+    has_parent: Vec<(KindId, usize)>,
     casts: Vec<Cast>,
     places: Places,
     bindings: Bindings,
@@ -161,6 +166,33 @@ pub fn shape_of(k: &KindInfo) -> Shape {
 /// The corners of a free shape.
 pub fn parts_of(k: &KindInfo) -> Vec<Vec<Vec2>> {
     k.corners.iter().map(|part| part.iter().map(|c| Vec2::from(*c)).collect()).collect()
+}
+
+fn heirs(program: &Program, kinds: &[KindId]) -> Vec<Heir> {
+    let mut all = Vec::new();
+    for (child, info) in kinds.iter().zip(&program.kinds) {
+        for (to, name) in info.heirs.iter().filter_map(|(to, name)| Some((*to, name.as_ref()?))) {
+            let from = |k: &KindInfo| k.columns.iter().position(|c| c.0 == *name);
+            all.extend(kinds.iter().zip(&program.kinds).filter_map(|(parent, k)| Some(Heir { child: *child, to, parent: *parent, from: from(k)? })));
+        }
+    }
+    all
+}
+
+fn has_parent(program: &Program, kinds: &[KindId]) -> Vec<(KindId, usize)> {
+    let one = |(kind, info): (&KindId, &KindInfo)| Some((*kind, info.heirs.iter().find(|h| h.1.is_none())?.0));
+    kinds.iter().zip(&program.kinds).filter_map(one).collect()
+}
+
+/// Writes down for every child what it wants to know about its parent.
+fn tell_children(berries: &mut Berries, heirs: &[Heir], has_parent: &[(KindId, usize)]) {
+    berries.tell_heirs(heirs);
+    for (kind, column) in has_parent {
+        let rows: Vec<usize> = berries.sticks().filter(|s| s[0].kind() == *kind).filter_map(|s| berries.row(s[0])).collect();
+        let column = berries.table_mut(*kind).column_mut(*column);
+        column.fill(0.0);
+        rows.into_iter().for_each(|row| column[row] = 1.0);
+    }
 }
 
 fn find_bodies(program: &Program, kinds: &[KindId]) -> Vec<Body> {
@@ -373,6 +405,8 @@ impl World {
             chases: chase::find(&program, &kinds),
             eyes: Eyes::new(&program, &kinds),
             knots: Knots::default(),
+            heirs: heirs(&program, &kinds),
+            has_parent: has_parent(&program, &kinds),
             casts: actors::find(&program, &kinds, &pictures.puppets),
             places: Places::new(&program),
             level: 0,
@@ -583,6 +617,7 @@ impl World {
             self.go_on_talking(berries);
             self.stay_in_corners(berries);
             self.saw(berries, Cause::Corner);
+            self.take_children(berries);
             return self.look(berries, dt);
         }
         let talks: Vec<bool> = (0..self.kinds.len()).map(|k| self.is_talk_kind(k)).collect();
@@ -595,14 +630,18 @@ impl World {
         }
         self.saw(berries, Cause::Chase);
         if self.bodies.iter().any(|b| matches!(b.moves, Moves::Free { .. })) {
+            // What is carried must be where it is now.
+            self.take_children(berries);
             berries.physics(&self.bodies, self.program.game.gravity, dt);
         }
         self.saw(berries, Cause::Physics);
+        self.take_children(berries);
         self.run_all(berries, |_, happens| matches!(happens, Happens::Touch(_)));
         self.travel(berries);
         self.go_on_talking(berries);
         self.stay_in_corners(berries);
         self.saw(berries, Cause::Corner);
+        self.take_children(berries);
         self.animate(berries, dt);
         let views = self.views(self.window);
         self.pose(berries, dt, views, false);
@@ -655,12 +694,14 @@ impl World {
             self.program.kinds.iter().map(|k| k.columns.iter().position(|c| c.0 == "area of").expect("always there")).collect();
         if far.any {
             let mut gone = Vec::new();
+            // Children go when their parent goes.
+            let stuck: HashSet<(KindId, usize)> = berries.sticks().filter_map(|s| Some((s[0].kind(), berries.row(s[0])?))).collect();
             for (kind, tag) in self.kinds.iter().zip(&tags) {
                 let table = berries.table(*kind);
                 for row in 0..table.len() {
                     let place = Vec2::new(table.column(X)[row], table.column(Y)[row]);
                     // What walked over to the camera stays.
-                    if !far.keeps(table.column(*tag)[row] as u32, place) {
+                    if !far.keeps(table.column(*tag)[row] as u32, place) && !stuck.contains(&(*kind, row)) {
                         gone.push((*kind, row));
                     }
                 }
@@ -689,19 +730,43 @@ impl World {
         self.ctx.host.random = random;
     }
 
+    /// Everything that sticks to another berry moves with it, and goes when that one goes.
+    fn take_children(&mut self, berries: &mut Berries) {
+        if self.program.ties.is_empty() {
+            return;
+        }
+        loop {
+            let gone = berries.follow();
+            if gone.is_empty() {
+                break;
+            }
+            for child in gone {
+                if let Some(row) = berries.row(child) {
+                    self.take_away(berries, child.kind(), row, Cause::Parent);
+                }
+            }
+        }
+        tell_children(berries, &self.heirs, &self.has_parent);
+        self.saw(berries, Cause::Parent);
+    }
+
     /// The window can show more than the normal picture. What is fixed to a corner moves out to it.
     fn stay_in_corners(&mut self, berries: &mut Berries) {
         let more = (self.window - Vec2::from(self.program.game.size)) * 0.5;
         for (info, kind) in self.program.kinds.iter().zip(&self.kinds) {
             let Some(corner) = info.corner else { continue };
             let first = info.columns.iter().position(|c| c.0 == "corner x").expect("always there");
+            // What sticks to another berry is taken along by that one.
+            let stuck: Vec<usize> = berries.sticks().filter(|s| s[0].kind() == *kind).filter_map(|s| berries.row(s[0])).collect();
             let table = berries.table_mut(*kind);
             for (i, (side, more)) in corner.into_iter().zip(more.to_array()).enumerate() {
                 let [places, moved] = table.columns_mut([i, first + i]);
-                for (place, moved) in places.iter_mut().zip(moved) {
+                for (row, (place, moved)) in places.iter_mut().zip(moved).enumerate() {
                     let wanted = side * more;
                     if *moved != wanted {
-                        *place += wanted - *moved;
+                        if !stuck.contains(&row) {
+                            *place += wanted - *moved;
+                        }
                         *moved = wanted;
                     }
                 }
@@ -736,6 +801,18 @@ impl World {
 
     /// Takes away everything of the old level and starts another one.
     fn enter(&mut self, berries: &mut Berries, level: usize) {
+        self.take_children(berries);
+        for [child, parent] in berries.sticks().collect::<Vec<_>>() {
+            let column = |kind: KindId| self.places.stays[self.kinds.iter().position(|k| *k == kind).expect("a kind of this world")];
+            let (Some(from), Some(to)) = (column(parent.kind()), column(child.kind())) else { continue };
+            let (Some(row), Some(on)) = (berries.row(child), berries.row(parent)) else { continue };
+            if berries.table(parent.kind()).column(from)[on] != 0.0 {
+                // It comes along into the next level.
+                berries.table_mut(child.kind()).column_mut(to)[row] = 1.0;
+            } else if berries.table(child.kind()).column(to)[row] != 0.0 {
+                berries.unstick(child);
+            }
+        }
         let mut gone = Vec::new();
         for (kind, stays) in self.kinds.iter().zip(&self.places.stays) {
             let table = berries.table(*kind);
@@ -1363,6 +1440,8 @@ impl World {
                 }
             }
             self.knots.tie(berries, &self.program, &self.kinds, &mut host.ties);
+            // Their start already knows the parent.
+            tell_children(berries, &self.heirs, &self.has_parent);
             host.made_values.clear();
             for (map, x, y) in host.maps.drain(..) {
                 for group in &self.program.maps[map].groups {
@@ -2413,6 +2492,65 @@ mod tests {
         let angle = t.values("Crate", "angle")[0];
         assert!((angle.rem_euclid(90.0) - 20.0).abs() < 1.0, "it lies flat on the slope, not at {angle}");
         assert!(t.values("Crate", "spin")[0].abs() < 5.0);
+    }
+
+    fn near(t: &Test, kind: &str, x: f32, y: f32) -> bool {
+        (t.values(kind, "x")[0] - x).abs() < 0.01 && (t.values(kind, "y")[0] - y).abs() < 0.01
+    }
+
+    #[test]
+    fn children_move_turn_and_grow_with_their_parent() {
+        let mut t = Test::new(
+            "game\n  start\n    make Ship at 100, 0\n      make Gun at 20, 0\n        angle = 10\n        make Light at 5, 0\n\
+             berry Ship\n  size 9\n  every 1 seconds\n    x += 50\n    angle = 90\n    scale = 2\n  every 3 seconds\n    remove me\n\
+             berry Gun\n  size 5\n  first = 0\n  start\n    first = x\nberry Light\n  size 3\n  seen = 0\n  every frame\n    seen = parent.first\n",
+        );
+        t.step(0.5);
+        assert!(near(&t, "Gun", 120.0, 0.0) && t.values("Gun", "first") == [120.0], "its start already knows where it is");
+        t.step(0.6);
+        assert!(near(&t, "Gun", 150.0, 40.0), "{:?}", (t.values("Gun", "x"), t.values("Gun", "y")));
+        assert_eq!((t.values("Gun", "angle"), t.values("Gun", "scale"), t.values("Light", "scale")), (vec![100.0], vec![2.0], vec![2.0]));
+        assert_eq!(t.values("Light", "seen"), [120.0]);
+        t.step(2.0);
+        assert!(["Ship", "Gun", "Light"].iter().all(|k| t.values(k, "x").is_empty()));
+    }
+
+    #[test]
+    fn things_are_carried_and_thrown() {
+        let mut t = Test::new(
+            "game\n  start\n    make Hero at 0, 0\n    make Crate at 12, 0\n\
+             berry Hero\n  size 20\n  age = 0\n  every frame\n    x += 60 * dt\n    age += dt\n\
+             berry Crate\n  picture square\n  size 10\n  physics\n  held = 0\n  touch Hero\n    if other.age < 1\n      stick to other\n\
+             \x20 every frame\n    held = 0\n    if parent\n      held = 1\n      if parent.age > 1\n        unstick\n",
+        );
+        seconds(&mut t, 0.9);
+        assert_eq!((t.values("Crate", "held")[0], t.values("Crate", "ground")[0]), (1.0, 0.0));
+        let (hero, crate_) = (t.values("Hero", "x")[0], [t.values("Crate", "x")[0], t.values("Crate", "y")[0]]);
+        assert!((crate_[0] - hero - 11.0).abs() < 1.5 && crate_[1] > -1.0, "it does not fall: {crate_:?} {hero}");
+        seconds(&mut t, 0.5);
+        assert!((t.values("Crate", "vx")[0] - 60.0).abs() < 3.0, "it flies on: {:?}", t.values("Crate", "vx"));
+        assert!(t.values("Crate", "y")[0] < -5.0 && t.values("Crate", "held") == [0.0], "and it falls");
+    }
+
+    #[test]
+    fn children_stay_with_their_parent_in_other_levels() {
+        let mut t = Test::new(
+            "game\n  start\n    make Hero at 0, 0\n    make Ghost at 50, 0\n  every 1 seconds\n    next level\nlevel A\n  make Sword at 5, 0\n    stick to Hero\n  make Boat at 50, 0\n\
+             level B\n  make Boat at 9, 9\nberry Hero\nberry Sword\nberry Boat\nberry Ghost\n  every frame\n    if Boat.x > 40\n      stick to Boat\n",
+        );
+        seconds(&mut t, 1.2);
+        assert_eq!((t.values("Boat", "x"), t.values("Sword", "x"), t.values("Ghost", "x")), (vec![9.0], vec![5.0], vec![50.0]));
+    }
+
+    #[test]
+    fn saving_a_change_keeps_children() {
+        let text = "game\n  start\n    make A at 5, 0\n      make B at 5, 0\nberry A\n  every frame\n    x += 1\nberry B\n";
+        let mut t = Test::new(text);
+        t.step(0.1);
+        let program = Program::new(&[text.replace("x += 1", "x += 10")]).unwrap();
+        t.world.replace(program, &mut t.berries, &Default::default(), true);
+        t.step(0.1);
+        assert!(near(&t, "B", 21.0, 0.0), "{:?}", t.values("B", "x"));
     }
 
     #[test]

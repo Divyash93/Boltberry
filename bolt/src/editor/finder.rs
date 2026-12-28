@@ -342,6 +342,7 @@ impl Editor {
             (Sign::Turn, "Turn", "E", "rotate rotation angle tool gizmo", Box::new(|e, _| e.take_tool(Tool::Turn))),
             (Sign::Size, "Scale", "R", "change the size bigger smaller wider stretch tool gizmo", Box::new(|e, _| e.take_tool(Tool::Size))),
             (Sign::Slant, "Shear", "Y", "slant skew lean tool gizmo", Box::new(|e, _| e.take_tool(Tool::Slant))),
+            (Sign::Chain, "Stick to another berry", "", "parent child attach hang follow hold carry", Box::new(|e, _| e.pick_parent())),
             (Sign::Move, "Transform", "", "position place rotation scale shear skew size", Box::new(|e, _| e.jump_to("Transform", "Transform", false))),
             (Sign::Folder, "New group in the list", "", "folder sort organize berries outliner", Box::new(|e, _| e.group_of_chosen())),
             (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap tiled tmx", Box::new(|e, _| {
@@ -493,6 +494,13 @@ impl Editor {
             }
             all.push(None);
             if let About::Placed = about {
+                all.push(Some((Sign::Chain, "Stick to...".into(), "", Box::new(|e, _| {
+                    e.picking = false;
+                    e.pick_parent();
+                }))));
+                if self.selected.iter().any(|i| self.shown[*i].parent.is_some()) {
+                    all.push(Some((Sign::Cross, "Let it go".into(), "", Box::new(|e, g| e.stick_chosen(g, None)))));
+                }
                 all.push(Some((Sign::Copy, "Copy".into(), "Ctrl+D", Box::new(|e, g| e.copy_selected(g)))));
                 all.push(Some((Sign::Trash, "Remove".into(), "Del", Box::new(|e, g| e.remove_selected(g)))));
             } else {

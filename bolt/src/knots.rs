@@ -77,13 +77,15 @@ impl Knots {
     }
 
     pub fn tie(&mut self, berries: &mut Berries, program: &Program, kinds: &[KindId], wishes: &mut Vec<Wish>) {
+        let children: Vec<usize> = wishes.iter().filter(|w| matches!(program.ties[w.tie].how, Tying::Child(_))).map(|w| w.made).collect();
         for wish in wishes.drain(..) {
             let tie = &program.ties[wish.tie];
+            let sticks = matches!(tie.how, Tying::Stick | Tying::Child(_));
             let me = tie.me.and_then(|k| berries.name(kinds[k], wish.row));
             let other = tie.other.and_then(|k| berries.name(kinds[k], wish.other_row));
             let Some(to) = &tie.to else {
                 if let Some(berry) = if tie.me.is_some() { me } else { other } {
-                    berries.untie(berry);
+                    if sticks { berries.unstick(berry) } else { berries.untie(berry) }
                 }
                 continue;
             };
@@ -92,17 +94,22 @@ impl Knots {
             let to = match to {
                 To::Me => me,
                 To::Other => other,
-                To::Last => wish.made.checked_sub(1).and_then(made),
+                To::Last => (0..wish.made).rev().find(|i| !children.contains(i)).and_then(made),
+                To::Back(n) => wish.made.checked_sub(*n).and_then(made),
                 To::Nearest(all) => nearest(berries, who, all.iter().map(|k| kinds[*k])),
             };
             let Some(to) = to else { continue };
+            if sticks {
+                berries.stick(who, to, tie.how != Tying::Stick);
+                continue;
+            }
             let given = |n: f32| n.is_finite().then_some(n);
             let [long, strength, x, y] = wish.numbers.map(given);
             let how = match tie.how {
                 Tying::Rope => Tie::Rope,
                 Tying::Rod => Tie::Rod,
                 Tying::Spring => Tie::Spring(strength.unwrap_or(1.0)),
-                Tying::Hinge => Tie::Hinge,
+                Tying::Hinge | Tying::Stick | Tying::Child(_) => Tie::Hinge,
             };
             let mut at = x.zip(y).map(|(x, y)| Vec2::new(x, y));
             if how == Tie::Hinge && at.is_none() {
@@ -110,7 +117,7 @@ impl Knots {
             }
             berries.tie(who, to, how, long, at);
         }
-        if let Some(last) = self.made.last().copied() {
+        if let Some(last) = (0..self.made.len()).rev().find(|i| !children.contains(i)).map(|i| self.made[i]) {
             self.made.clear();
             self.made.push(last);
         }

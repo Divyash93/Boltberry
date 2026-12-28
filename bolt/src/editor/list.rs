@@ -34,8 +34,13 @@ pub(super) fn fits(name: &str, wanted: &str) -> bool {
 impl Editor {
     /// The first line of a group. A click folds it.
     fn list_head(&mut self, r: Rect, name: &str, count: usize, plus: Option<(Sign, &str)>) -> (bool, bool) {
+        self.list_head_if(r, name, count, plus, true)
+    }
+
+    /// `usual` says if it is open as long as nobody clicked it.
+    fn list_head_if(&mut self, r: Rect, name: &str, count: usize, plus: Option<(Sign, &str)>, usual: bool) -> (bool, bool) {
         let key = format!("list {name}");
-        let open = self.desk.folds.get(&key).copied().unwrap_or(true) || !self.find.is_empty();
+        let open = self.desk.folds.get(&key).copied().unwrap_or(usual) || !self.find.is_empty();
         let over = self.ui.over(r);
         let y = r.middle().y;
         self.ui.sign(if open { Sign::Opened } else { Sign::Folded }, r.at.x + 7.0, y, true, if over { TEXT } else { FAINT });
@@ -179,6 +184,37 @@ impl Editor {
         }
 
         self.carry_into(over_group);
+
+        // What stands in the scene, with children under their parents.
+        let count = self.shown.len();
+        if count > 0 {
+            let r = next(HIGH);
+            // Many of them would only push everything else down.
+            let (open, _) = self.list_head_if(r, "In the scene", count, None, count <= 12);
+            let mut to: Option<Option<usize>> = self.ui.over(r).then_some(None);
+            if open {
+                let has: Vec<bool> = (0..count).map(|i| self.shown.iter().any(|s| s.parent == Some(i))).collect();
+                let mut deep = vec![0; count];
+                let mut shows = vec![true; count];
+                for i in 0..count {
+                    if let Some(p) = self.shown[i].parent {
+                        (deep[i], shows[i]) = (deep[p] + 1, shows[p] && !self.folded.contains(&p));
+                    }
+                    let kind = &kinds[self.shown[i].kind];
+                    if !shows[i] || !fits(&kind.name, &find) {
+                        continue;
+                    }
+                    let r = next(HIGH);
+                    if self.ui.over(r) {
+                        to = Some(Some(i));
+                    }
+                    if r.end().y > list.at.y && r.at.y < list.end().y {
+                        self.scene_row(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), i, deep[i], has[i]);
+                    }
+                }
+            }
+            self.carry_limb(to);
+        }
 
         // Pieces stand under the berries. They can not be placed.
         let pieces: Vec<String> = self.pieces.iter().map(|p| p.name.clone()).filter(|n| fits(n, &find)).collect();
@@ -387,6 +423,87 @@ impl Editor {
             self.desk.save();
         }
         open
+    }
+
+    /// One berry that stands in the scene.
+    fn scene_row(&mut self, row: Rect, i: usize, deep: usize, parent: bool) {
+        let (kind, number) = (self.shown[i].kind, self.shown[..i].iter().filter(|s| s.kind == self.shown[i].kind).count() + 1);
+        let info = &self.program().kinds[kind];
+        let (name, color, text) = (info.name.clone(), info.color, info.text.is_some());
+        let several = self.shown.iter().filter(|s| s.kind == kind).count() > 1;
+        let (over, on, y) = (self.ui.over(row), self.selected.contains(&i), row.middle().y);
+        if on || over {
+            self.ui.round(row, if on { LEMON_DEEP } else { BUTTON }, ROUND);
+        }
+        let x = row.at.x + (deep as f32 * 11.0).min(row.size.x * 0.5);
+        if deep > 0 {
+            self.ui.rect(Rect::new(x - 4.0, row.at.y - 1.0, 1.0, row.size.y * 0.5 + 1.0), LIT);
+            self.ui.rect(Rect::new(x - 4.0, y, 6.0, 1.0), LIT);
+        }
+        let fold = Rect::new(x, row.at.y, 13.0, row.size.y);
+        let folded = self.folded.contains(&i);
+        if parent {
+            self.ui.sign(if folded { Sign::Folded } else { Sign::Opened }, x + 7.0, y, true, if self.ui.over(fold) { TEXT } else { FAINT });
+        }
+        match self.icon(kind) {
+            Some(icon) => self.ui.icon(Rect::new(x + 14.0, y - 6.5, 13.0, 13.0), icon, color),
+            None if text => self.ui.text("Aa", x + 20.0, y, SMALL, color, Align::Center),
+            None => self.ui.sign(Sign::Bones, x + 20.0, y, false, TEXT),
+        }
+        let fits = self.ui.fit(&name, SMALL, row.end().x - x - 52.0);
+        self.ui.text(&fits, x + 32.0, y, SMALL, if on { LEMON } else { TEXT }, Align::Left);
+        if several {
+            self.ui.text(&number.to_string(), row.end().x - 8.0, y, SMALL, FAINT, Align::Right);
+        }
+        if over {
+            self.hint = "Click chooses it. Drag it onto another one: then it sticks to that one. Drag it onto \"In the scene\" and it is free again".into();
+        }
+        if parent && self.ui.take_pressed(fold) {
+            if !self.folded.remove(&i) {
+                self.folded.insert(i);
+            }
+        } else if self.ui.take_pressed(row) {
+            self.ui.leave_field();
+            self.carried_from = self.ui.mouse;
+            let more = self.ui.held.ctrl;
+            self.later(move |e, g| {
+                e.message.clear();
+                e.brush = None;
+                e.painter.on = false;
+                e.page = Page::Scene;
+                if std::mem::take(&mut e.picking) {
+                    return e.stick_chosen(g, Some(i));
+                }
+                let mut all = if more { e.selected.clone() } else { Vec::new() };
+                match all.iter().position(|a| *a == i) {
+                    Some(at) => drop(all.remove(at)),
+                    None => all.push(i),
+                }
+                e.choose(all);
+                e.hold = Hold::Limb(i);
+            });
+        }
+    }
+
+    /// A placed berry that is dragged onto another one in the list sticks to it. The inner None is the head line.
+    fn carry_limb(&mut self, over: Option<Option<usize>>) {
+        let Hold::Limb(i) = self.hold else { return };
+        let far = self.ui.mouse.distance(self.carried_from) > 8.0;
+        let to = over.filter(|to| far && i < self.shown.len() && *to != Some(i) && self.shown[i].parent != *to);
+        if self.ui.down {
+            if let Some(to) = to {
+                let words = to.map_or("On its own".into(), |to| format!("Sticks to {}", self.program().kinds[self.shown[to].kind].name));
+                let at = self.ui.mouse + Vec2::new(14.0, 4.0);
+                let wide = self.ui.width(&words, SMALL) + 12.0;
+                self.ui.framed(Rect::new(at.x, at.y, wide, 17.0), LEMON_DEEP, LEMON_SOFT);
+                self.ui.text(&words, at.x + 6.0, at.y + 8.5, SMALL, TEXT, Align::Left);
+            }
+            return;
+        }
+        self.hold = Hold::Nothing;
+        if let Some(to) = to {
+            self.later(move |e, g| e.stick_chosen(g, to));
+        }
     }
 
     /// A berry that is dragged inside of the list goes into the group under the mouse.

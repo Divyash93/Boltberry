@@ -1,7 +1,7 @@
 //! The scene: the placed berries, and moving them with mouse and keys.
 
 use super::*;
-use boltberry::Stretch;
+use boltberry::{Spot, Stretch};
 use boltberry_script::{Body, KindInfo, Placed, STRETCH};
 
 /// A placed berry as it is shown.
@@ -15,6 +15,9 @@ pub struct Shown {
     /// How big, wide, high and slanted it is, and where its kind has columns for that.
     pub stretch: [f32; 4],
     stretches: Option<usize>,
+    /// The one that it sticks to, and where that one sees it. Without a parent that is its place in the world.
+    pub parent: Option<usize>,
+    pub local: Spot,
 }
 
 impl Shown {
@@ -35,16 +38,32 @@ impl Shown {
 
     /// How big it is sideways and up, both together.
     pub fn scale(&self) -> [f32; 2] {
-        let [all, wide, high, _] = self.stretch;
-        [all * wide, all * high]
+        both(self.stretch)
     }
+
+    /// Where it is in the world.
+    pub fn spot(&self) -> Spot {
+        Spot { at: self.place(), angle: self.values[ANGLE], stretch: self.stretch }
+    }
+
+    fn put_spot(&mut self, new: Spot) {
+        self.put(new.at);
+        self.values[ANGLE] = new.angle;
+        self.put_stretch(new.stretch);
+    }
+}
+
+/// How big something is sideways and up.
+pub fn both([all, wide, high, _]: [f32; 4]) -> [f32; 2] {
+    [all * wide, all * high]
 }
 
 /// `before` are the ones that are drawn first, behind these.
 pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Shown> {
     let mut rows = vec![0; program.kinds.len()];
     before.iter().for_each(|b| rows[b.kind] += 1);
-    let one = |p: &Placed| {
+    let mut all: Vec<Shown> = Vec::with_capacity(placed.len());
+    let mut one = |p: &Placed, all: &[Shown]| {
         let kind = program.kinds.iter().position(|k| k.name == p.kind)?;
         let columns = &program.kinds[kind].columns;
         let mut values: Vec<f32> = columns.iter().map(|c| c.1).collect();
@@ -61,10 +80,19 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
         rows[kind] += 1;
         let stretches = program.kinds[kind].stretch();
         let stretch = std::array::from_fn(|i| stretches.map_or(STRETCH[i].1, |first| values[first + i]));
-        Some(Shown { kind, row: rows[kind] - 1, values, stretch, stretches })
+        let local = Spot { at: Vec2::new(values[X], values[Y]), angle: values[ANGLE], stretch };
+        let mut new = Shown { kind, row: rows[kind] - 1, values, stretch, stretches, parent: p.parent, local };
+        if let Some(parent) = p.parent {
+            new.put_spot(local.on(&all[parent].spot()));
+        }
+        Some(new)
     };
-    // A kind that is missing is a mistake. Then all or nothing is shown, so numbers still fit.
-    placed.iter().map(one).collect::<Option<_>>().unwrap_or_default()
+    for p in placed {
+        // A kind that is missing is a mistake. Then all or nothing is shown, so numbers still fit.
+        let Some(new) = one(p, &all) else { return Vec::new() };
+        all.push(new);
+    }
+    all
 }
 
 /// The space a berry takes, for clicking on it and drawing a frame around it.
@@ -191,6 +219,8 @@ pub enum Hold {
     Grip(super::tools::Grip),
     /// Carrying a new berry out of the list.
     New,
+    /// Carrying a placed berry inside of the list, onto the one that it should stick to.
+    Limb(usize),
     /// Choosing with a box that starts here in the world.
     Box(Vec2),
     /// Painting tiles.
@@ -252,7 +282,7 @@ impl Editor {
     }
 
     /// Chooses these berries, and shows them on the right side.
-    fn choose(&mut self, mut all: Vec<usize>) {
+    pub(super) fn choose(&mut self, mut all: Vec<usize>) {
         all.sort();
         all.dedup();
         if let Some(i) = all.last() {
@@ -273,10 +303,76 @@ impl Editor {
         }
     }
 
+    /// What is chosen, without the children of others that are chosen. Those come along anyway.
+    pub(super) fn tops(&self) -> Vec<usize> {
+        if self.scene.placed.len() == self.shown.len() { self.scene.tops(&self.selected) } else { Vec::new() }
+    }
+
+    /// While chosen berries are moved: works out where their parents see them, and takes their children along.
+    pub(super) fn show_children(&mut self) {
+        for i in self.tops() {
+            let now = self.shown[i].spot();
+            let parent = self.shown[i].parent.map(|p| self.shown[p].spot());
+            self.shown[i].local = parent.map_or(Some(now), |p| now.seen_from(&p)).unwrap_or(now);
+        }
+        // Parents stand before their children.
+        let mut moved: Vec<bool> = (0..self.shown.len()).map(|_| false).collect();
+        self.selected.iter().for_each(|i| moved[*i] = true);
+        for i in 0..self.shown.len() {
+            if let Some(p) = self.shown[i].parent.filter(|p| moved[*p]) {
+                moved[i] = true;
+                let new = self.shown[i].local.on(&self.shown[p].spot());
+                self.shown[i].put_spot(new);
+            }
+        }
+    }
+
+    /// The chosen berries stick to this one from now on, or to none. They stay where they are.
+    pub(super) fn stick_chosen(&mut self, engine: &mut Engine, parent: Option<usize>) {
+        let name = |e: &Self, i: usize| e.program().kinds[e.shown[i].kind].name.clone();
+        let circle = |i: usize| parent.is_some_and(|p| self.scene.belongs_to(p, i));
+        let mut all: Vec<usize> = self.tops().into_iter().filter(|i| self.shown[*i].parent != parent && !circle(*i)).collect();
+        if all.is_empty() {
+            self.message = if parent.is_some() { "That does not work: nothing can stick to itself or to its own child" } else { "It sticks to nothing" }.into();
+            return;
+        }
+        let seat = parent.map_or(Spot::default(), |p| self.shown[p].spot());
+        let who = if let [i] = all[..] { name(self, i) } else { format!("{} berries", all.len()) };
+        let message = parent.map_or(format!("{who} goes its own way now"), |p| format!("{who} sticks to {} now, and goes everywhere with it", name(self, p)));
+        all.sort();
+        let news: Vec<(usize, Option<Spot>)> = all.iter().map(|i| (*i, self.shown[*i].spot().seen_from(&seat))).collect();
+        let Some(news) = news.into_iter().map(|(i, s)| Some((i, s?))).collect::<Option<Vec<_>>>() else {
+            self.message = "Its parent has no size, so nothing can stick to it".into();
+            return;
+        };
+        let usual: Vec<[f32; 4]> = all.iter().map(|i| self.usual_stretch(*i)).collect();
+        let grows = |i: usize| self.program().kinds[self.shown[i].kind].stretch().is_some();
+        let first = news.iter().any(|(i, s)| s.stretch != self.shown[*i].local.stretch) || parent.is_some_and(|p| grows(p) && all.iter().any(|i| !grows(*i)));
+        let own: Vec<Placed> = all.iter().map(|i| self.scene.placed[*i].clone()).collect();
+        let mut chosen = all.clone();
+        let done = self.apply(engine, "", &message, first, |d| {
+            let mut parent = parent;
+            for (n, (_, spot)) in news.iter().enumerate() {
+                let numbers = d.hang(chosen[n], spot, parent)?;
+                parent = parent.map(|p| numbers[p]);
+                chosen.iter_mut().for_each(|c| *c = numbers[*c]);
+                for (name, to) in panel::transform::lines_for(&own[n], usual[n], spot) {
+                    d.own_value(chosen[n], name, to)?;
+                }
+            }
+            Ok(())
+        });
+        if done {
+            self.choose(chosen);
+        }
+        self.refresh();
+    }
+
     /// Writes down where all chosen berries are shown now.
     fn write_places(&mut self, engine: &mut Engine, group: &str) {
-        let place = |i: &usize| (*i, self.shown[*i].values[X], self.shown[*i].values[Y]);
-        let all: Vec<_> = self.selected.iter().map(place).collect();
+        self.show_children();
+        let place = |i: &usize| (*i, self.shown[*i].local.at.x, self.shown[*i].local.at.y);
+        let all: Vec<_> = self.tops().iter().map(place).collect();
         let message = match all[..] {
             [(i, x, y)] => {
                 let name = &self.program().kinds[self.shown[i].kind].name;
@@ -290,11 +386,14 @@ impl Editor {
     }
 
     pub fn copy_selected(&mut self, engine: &mut Engine) {
-        let place = |i: &usize| (*i, self.shown[*i].values[X] + 20.0, self.shown[*i].values[Y] - 20.0);
-        let all: Vec<_> = self.selected.iter().map(place).collect();
-        let Some(last) = self.selected.last().copied() else { return };
-        if self.apply(engine, "", "Copied", false, |d| d.copy(&all)) {
-            self.choose((last + 1..=last + all.len()).collect());
+        let place = |i: &usize| (*i, self.shown[*i].local.at.x + 20.0, self.shown[*i].local.at.y - 20.0);
+        let all: Vec<_> = self.tops().iter().map(place).collect();
+        if all.is_empty() {
+            return;
+        }
+        let mut new = Vec::new();
+        if self.apply(engine, "", "Copied", false, |d| d.copy(&all).map(|numbers| new = numbers)) {
+            self.choose(new);
         }
     }
 
@@ -354,7 +453,13 @@ impl Editor {
         if self.ui.press.is_some() && inside && self.broken.is_none() {
             self.ui.leave_field();
             self.message.clear();
-            if let Some(name) = self.brush.clone() {
+            if self.picking {
+                self.picking = false;
+                match self.find(point, 4.0 * s / eye.zoom) {
+                    Some(i) => self.stick_chosen(engine, Some(i)),
+                    None => self.message = "There is no berry here. Nothing changed".into(),
+                }
+            } else if let Some(name) = self.brush.clone() {
                 self.place_new(engine, &name, tidy(point));
             } else if !self.take_handle(point) {
                 let found = self.find(point, 4.0 * s / eye.zoom);
@@ -392,10 +497,11 @@ impl Editor {
                 let to = tidy(point + grip);
                 let to = Vec2::new(if only.x == 0.0 { start.x } else { to.x }, if only.y == 0.0 { start.y } else { to.y });
                 let by = to - self.shown[main].place();
-                for i in &self.selected {
-                    let place = self.shown[*i].place() + by;
-                    self.shown[*i].put(place);
+                for i in self.tops() {
+                    let place = self.shown[i].place() + by;
+                    self.shown[i].put(place);
                 }
+                self.show_children();
             }
         }
         if !self.ui.down {
@@ -438,7 +544,10 @@ impl Editor {
 
     fn use_scene_keys(&mut self, engine: &mut Engine) {
         if engine.key_pressed(Key::Escape) {
-            if self.hold.moves() {
+            if self.picking {
+                self.picking = false;
+                self.message.clear();
+            } else if self.hold.moves() {
                 self.refresh();
             } else if self.painter.on {
                 self.show_painter(false);
@@ -474,9 +583,9 @@ impl Editor {
             }
         }
         if step != Vec2::ZERO && !self.selected.is_empty() {
-            for i in &self.selected {
-                let place = self.shown[*i].place() + step;
-                self.shown[*i].put(place);
+            for i in self.tops() {
+                let place = self.shown[i].place() + step;
+                self.shown[i].put(place);
             }
             self.write_places(engine, "arrow keys");
         }
@@ -707,5 +816,24 @@ mod tests {
         let area = Area { shear: 1.0, ..Area::flat(Vec2::ZERO, Vec2::new(10.0, 50.0)) };
         assert!(area.has(Vec2::new(40.0, 40.0), 0.0) && area.has(Vec2::new(-40.0, -40.0), 0.0) && !area.has(Vec2::new(0.0, 40.0), 0.0));
         assert!(area.inside(area.outside(Vec2::new(3.0, 7.0))).distance(Vec2::new(3.0, 7.0)) < 1e-4);
+    }
+
+    #[test]
+    fn children_are_shown_where_their_parent_takes_them() {
+        let text = "game\n  start\n    make Ship at 100, 50\n      angle = 90\n      scale = 2\n      make Gun at 10, 0\n        angle = 5\n        make Light at 0, 3\n\nberry Ship\n  size 40\n\nberry Gun\n  size 10\n\nberry Light\n  size 5\n";
+        let program = boltberry_script::Program::new(&[text]).unwrap();
+        let start = boltberry_script::Scene::read(text).unwrap().unwrap();
+        let all = shown(&start.placed, &program, &[]);
+        assert_eq!(all.iter().map(|s| s.parent).collect::<Vec<_>>(), [None, Some(0), Some(1)]);
+        // 10 to its right, with everything turned to the left and twice as big.
+        let gun = &all[1];
+        assert!(gun.place().distance(Vec2::new(100.0, 70.0)) < 0.01, "{}", gun.place());
+        assert!((gun.values[ANGLE] - 95.0).abs() < 0.01 && gun.scale().iter().all(|s| (s - 2.0).abs() < 0.001));
+        assert_eq!(gun.local.at, Vec2::new(10.0, 0.0));
+        // What is written into the script again is what stood there.
+        for s in &all[1..] {
+            let back = s.spot().seen_from(&all[s.parent.unwrap()].spot()).unwrap();
+            assert!(back.at.distance(s.local.at) < 0.001 && (back.angle - s.local.angle).abs() < 0.001);
+        }
     }
 }

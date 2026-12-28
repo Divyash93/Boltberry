@@ -19,14 +19,23 @@ const TOOLS: [(Tool, Sign, char, &str); 5] = [
     (Tool::Move, Sign::Move, 'w', "Move (W): drag the red arrow to move sideways, the green one to move up and down"),
     (Tool::Turn, Sign::Turn, 'e', "Turn (E): drag the ring. Shift turns in steps of 15 degrees"),
     (Tool::Size, Sign::Size, 'r', "Scale (R): drag a corner for both sides, red for wider, green for higher. Shift goes in steps"),
-    (Tool::Slant, Sign::Slant, 'y', "Shear (Y): drag the top or the bottom edge, so it leans. Shift goes in steps of 15 degrees"),
+    (Tool::Slant, Sign::Slant, 'y', "Shear (Y): drag the red arrows over or under it, so it leans. Shift goes in steps of 15 degrees"),
 ];
 
 /// How long the arrows are, and from how far away the mouse finds a handle. In points.
-const ARROW: f32 = 48.0;
-const NEAR: f32 = 8.0;
+const ARROW: f32 = 66.0;
+const NEAR: f32 = 10.0;
+/// How thick the lines of the handles are, and how far the arrows for shear stand away from the berry.
+const THICK: f32 = 3.5;
+const AWAY: f32 = 20.0;
 /// The colour of turning. Sideways is red and up is green, like the axes.
-const AROUND: Color = [96, 156, 246, 255];
+const AROUND: Color = [64, 156, 255, 255];
+/// Brighter than the axes, so that they stand out on every picture.
+const RED: Color = [255, 64, 76, 255];
+const GREEN: Color = [54, 220, 92, 255];
+/// Around every handle: first white, then dark. So it stands out on every colour.
+const EDGE: Color = [12, 13, 15, 255];
+const RIM: Color = [255, 255, 255, 255];
 const CORNERS: [Vec2; 4] = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
 
 /// A handle that the mouse holds.
@@ -222,6 +231,18 @@ impl Editor {
         self.on_window(area.outside(half * p))
     }
 
+    /// Both ends of the arrows for shear. They stand outside, so nothing of the berry is under them.
+    fn slant_line(&self, i: usize, side: f32) -> [Vec2; 2] {
+        let [a, b] = [-1.0, 1.0].map(|x| self.on_berry(i, Vec2::new(x, side)));
+        let way = (b - a).normalize_or_zero();
+        let mut out = way.perp();
+        if out.dot((a + b) * 0.5 - self.on_window(self.area(i).middle)) < 0.0 {
+            out = -out;
+        }
+        let (middle, half) = ((a + b) * 0.5 + out * AWAY, (a.distance(b) * 0.5).clamp(34.0, 60.0));
+        [middle - way * half, middle + way * half]
+    }
+
     fn handle_under(&self, mouse: Vec2) -> Option<Handle> {
         let i = *self.selected.last()?;
         let middle = self.on_window(self.area(i).middle);
@@ -237,7 +258,7 @@ impl Editor {
             Tool::Size if near(Vec2::X) || near(-Vec2::X) => Some(Handle::Side(Vec2::X)),
             Tool::Size if near(Vec2::Y) || near(-Vec2::Y) => Some(Handle::Side(Vec2::Y)),
             Tool::Slant => [1.0, -1.0].into_iter().find(|side| {
-                let [a, b] = [-0.5, 0.5].map(|x| self.on_berry(i, Vec2::new(x, *side)));
+                let [a, b] = self.slant_line(i, *side);
                 let on = ((mouse - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
                 a.lerp(b, on).distance(mouse) < NEAR
             }).map(Handle::Edge),
@@ -251,12 +272,12 @@ impl Editor {
         let i = *self.selected.last().unwrap();
         let start = self.shown[i].place();
         let area = self.area(i);
-        let all = || self.selected.iter().map(|i| (*i, self.shown[*i].stretch)).collect();
+        let all = || self.tops().iter().map(|i| (*i, self.shown[*i].stretch)).collect();
         self.hold = match handle {
             Handle::Arrow(only) => Hold::Berries { main: i, grip: start - point, from: self.ui.mouse, start, moved: false, only },
             Handle::Ring => {
                 let middle = area.middle;
-                let angles = self.selected.iter().map(|i| (*i, self.shown[*i].values[ANGLE])).collect();
+                let angles = self.tops().iter().map(|i| (*i, self.shown[*i].values[ANGLE])).collect();
                 Hold::Grip(Grip::Turn { middle, from: (point - middle).to_angle().to_degrees(), angles })
             }
             Handle::Side(way) => {
@@ -319,6 +340,9 @@ impl Editor {
             }
         }
         self.hold = hold;
+        if matches!(self.hold, Hold::Grip(_)) {
+            self.show_children();
+        }
     }
 
     /// Writes down what a handle did when it is let go.
@@ -328,6 +352,15 @@ impl Editor {
                 let new: Vec<(usize, f32, f32)> = angles.iter().filter_map(|(i, first)| Some((*i, *first, self.shown.get(*i)?.values[ANGLE]))).collect();
                 if new.iter().all(|(_, a, b)| a == b) {
                     return;
+                }
+                // What the script says is seen from the parent.
+                let new: Vec<_> = new.iter().map(|(i, a, _)| (*i, *a, panel::transform::tidy(self.shown[*i].local.angle))).collect();
+                if new.iter().any(|(i, ..)| self.shown[*i].parent.is_some()) {
+                    // A flat parent also changes how they lean.
+                    let all: Vec<_> = new.iter().map(|(i, ..)| (*i, self.shown[*i].local.stretch)).collect();
+                    let angles: Vec<_> = new.iter().map(|(i, _, angle)| (*i, *angle)).collect();
+                    let message = if let [(_, angle)] = angles[..] { format!("angle = {}", number_text(angle)) } else { format!("Turned {} berries", new.len()) };
+                    return self.write_stretch(engine, "", &message, &all, &angles);
                 }
                 let message = match new[..] {
                     [(.., angle)] => format!("angle = {}", number_text(angle)),
@@ -341,6 +374,12 @@ impl Editor {
                 if new == *all {
                     return;
                 }
+                let new: Vec<_> = new.iter().map(|(i, _)| (*i, self.shown[*i].local.stretch)).collect();
+                let turned = |i: &usize| self.shown[*i].parent.is_some() && {
+                    let now = self.scene.placed[*i].values.iter().find(|v| v.0 == "angle").map_or(0.0, |v| v.1);
+                    (now - self.shown[*i].local.angle).abs() > 0.02
+                };
+                let angles: Vec<(usize, f32)> = new.iter().map(|n| n.0).filter(turned).map(|i| (i, self.shown[i].local.angle)).collect();
                 let message = match (&new[..], &grip) {
                     ([(_, [.., shear])], Grip::Slant { .. }) => format!("shear = {}", number_text(*shear)),
                     ([(_, [all, wide, high, _])], _) if wide == high => format!("scale = {}", number_text(all * wide)),
@@ -348,26 +387,39 @@ impl Editor {
                     (_, Grip::Slant { .. }) => format!("{} berries lean", new.len()),
                     _ => format!("Changed how big {} berries are", new.len()),
                 };
-                self.write_stretch(engine, "", &message, &new);
+                self.write_stretch(engine, "", &message, &new, &angles);
             }
         }
     }
 
     /// A line with a full head at its end.
     fn arrow(&mut self, from: Vec2, end: Vec2, color: Color) {
-        const LONG: usize = 10;
+        const LONG: f32 = 15.0;
         let way = (end - from).normalize_or_zero();
-        self.ui.line(from, end - way * LONG as f32, 2.0, color);
-        for n in 0..LONG {
-            let (at, side) = (end - way * (n as f32 + 0.5), way.perp() * (n as f32 + 1.0) * 0.45);
-            self.ui.line(at - side, at + side, 1.5, color);
+        for (more, color) in [(2.5, EDGE), (1.25, RIM), (0.0, color)] {
+            self.ui.line(from - way * more, end - way * LONG, THICK + more * 2.0, color);
+            let (tip, long) = (end + way * more * 1.6, LONG + more * 2.6);
+            for n in 1..=long as usize {
+                let far = n as f32;
+                let side = way.perp() * far * 0.48;
+                self.ui.line(tip - way * far - side, tip - way * far + side, 2.0, color);
+            }
+        }
+    }
+
+    /// A line of a handle, with a dark edge.
+    fn bold(&mut self, a: Vec2, b: Vec2, thick: f32, color: Color) {
+        let way = (b - a).normalize_or_zero();
+        for (more, color) in [(2.0, EDGE), (1.0, RIM), (0.0, color)] {
+            self.ui.line(a - way * more, b + way * more, thick + more * 2.0, color);
         }
     }
 
     /// A small square to hold, with a dark line around it.
     fn knob(&mut self, at: Vec2, color: Color) {
-        self.ui.round(Rect { at: at - 5.0, size: Vec2::splat(10.0) }, INK, 2.5);
-        self.ui.round(Rect { at: at - 4.0, size: Vec2::splat(8.0) }, color, 1.5);
+        self.ui.round(Rect { at: at - 8.5, size: Vec2::splat(17.0) }, EDGE, 4.0);
+        self.ui.round(Rect { at: at - 7.25, size: Vec2::splat(14.5) }, RIM, 3.0);
+        self.ui.round(Rect { at: at - 5.75, size: Vec2::splat(11.5) }, color, 2.0);
     }
 
     /// What a handle does, in numbers over the berry.
@@ -378,9 +430,27 @@ impl Editor {
         self.ui.text(text, r.middle().x, r.middle().y, SMALL, TEXT, Align::Center);
     }
 
+    /// Thin lines to the parent of a berry and to its children.
+    fn draw_family(&mut self, i: usize) {
+        if self.painter.on || self.broken.is_some() {
+            return;
+        }
+        let up = self.shown[i].parent.map(|p| (i, p));
+        let down = (0..self.shown.len()).filter(|c| self.shown[*c].parent == Some(i)).map(|c| (c, i));
+        let ends: Vec<[Vec2; 2]> = up.into_iter().chain(down).map(|(a, b)| [a, b].map(|n| self.on_window(self.area(n).middle))).collect();
+        self.ui.only_in(self.work_area());
+        for [child, parent] in ends {
+            self.ui.line(child, parent, 4.0, EDGE);
+            self.ui.line(child, parent, 2.0, LEMON);
+            self.ui.round(Rect { at: child - 3.0, size: Vec2::splat(6.0) }, LEMON, 3.0);
+        }
+        self.ui.free();
+    }
+
     /// The handles of the tool, over the berry that was chosen last.
     pub(super) fn draw_handles(&mut self) {
         let Some(i) = self.selected.last().copied().filter(|i| *i < self.shown.len()) else { return };
+        self.draw_family(i);
         if self.painter.on || self.broken.is_some() || self.tool == Tool::Choose {
             return;
         }
@@ -393,15 +463,15 @@ impl Editor {
             Tool::Move => {
                 let held = if let Hold::Berries { only, .. } = self.hold { Some(only) } else { None };
                 let lit = |only: Vec2| over == Some(Handle::Arrow(only)) || held == Some(only);
-                for (way, color) in [(Vec2::X, ruler::ACROSS), (-Vec2::Y, ruler::UPWARDS)] {
-                    self.arrow(middle + way * 7.0, middle + way * (ARROW + 8.0), if lit(way.abs()) { LEMON } else { color });
+                for (way, color) in [(Vec2::X, RED), (-Vec2::Y, GREEN)] {
+                    self.arrow(middle + way * 9.0, middle + way * (ARROW + 8.0), if lit(way.abs()) { LEMON } else { color });
                 }
                 self.knob(middle, if lit(Vec2::ONE) { LEMON } else { TEXT });
                 if let Some(only) = held {
                     let at = self.shown[i].place();
                     if only != Vec2::ONE {
                         // The line that it stays on.
-                        let (way, color) = if only.x != 0.0 { (Vec2::X, ruler::ACROSS) } else { (Vec2::Y, ruler::UPWARDS) };
+                        let (way, color) = if only.x != 0.0 { (Vec2::X, RED) } else { (Vec2::Y, GREEN) };
                         let far = way * area.size.max_element();
                         self.ui.line(middle - far, middle + far, 1.0, [color[0], color[1], color[2], 110]);
                     }
@@ -416,8 +486,12 @@ impl Editor {
                 let held = if let Hold::Grip(Grip::Turn { angles, .. }) = &self.hold { angles.iter().find(|a| a.0 == i).map(|a| a.1) } else { None };
                 let color = if held.is_some() || over.is_some() { LEMON } else { AROUND };
                 let at = |n: usize| middle + Vec2::from_angle(n as f32 / 64.0 * std::f32::consts::TAU) * far;
-                for n in 0..64 {
-                    self.ui.line(at(n), at(n + 1), 2.0, color);
+                for (thick, color) in [(THICK + 5.0, EDGE), (THICK + 2.5, RIM), (THICK, color)] {
+                    for n in 0..64 {
+                        // A bit longer, so that there are no gaps.
+                        let more = (at(n + 1) - at(n)).normalize_or_zero() * 0.6;
+                        self.ui.line(at(n) - more, at(n + 1) + more, thick, color);
+                    }
                 }
                 let angle = self.shown[i].values[ANGLE];
                 // Down is up in the window.
@@ -427,11 +501,11 @@ impl Editor {
                     let by = (angle - first + 180.0).rem_euclid(360.0) - 180.0;
                     let count = (by.abs() * far / 90.0).ceil() as usize;
                     for n in 0..=count {
-                        self.ui.line(middle, on(first + by * n as f32 / count.max(1) as f32), 2.0, [AROUND[0], AROUND[1], AROUND[2], 34]);
+                        self.ui.line(middle, on(first + by * n as f32 / count.max(1) as f32), 2.0, [AROUND[0], AROUND[1], AROUND[2], 60]);
                     }
                     self.ui.line(middle, on(first), 1.0, DIM);
                 }
-                self.ui.line(middle, on(angle), 1.5, color);
+                self.bold(middle, on(angle), 2.5, color);
                 self.knob(on(angle), color);
                 if held.is_some() {
                     self.handle_text(&format!("{}°", number_text(angle)), middle, far + 10.0);
@@ -443,10 +517,10 @@ impl Editor {
             Tool::Size => {
                 let held = if let Hold::Grip(Grip::Size { way, .. }) = &self.hold { Some(*way) } else { None };
                 let lit = |way: Vec2| over == Some(Handle::Side(way)) || held == Some(way);
-                for (way, color) in [(Vec2::X, ruler::ACROSS), (Vec2::Y, ruler::UPWARDS)] {
+                for (way, color) in [(Vec2::X, RED), (Vec2::Y, GREEN)] {
                     let color = if lit(way) { LEMON } else { color };
                     let [a, b] = [-way, way].map(|p| self.on_berry(i, p));
-                    self.ui.line(a, b, 1.5, color);
+                    self.bold(a, b, 2.5, color);
                     self.knob(a, color);
                     self.knob(b, color);
                 }
@@ -470,18 +544,22 @@ impl Editor {
                 let held = matches!(self.hold, Hold::Grip(Grip::Slant { .. }));
                 let corners = CORNERS.map(|c| self.on_berry(i, c));
                 for n in 0..4 {
-                    self.ui.line(corners[n], corners[(n + 1) % 4], 1.0, DIM);
+                    let (a, b) = (corners[n], corners[(n + 1) % 4]);
+                    self.ui.line(a, b, 3.5, EDGE);
+                    self.ui.line(a, b, 1.5, TEXT);
                 }
                 for side in [1.0, -1.0] {
-                    let color = if over == Some(Handle::Edge(side)) || held { LEMON } else { ruler::ACROSS };
-                    let [a, b] = [-0.5, 0.5].map(|x| self.on_berry(i, Vec2::new(x, side)));
-                    let (middle, out) = ((a + b) * 0.5, (b - a).normalize_or_zero() * 22.0);
-                    self.arrow(middle, middle + out, color);
-                    self.arrow(middle, middle - out, color);
+                    let color = if over == Some(Handle::Edge(side)) || held { LEMON } else { RED };
+                    let [a, b] = self.slant_line(i, side);
+                    let middle = (a + b) * 0.5;
+                    self.arrow(middle, b, color);
+                    self.arrow(middle, a, color);
+                    // The dark edge of the second one does not cut the first one.
+                    self.ui.line(a.lerp(b, 0.4), a.lerp(b, 0.6), THICK, color);
                 }
                 if held {
                     let top = corners.iter().map(|c| c.y).fold(f32::MAX, f32::min);
-                    self.handle_text(&format!("{}°", number_text(self.shown[i].stretch[3])), middle, middle.y - top + 14.0);
+                    self.handle_text(&format!("{}°", number_text(self.shown[i].stretch[3])), middle, middle.y - top + AWAY + 16.0);
                 }
                 if over.is_some() || held {
                     self.ui.pointer = pointer_of(self.on_berry(i, Vec2::X) - middle);

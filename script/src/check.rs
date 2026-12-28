@@ -169,14 +169,32 @@ pub struct Checked {
     /// The maps from other programs among them.
     pub shown: Vec<crate::Shown>,
     pub ties: Vec<Tie>,
+    /// Which kind can stick to which one.
+    sticks: Vec<(usize, usize)>,
     /// The kinds that each `ray( )` looks for.
     pub rays: Vec<Vec<usize>>,
     /// Name of every dialog. Its place, counted from 1, is also its first step.
     pub dialogs: Vec<String>,
     tiles: Vec<Tile>,
     pieces: Vec<PieceInfo>,
-    /// The kind whose berries should have a scale or a shear, but it has none.
-    missing: Rc<RefCell<Option<String>>>,
+    /// What a kind should have, but does not have yet.
+    missing: Rc<RefCell<Option<Missing>>>,
+    /// Every `parent.health` in a script: where, whose child, and the name of the value.
+    asked: Vec<(At, usize, String)>,
+}
+
+/// A value that few games need. A kind only gets it when it is used.
+#[derive(Clone, Debug, PartialEq)]
+enum Missing {
+    /// The values of [`STRETCH`].
+    Stretch(String),
+    /// What this kind wants to know about its parent, and true if that is words. Without a name: if it has one.
+    Heir(String, Option<String>, bool),
+}
+
+/// The column for a value of the parent. Nobody can write such a name in a script.
+fn heir_column(name: Option<&str>) -> String {
+    name.map_or("has parent".into(), |name| format!("parent {name}"))
 }
 
 pub struct Code {
@@ -601,7 +619,7 @@ impl Scope<'_> {
             Some(c) => Ok(c),
             None => {
                 if STRETCH.iter().any(|s| s.0 == name) {
-                    self.all.missing.replace(Some(kind.name.clone()));
+                    self.all.missing.replace(Some(Missing::Stretch(kind.name.clone())));
                 }
                 let hint = guess(name, kind.columns.iter().map(|(n, _)| n.as_str()));
                 fail(at, format!("{} has no value called \"{name}\"{hint}", kind.name))
@@ -611,7 +629,7 @@ impl Scope<'_> {
 
     fn unknown<T>(&self, at: At, name: &str) -> Result<T> {
         if let (Some(kind), true) = (self.kind, STRETCH.iter().any(|s| s.0 == name)) {
-            self.all.missing.replace(Some(self.all.kinds[kind].name.clone()));
+            self.all.missing.replace(Some(Missing::Stretch(self.all.kinds[kind].name.clone())));
         }
         if self.list_named(name).is_some() {
             return fail(at, format!("\"{name}\" is a list. Take one of it, like {name}[1], or count({name}) for how many there are"));
@@ -778,6 +796,7 @@ impl Scope<'_> {
                     "height" => Num::Const(self.all.game.size[1]),
                     "paused" => self.hidden("paused now", 0.0),
                     "phone" => self.hidden("phone now", 0.0),
+                    "parent" if self.kind.is_some() => self.heir(at, self.kind.unwrap(), None)?,
                     "language" => self.hidden("language now", 0.0),
                     "talking" => self.hidden("talking now", 0.0),
                     _ if self.all.languages.iter().any(|l| l.0 == *name) => {
@@ -822,6 +841,13 @@ impl Scope<'_> {
                         return fail(at, format!("\"{owner}\" has only: {}", known.join(", ")));
                     }
                     self.hidden(format!("{owner} {name}"), 0.0)
+                }
+                "parent" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    let Some(kind) = self.kind else {
+                        return fail(at, "\"parent\" only works inside a berry. It is the one that the berry sticks to");
+                    };
+                    self.all.asked.push((at, kind, name.clone()));
+                    self.heir(at, kind, Some(name))?
                 }
                 "talk" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
                     const KNOWN: [&str; 5] = ["words", "name", "count", "next", "picked"];
@@ -938,6 +964,47 @@ impl Scope<'_> {
         Ok(Num::Ray(self.all.rays.len() - 1, Box::new(n.try_into().expect("four of them"))))
     }
 
+    /// A value that a berry knows about its parent.
+    fn heir(&self, at: At, kind: usize, name: Option<&str>) -> Result<Num> {
+        let info = &self.all.kinds[kind];
+        if let Some(column) = column_of(info, &heir_column(name)) {
+            return Ok(Num::Me(column));
+        }
+        let text = name.is_some_and(|name| self.all.kinds.iter().any(|k| column_of(k, name).is_some_and(|c| k.texts.contains(&c))));
+        self.all.missing.replace(Some(Missing::Heir(info.name.clone(), name.map(Into::into), text)));
+        fail(at, "I do not know its parent")
+    }
+
+    /// `stick to Player`, or a `make` inside of a `make`.
+    fn stick(&mut self, at: At, knot: &crate::read::Knot) -> Result<Do> {
+        let new = knot.new.as_ref().map(|name| self.kind_named(at, name)).transpose()?;
+        let (to, parents) = match (knot.how, knot.to.as_str()) {
+            (crate::Tying::Child(back), name) => (To::Back(back), vec![self.kind_named(at, name)?]),
+            (_, "me") if new.is_none() => return fail(at, "A berry can not stick to itself. Under touch, write: stick to other"),
+            (_, "me") => match self.kind {
+                Some(me) => (To::Me, vec![me]),
+                None => return fail(at, "\"me\" only works inside a berry. Use the name of a berry, like: stick to Player"),
+            },
+            (_, "other") => (To::Other, vec![self.other(at)?]),
+            (_, "last") => return fail(at, "Put one \"make\" inside of the other one. Then it sticks to it"),
+            (_, name) => {
+                let all = self.kinds_named(at, name)?;
+                (To::Nearest(all.clone()), all)
+            }
+        };
+        let Some(who) = new.or(self.kind) else {
+            return fail(at, "In the game part, write this under a \"make\", so it is clear what sticks");
+        };
+        if self.all.kinds[who].stretch().is_none() && parents.iter().any(|p| self.all.kinds[*p].stretch().is_some()) {
+            // It becomes bigger together with its parent.
+            self.all.missing.replace(Some(Missing::Stretch(self.all.kinds[who].name.clone())));
+            return fail(at, "It has no scale");
+        }
+        self.all.sticks.extend(parents.into_iter().map(|p| (who, p)));
+        self.all.ties.push(Tie { me: self.kind, other: self.other, new, to: Some(to), how: knot.how });
+        Ok(Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; 4]))
+    }
+
     /// `tie to other rope 80`
     fn tie(&mut self, at: At, knot: &crate::read::Knot) -> Result<Do> {
         let new = knot.new.as_ref().map(|name| self.kind_named(at, name)).transpose()?;
@@ -961,7 +1028,7 @@ impl Scope<'_> {
             || match &to {
                 To::Me => self.kind.is_some_and(moves),
                 To::Other => self.other.is_some_and(moves),
-                To::Last => true,
+                To::Last | To::Back(_) => true,
                 To::Nearest(kinds) => kinds.iter().any(|k| moves(*k)),
             };
         if !fine {
@@ -1113,6 +1180,9 @@ impl Scope<'_> {
                 if matches!(owner.as_deref(), Some("stick" | "stick2" | "trigger")) {
                     return fail(at, "The gamepad can not be moved by the game");
                 }
+                if owner.as_deref() == Some("parent") && !self.all.kinds.iter().any(|k| k.name == "parent") {
+                    return fail(at, "A child can read the values of its parent, but not change them");
+                }
                 let old = self.any(at, &old)?;
                 match (self.is_text(&old), op) {
                     (true, Some(Op::Add)) => new = self.joined(old.clone(), new),
@@ -1182,15 +1252,17 @@ impl Scope<'_> {
                 let (x, y) = (self.num(at, &spread.place[0])?, self.num(at, &spread.place[1])?);
                 Do::Map(self.spread(at, spread)?, x, y)
             }
+            What::Tie(knot) if matches!(knot.how, crate::Tying::Stick | crate::Tying::Child(_)) => self.stick(at, knot)?,
             What::Tie(knot) => self.tie(at, knot)?,
-            What::Untie(other) => {
+            What::Untie(other) | What::Unstick(other) => {
+                let (word, how) = if matches!(line.what, What::Untie(_)) { ("untie", crate::Tying::Rope) } else { ("unstick", crate::Tying::Stick) };
                 if *other {
                     self.other(at)?;
                 } else if self.kind.is_none() {
-                    return fail(at, "\"untie\" only works inside a berry");
+                    return fail(at, format!("\"{word}\" only works inside a berry"));
                 }
                 let (me, new) = (if *other { None } else { self.kind }, None);
-                self.all.ties.push(Tie { me, other: self.other, new, to: None, how: crate::Tying::Rope });
+                self.all.ties.push(Tie { me, other: self.other, new, to: None, how });
                 Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; 4])
             }
             What::Remove(who) => match who.as_str() {
@@ -1602,18 +1674,18 @@ pub(crate) fn color(at: At, name: &str, setting: &Setting) -> Result<[u8; 4]> {
 
 pub fn check(parts: &[Part]) -> Result<Checked> {
     // Few games need scale and shear, and then only for a few berries. Those get them.
-    let mut stretched: Vec<String> = Vec::new();
+    let mut added: Vec<Missing> = Vec::new();
     loop {
         let missing = Rc::default();
-        let found = check_with(parts, &stretched, &missing);
+        let found = check_with(parts, &added, &missing);
         match (&found, missing.take()) {
-            (Err(_), Some(name)) if !stretched.contains(&name) => stretched.push(name),
+            (Err(_), Some(one)) if !added.contains(&one) => added.push(one),
             _ => return found,
         }
     }
 }
 
-fn check_with(parts: &[Part], stretched: &[String], missing: &Rc<RefCell<Option<String>>>) -> Result<Checked> {
+fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Missing>>>) -> Result<Checked> {
     let (parts, together) = together(parts)?;
     let mut all = Checked { pieces: together, missing: missing.clone(), ..Default::default() };
     let mut parts = parts.into_owned();
@@ -2110,7 +2182,7 @@ fn check_with(parts: &[Part], stretched: &[String], missing: &Rc<RefCell<Option<
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
         let given = |name: &str| STRETCH.iter().any(|s| s.0 == name);
-        let stretches = stretched.contains(name) || part.values.iter().any(|v| given(&v.1));
+        let stretches = added.contains(&Missing::Stretch(name.clone())) || part.values.iter().any(|v| given(&v.1));
         if stretches {
             kind.columns.extend(STRETCH.iter().map(|(name, value)| (name.to_string(), *value)));
         }
@@ -2137,6 +2209,17 @@ fn check_with(parts: &[Part], stretched: &[String], missing: &Rc<RefCell<Option<
             }
         }
         debug_assert!(kind.columns.len() >= OWN);
+        for one in added {
+            if let Missing::Heir(kind_name, value, text) = one
+                && kind_name == name
+            {
+                if *text {
+                    kind.texts.push(kind.columns.len());
+                }
+                kind.heirs.push((kind.columns.len(), value.clone()));
+                kind.columns.push((heir_column(value.as_deref()), 0.0));
+            }
+        }
         if !all.levels.is_empty() {
             // 1 for berries that stay when a level ends.
             kind.columns.push(("stays always".into(), 0.0));
@@ -2359,6 +2442,22 @@ fn check_with(parts: &[Part], stretched: &[String], missing: &Rc<RefCell<Option<
         let (changes_me, changes_other) = (Vec::new(), Vec::new());
         all.blocks.push(Block { at, kind: None, happens: Happens::Talk(i + 1), wide: false, changes_me, changes_other, rays, work: work(&lines) });
         all.code.push(Code { lines, locals });
+    }
+    for (at, kind, name) in &all.asked {
+        let me = &all.kinds[*kind];
+        let parents: Vec<&KindInfo> = all.sticks.iter().filter(|s| s.0 == *kind).map(|s| &all.kinds[s.1]).collect();
+        if parents.is_empty() {
+            return fail(*at, format!("{} has no parent. Put its \"make\" inside of another one, or write: stick to Player", me.name));
+        }
+        let words = me.texts.contains(&column_of(me, &heir_column(Some(name))).expect("it was added"));
+        let has = |k: &&&KindInfo| column_of(k, name).is_some();
+        if !parents.iter().any(|k| has(&k)) {
+            let hint = guess(name, parents.iter().flat_map(|k| &k.columns).map(|(n, _)| n.as_str()));
+            return fail(*at, format!("{} has no value called \"{name}\"{hint}", parents[0].name));
+        }
+        if let Some(bad) = parents.iter().find(|k| column_of(k, name).is_some_and(|c| k.texts.contains(&c) != words)) {
+            return fail(*at, format!("\"{name}\" is words in one berry and a number in another one, like in {}", bad.name));
+        }
     }
     Ok(all)
 }

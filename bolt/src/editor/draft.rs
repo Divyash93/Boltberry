@@ -489,8 +489,29 @@ impl Draft {
         self.change_scene(|scene, text| scene.shift(text, all))
     }
 
-    pub fn copy(&mut self, all: &[(usize, f32, f32)]) -> Done {
-        self.change_scene(|scene, text| scene.copy(text, all))
+    /// The answer are the numbers of the new ones.
+    pub fn copy(&mut self, all: &[(usize, f32, f32)]) -> Result<Vec<usize>, String> {
+        let mut new = Vec::new();
+        self.change_scene(|scene, text| {
+            let (text, numbers) = scene.copy(text, all);
+            new = numbers;
+            text
+        })?;
+        Ok(new)
+    }
+
+    /// This berry sticks to another one now, or without one to none. `to` is where that one sees it.
+    /// The answer are the new numbers of all.
+    pub fn hang(&mut self, i: usize, to: &boltberry::Spot, parent: Option<usize>) -> Result<Vec<usize>, String> {
+        let mut new = None;
+        self.change_scene(|scene, text| match scene.hang(text, (i, to.at.x, to.at.y), parent) {
+            Some((text, numbers)) => {
+                new = Some(numbers);
+                text
+            }
+            None => text.into(),
+        })?;
+        new.ok_or("It can not stick to something that sticks to itself".into())
     }
 
     pub fn remove(&mut self, all: &[usize]) -> Done {

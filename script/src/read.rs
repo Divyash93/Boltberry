@@ -96,6 +96,8 @@ pub enum What {
     Tie(Knot),
     /// Cuts everything that this berry is tied with, or with true the other one.
     Untie(bool),
+    /// This berry goes its own way again, or with true the other one.
+    Unstick(bool),
     /// An animation with bones. With true only once.
     Animate(String, bool),
     GoTo(String),
@@ -140,6 +142,11 @@ pub enum Tying {
     Rod,
     Spring,
     Hinge,
+    /// Not a knot: it moves with the other one, its parent.
+    Stick,
+    /// The same for a `make` inside of a `make`. Its values say where the parent sees it. The parent was
+    /// made so many before it.
+    Child(usize),
 }
 
 /// One instruction.
@@ -573,7 +580,6 @@ impl<'a> Rows<'a> {
                 continue;
             }
             let mut inside = Some(inside);
-            let mut ties = Vec::new();
             let what = if let Some(what) = crate::lists::read_line(&mut r)? {
                 what
             } else if let Some((name, place, list)) = crate::lists::read_each(&mut r)? {
@@ -598,38 +604,8 @@ impl<'a> Rows<'a> {
                 }
                 What::Let(name, r.expr()?)
             } else if r.word("make") {
-                let name = r.any_name("the berry to make")?;
-                let mut values = Vec::new();
-                let has_place = r.word("at");
-                if has_place {
-                    let x = r.expr()?;
-                    if !r.sign(",") {
-                        return fail(at, format!("Write the place like this: make {name} at 100, -50"));
-                    }
-                    values.push((at, "x".into(), x));
-                    values.push((at, "y".into(), r.expr()?));
-                }
-                let mut inside = inside.take().unwrap();
-                while let Some((row, deeper)) = inside.next()? {
-                    let mut r = Reader { at: row.at, tokens: &row.tokens };
-                    if starts_tie(&r) {
-                        ties.push(Line { at: row.at, what: read_tie(&mut r, Some(name.clone()))? });
-                        r.end()?;
-                        nothing_inside(&deeper)?;
-                        continue;
-                    }
-                    let value = r.any_name("a value to set, like: x = 5")?;
-                    if !r.sign("=") {
-                        return fail(row.at, format!("Under make, only set values, like: {value} = 5"));
-                    }
-                    if has_place && (value == "x" || value == "y") {
-                        return fail(row.at, "The place is already given after \"at\"");
-                    }
-                    values.push((row.at, value, r.expr()?));
-                    r.end()?;
-                    nothing_inside(&deeper)?;
-                }
-                What::Make(name, values)
+                read_make(&mut r, at, inside.take().unwrap(), &mut lines)?;
+                continue;
             } else if matches!(r.tokens, [Token::Name(a), Token::Number(_), ..] if a == "map") {
                 r.tokens = &r.tokens[1..];
                 read_map(&mut r, inside.take().unwrap())?
@@ -638,6 +614,15 @@ impl<'a> Rows<'a> {
                 read_land(&mut r, file)?
             } else if starts_tie(&r) {
                 read_tie(&mut r, None)?
+            } else if starts_stick(&r) {
+                read_stick(&mut r, None)?
+            } else if matches!(r.tokens, [Token::Name(a)] | [Token::Name(a), Token::Name(_)] if a == "unstick") {
+                r.tokens = &r.tokens[1..];
+                let other = r.word("other");
+                if !other && !r.word("me") && !r.tokens.is_empty() {
+                    return fail(at, "Write: unstick me, or under touch: unstick other");
+                }
+                What::Unstick(other)
             } else if matches!(r.tokens, [Token::Name(a)] | [Token::Name(a), Token::Name(_)] if a == "untie") {
                 r.tokens = &r.tokens[1..];
                 let other = r.word("other");
@@ -748,10 +733,77 @@ impl<'a> Rows<'a> {
                 nothing_inside(&inside)?;
             }
             lines.push(Line { at, what });
-            lines.extend(ties);
         }
         Ok(lines)
     }
+}
+
+/// Reads the rest of `make Coin at 1, 2` with everything inside of it.
+fn read_make(r: &mut Reader, at: At, mut inside: Rows, lines: &mut Vec<Line>) -> Result<()> {
+    let name = r.any_name("the berry to make")?;
+    let mut values = Vec::new();
+    let has_place = r.word("at");
+    if has_place {
+        let x = r.expr()?;
+        if !r.sign(",") {
+            return fail(at, format!("Write the place like this: make {name} at 100, -50"));
+        }
+        values.push((at, "x".into(), x));
+        values.push((at, "y".into(), r.expr()?));
+    }
+    r.end()?;
+    let mut ties = Vec::new();
+    let mut children = Vec::new();
+    while let Some((row, deeper)) = inside.next()? {
+        let mut r = Reader { at: row.at, tokens: &row.tokens };
+        if starts_tie(&r) || starts_stick(&r) {
+            let new = Some(name.clone());
+            let what = if starts_tie(&r) { read_tie(&mut r, new)? } else { read_stick(&mut r, new)? };
+            ties.push(Line { at: row.at, what });
+            r.end()?;
+            nothing_inside(&deeper)?;
+            continue;
+        }
+        if matches!(r.tokens, [Token::Name(a), Token::Name(_), ..] if a == "make") {
+            r.word("make");
+            children.push((row.at, r, deeper));
+            continue;
+        }
+        let value = r.any_name("a value to set, like: x = 5")?;
+        if !r.sign("=") {
+            return fail(row.at, format!("Under make, only set values, like: {value} = 5. Or make something that sticks to it, like: make Hat at 0, 20"));
+        }
+        if has_place && (value == "x" || value == "y") {
+            return fail(row.at, "The place is already given after \"at\"");
+        }
+        values.push((row.at, value, r.expr()?));
+        r.end()?;
+        nothing_inside(&deeper)?;
+    }
+    lines.push(Line { at, what: What::Make(name.clone(), values) });
+    lines.extend(ties);
+    let mine = lines.len();
+    for (at, mut r, deeper) in children {
+        let child = r.tokens.first().and_then(|t| if let Token::Name(n) = t { Some(n.clone()) } else { None });
+        let first = lines.len();
+        read_make(&mut r, at, deeper, lines)?;
+        // How many were made since the parent, with this one.
+        let back = lines[mine..=first].iter().filter(|l| matches!(l.what, What::Make(..))).count();
+        let knot = Knot { new: child, to: name.clone(), how: Tying::Child(back), long: None, strength: None, at: None };
+        lines.insert(first + 1, Line { at, what: What::Tie(knot) });
+    }
+    Ok(())
+}
+
+fn starts_stick(r: &Reader) -> bool {
+    matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "stick" && b == "to")
+}
+
+/// Reads `stick to Player`.
+fn read_stick(r: &mut Reader, new: Option<String>) -> Result<What> {
+    r.tokens = &r.tokens[2..];
+    let to = r.any_name("the berry that takes it along, like: stick to Player")?;
+    Ok(What::Tie(Knot { new, to, how: Tying::Stick, long: None, strength: None, at: None }))
 }
 
 fn starts_tie(r: &Reader) -> bool {

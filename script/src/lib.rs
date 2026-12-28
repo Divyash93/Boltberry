@@ -375,6 +375,9 @@ pub struct KindInfo {
     pub shader: Option<Shading>,
     /// Name and first value of every column, starting with x, y, z and angle.
     pub columns: Vec<(String, f32)>,
+    /// What it wants to know about the berry that it sticks to: its own column, and the name of the value there.
+    /// Without a name it is 1 as long as there is a parent.
+    pub heirs: Vec<(usize, Option<String>)>,
     /// Columns that are words and not numbers. Their value is the number of the words, see [`words_of`].
     pub texts: Vec<usize>,
 }
@@ -465,6 +468,7 @@ impl Default for KindInfo {
             corners: Vec::new(),
             turns: false,
             ignores: Vec::new(),
+            heirs: Vec::new(),
             body: Body::None,
             bounce: 0.0,
             friction: None,
@@ -523,14 +527,14 @@ pub enum Happens {
     Talk(usize),
 }
 
-/// What is tied to what, for each `tie` in a script. The kinds of both berries in its block come first.
+/// What is tied to what or sticks to what, for each `tie` and `stick` in a script. The kinds of both berries in its block come first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tie {
     pub me: Option<usize>,
     pub other: Option<usize>,
     /// The kind of the berry that was just made, if that one is tied and not this one.
     pub new: Option<usize>,
-    /// None for `untie`. That is about `me`, or `other` if there is no `me`.
+    /// None for `untie` and `unstick`. That is about `me`, or `other` if there is no `me`.
     pub to: Option<To>,
     pub how: Tying,
 }
@@ -539,8 +543,10 @@ pub struct Tie {
 pub enum To {
     Me,
     Other,
-    /// The berry that was made before this one.
+    /// The berry that was made before this one. Children do not count.
     Last,
+    /// The one that was made so many before this one.
+    Back(usize),
     /// The nearest berry of these kinds.
     Nearest(Vec<usize>),
 }

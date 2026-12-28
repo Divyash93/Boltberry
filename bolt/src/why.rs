@@ -23,6 +23,8 @@ pub enum Cause {
     Corner,
     /// The next picture, and what belongs to it.
     Looks,
+    /// The berry that it sticks to took it along, or is gone.
+    Parent,
     /// Another level began.
     Level,
     /// It was too far away in an endless world.

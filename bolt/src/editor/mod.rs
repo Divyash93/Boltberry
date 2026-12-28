@@ -140,6 +140,10 @@ pub struct Editor {
     /// Where a berry was taken in the list, and the group whose name is being written.
     carried_from: Vec2,
     naming: Option<String>,
+    /// The next click chooses what the chosen berries stick to.
+    picking: bool,
+    /// Placed berries whose children are not shown in the list.
+    folded: HashSet<usize>,
     /// Both sides of the scale change alone.
     scale_free: bool,
     hidden: HashSet<String>,
@@ -279,6 +283,8 @@ impl Editor {
             list_over: None,
             carried_from: Vec2::ZERO,
             naming: None,
+            picking: false,
+            folded: HashSet::new(),
             scale_free: false,
             hidden: HashSet::new(),
             selected: Vec::new(),
@@ -483,7 +489,12 @@ impl Editor {
         self.book.texts = draft.texts;
         let always = always.unwrap_or_default().1;
         self.always = scene::shown(&always.placed, self.program(), &[]);
+        let before = self.shown.len();
         self.shown = scene::shown(&self.scene.placed, self.program(), &self.always);
+        if self.shown.len() != before {
+            // The numbers mean other berries now.
+            self.folded.clear();
+        }
         let count = self.shown.len();
         self.selected.retain(|i| *i < count);
         self.refresh_tiles(&always.maps, &always.lands);

@@ -265,6 +265,7 @@ impl Editor {
                 Cause::Chase => (None, "it chases something".into()),
                 Cause::Menu => (None, "the menu".into()),
                 Cause::Corner => (None, "it is fixed on the screen".into()),
+                Cause::Parent => (None, "the berry that it sticks to".into()),
                 Cause::Level => (None, "another level began".into()),
                 Cause::Far => (None, "it was too far away".into()),
                 Cause::Looks | Cause::Line(_) => (None, "the engine".into()),

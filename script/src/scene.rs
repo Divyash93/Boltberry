@@ -13,6 +13,9 @@ use crate::read::{Reader, Row, Token, rows};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub kind: String,
+    /// The one that it sticks to, because its `make` is inside of that one. It always comes before this one,
+    /// and all values of this one are seen from there.
+    pub parent: Option<usize>,
     /// All values it gets that are plain numbers. Without x or y, the berry's own are used.
     pub values: Vec<(String, f32)>,
     /// All values it gets that are plain words.
@@ -21,6 +24,9 @@ pub struct Placed {
     lines: [usize; 2],
     /// The lines that set a value.
     set: Vec<(String, usize)>,
+    /// The first line inside of it, and the first one of a child.
+    inner: Option<usize>,
+    child: Option<usize>,
     /// The line of its `start`.
     start: usize,
 }
@@ -145,10 +151,13 @@ impl Scene {
         for (j, row) in all.iter().enumerate().filter(|(_, r)| starts_with(r, "make")) {
             let deeper = &all[j + 1..];
             let deeper = &deeper[..inside(deeper, row.indent)];
-            let found = if row.indent == indent { placed(row, deeper) } else { None };
+            // A line further to the left is the one that this belongs to.
+            let above = all[..j].iter().rev().find(|r| r.indent < row.indent && row.indent > indent).map(|r| r.at.line - 1);
+            let parent = scene.placed.iter().position(|p| Some(p.lines[0]) == above);
+            let found = if row.indent == indent || parent.is_some() { placed(row, deeper) } else { None };
             match found {
                 Some(mut found) => {
-                    found.start = start_line;
+                    (found.start, found.parent) = (start_line, parent);
                     scene.placed.push(found);
                 }
                 None => scene.by_code += 1,
@@ -258,22 +267,101 @@ impl Scene {
         p.apply(text)
     }
 
+    /// Without those whose parent, or the parent of that one, is also among them.
+    pub fn tops(&self, all: &[usize]) -> Vec<usize> {
+        let up = |i: usize| std::iter::successors(self.placed[i].parent, |p| self.placed[*p].parent);
+        all.iter().copied().filter(|i| !up(*i).any(|p| all.contains(&p))).collect()
+    }
+
+    /// All lines of one berry and its children, at another place.
+    fn block(&self, lines: &[&str], (i, x, y): (usize, f32, f32)) -> Vec<String> {
+        let Placed { lines: [first, last], set, .. } = &self.placed[i];
+        let place = |n: usize| set.iter().any(|s| s.1 == n && (s.0 == "x" || s.0 == "y"));
+        let mut new = vec![self.make_line(lines[*first], i, x, y)];
+        new.extend((first + 1..=*last).filter(|n| !place(*n)).map(|n| lines[n].to_string()));
+        new
+    }
+
     /// The text with a second berry like each of these, at other places. They come right after
-    /// the last one of these.
-    pub fn copy(&self, text: &str, all: &[(usize, f32, f32)]) -> String {
+    /// the last one of these with the same parent. Their children are copied too. The answer has also the
+    /// numbers of the new ones.
+    pub fn copy(&self, text: &str, all: &[(usize, f32, f32)]) -> (String, Vec<usize>) {
         let lines: Vec<&str> = text.lines().collect();
-        let mut new = Vec::new();
-        for &(i, x, y) in all {
-            let Placed { lines: [first, last], set, .. } = &self.placed[i];
-            let place = |n: usize| set.iter().any(|s| s.1 == n && (s.0 == "x" || s.0 == "y"));
-            new.push(self.make_line(lines[*first], i, x, y));
-            new.extend((first + 1..=*last).filter(|n| !place(*n)).map(|n| lines[n].to_string()));
-        }
+        let tops = self.tops(&all.iter().map(|a| a.0).collect::<Vec<_>>());
+        let all: Vec<_> = all.iter().filter(|a| tops.contains(&a.0)).collect();
         let mut p = Patch::default();
-        if let Some(last) = all.iter().map(|a| self.placed[a.0].lines[1]).max() {
-            p.before.insert(last + 1, new);
+        // The line that they go to, and how many each of them brings.
+        let mut new: Vec<(usize, usize)> = Vec::new();
+        for &&one in &all {
+            let parent = self.placed[one.0].parent;
+            let last = all.iter().map(|a| &self.placed[a.0]).filter(|p| p.parent == parent).map(|p| p.lines[1]).max().unwrap();
+            p.before.entry(last + 1).or_default().extend(self.block(&lines, one));
+            new.push((last, self.family(one.0)));
         }
-        p.apply(text)
+        new.sort_by_key(|n| n.0);
+        let mut numbers = Vec::new();
+        let mut added = 0;
+        for (last, count) in new {
+            numbers.push(self.placed.iter().filter(|p| p.lines[0] <= last).count() + added);
+            added += count;
+        }
+        (p.apply(text), numbers)
+    }
+
+    /// How many this one is, together with its children and theirs.
+    fn family(&self, i: usize) -> usize {
+        let [first, last] = self.placed[i].lines;
+        self.placed.iter().filter(|p| (first..=last).contains(&p.lines[0])).count()
+    }
+
+    /// Is this one the same, or a child of the other one, or a child of that?
+    pub fn belongs_to(&self, i: usize, other: usize) -> bool {
+        let [first, last] = self.placed[other].lines;
+        (first..=last).contains(&self.placed[i].lines[0])
+    }
+
+    /// The text with this berry inside of another one, its new parent, or without one on its own. The place
+    /// is what the parent sees. The answer has also the new number of every berry. None if that would be a circle.
+    pub fn hang(&self, text: &str, one: (usize, f32, f32), parent: Option<usize>) -> Option<(String, Vec<usize>)> {
+        let i = one.0;
+        if parent.is_some_and(|p| self.belongs_to(p, i)) {
+            return None;
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        let (last, space) = match parent {
+            Some(p) => {
+                let p = &self.placed[p];
+                let space = p.inner.map_or_else(|| space_of(lines[p.lines[0]]) + "  ", |line| space_of(lines[line]));
+                (p.lines[1], space)
+            }
+            None => {
+                // Right after the one that it was a part of.
+                let mut top = i;
+                while let Some(p) = self.placed[top].parent {
+                    top = p;
+                }
+                (self.placed[top].lines[1], space_of(lines[self.placed[top].lines[0]]))
+            }
+        };
+        let [first, end] = self.placed[i].lines;
+        let old = space_of(lines[first]);
+        let block = self.block(&lines, one).into_iter().map(|line| match line.strip_prefix(&old) {
+            Some(rest) => format!("{space}{rest}"),
+            None => line,
+        });
+        let mut p = Patch::default();
+        p.before.insert(last + 1, block.collect());
+        p.gone.extend(first..=end);
+        let place = self.placed.iter().enumerate().filter(|(n, p)| p.lines[0] <= last && !self.belongs_to(*n, i)).count();
+        let mut others = 0;
+        let number = |n: usize| {
+            if self.belongs_to(n, i) {
+                return place + n - i;
+            }
+            others += 1;
+            others - 1 + if others > place { self.family(i) } else { 0 }
+        };
+        Some((p.apply(text), (0..self.placed.len()).map(number).collect()))
     }
 
     /// The text without these berries.
@@ -283,7 +371,8 @@ impl Scene {
             let [first, last] = self.placed[*i].lines;
             p.gone.extend(first..=last);
         }
-        self.drop_empty(&mut p, |start| all.iter().filter(|i| self.placed[**i].start == start).count());
+        let alone = |i: &&usize| self.placed[**i].parent.is_none();
+        self.drop_empty(&mut p, |start| all.iter().filter(alone).filter(|i| self.placed[**i].start == start).count());
         p.apply(text)
     }
 
@@ -311,11 +400,11 @@ impl Scene {
                 p.gone.insert(line);
             }
             (None, Some(value)) => {
-                let space = match placed.set.first() {
-                    Some((_, line)) => space_of(lines[*line]),
+                let space = match placed.inner {
+                    Some(line) => space_of(lines[line]),
                     None => space_of(lines[placed.lines[0]]) + "  ",
                 };
-                p.before.insert(placed.lines[1] + 1, vec![format!("{space}{name} = {value}")]);
+                p.before.insert(placed.child.unwrap_or(placed.lines[1] + 1), vec![format!("{space}{name} = {value}")]);
             }
             (None, None) => {}
         }
@@ -356,7 +445,16 @@ fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
             r.sign(",");
         }
     }
+    let mut child = None;
     for row in deeper {
+        if row.indent > deeper[0].indent {
+            // It belongs to a child.
+            continue;
+        }
+        if starts_with(row, "make") && matches!(row.tokens.get(1), Some(Token::Name(_))) {
+            child = child.or(Some(row.at.line - 1));
+            continue;
+        }
         let mut r = Reader { at: row.at, tokens: &row.tokens };
         let name = r.any_name("").ok()?;
         r.sign("=");
@@ -372,7 +470,8 @@ fn placed(row: &Row, deeper: &[Row]) -> Option<Placed> {
         }
     }
     let last = deeper.last().unwrap_or(row).at.line - 1;
-    Some(Placed { kind, values, words, lines: [row.at.line - 1, last], set, start: 0 })
+    let inner = deeper.first().map(|r| r.at.line - 1);
+    Some(Placed { kind, parent: None, values, words, lines: [row.at.line - 1, last], set, inner, child, start: 0 })
 }
 
 /// Reads one `map` with its rows. None if its place is not in plain numbers.
@@ -486,7 +585,8 @@ berry Coin
         assert_eq!(more, GAME.replace("at 1, 2\n", "at 1, 2\n    make Coin at 7, 8\n"));
         assert_eq!(scene(&more).remove(&more, &[3]), GAME);
 
-        let copied = s.copy(GAME, &[(1, 3.0, 4.0)]);
+        let (copied, new) = s.copy(GAME, &[(1, 3.0, 4.0)]);
+        assert_eq!(new, [2]);
         let c = scene(&copied);
         assert_eq!(c.placed.len(), 4);
         assert_eq!(values(&c, 1), values(&s, 1), "the first one stays");
@@ -498,12 +598,48 @@ berry Coin
     }
 
     #[test]
+    fn children_are_found_moved_and_copied() {
+        let text = "game\n  start\n    make A at 1, 1\n      make B at 5, 0 # hat\n        make C at 0, 2\n          v = 3\n      make B at 6, 0\n    make A at 2, 2\nberry A\n  v = 1\nberry B\n  v = 1\nberry C\n  v = 1\n";
+        let all = |text: &str| scene(text).placed.iter().map(|p| (p.kind.clone(), p.values[0].1, p.parent)).collect::<Vec<_>>();
+        let row = |kind: &str, x: f32, parent: Option<usize>| (kind.to_string(), x, parent);
+        let s = scene(text);
+        assert_eq!(all(text), [row("A", 1.0, None), row("B", 5.0, Some(0)), row("C", 0.0, Some(1)), row("B", 6.0, Some(0)), row("A", 2.0, None)]);
+        assert_eq!((s.by_code, s.tops(&[1, 2, 4])), (0, vec![1, 4]));
+        // A value goes to the berry itself and not into its child.
+        let set = s.set(text, 0, "v", Some(9.0));
+        assert_eq!(set, text.replace("make A at 1, 1\n", "make A at 1, 1\n      v = 9\n"));
+        let set = s.set(text, 1, "v", Some(9.0));
+        assert_eq!(set, text.replace("# hat\n", "# hat\n        v = 9\n"));
+        assert_eq!(s.shift(text, &[(2, 7.0, 7.0)]), text.replace("0, 2", "7, 7"));
+        // Copies bring their children.
+        let (copied, new) = s.copy(text, &[(0, 50.0, 0.0), (4, 60.0, 0.0)]);
+        assert_eq!(new, [5, 9]);
+        assert_eq!(all(&copied)[5..].iter().map(|p| (p.1, p.2)).collect::<Vec<_>>(), [(50.0, None), (5.0, Some(5)), (0.0, Some(6)), (6.0, Some(5)), (60.0, None)]);
+        let (copied, new) = s.copy(text, &[(1, 8.0, 0.0), (2, 9.0, 9.0)]);
+        assert_eq!(new, [3]);
+        assert_eq!(all(&copied)[3..5], [row("B", 8.0, Some(0)), row("C", 0.0, Some(3))]);
+        // Another parent, or none.
+        let (hung, new) = s.hang(text, (1, -1.0, 0.0), Some(4)).unwrap();
+        assert_eq!(new, [0, 3, 4, 1, 2]);
+        assert_eq!((new[1], all(&hung)), (3, vec![row("A", 1.0, None), row("B", 6.0, Some(0)), row("A", 2.0, None), row("B", -1.0, Some(2)), row("C", 0.0, Some(3))]));
+        assert!(hung.contains("    make A at 2, 2\n      make B at -1, 0  # hat\n        make C at 0, 2\n          v = 3\nberry A"), "{hung}");
+        let (free, new) = s.hang(text, (2, 4.0, 4.0), None).unwrap();
+        assert_eq!((new[2], &all(&free)[3..]), (3, &[row("C", 4.0, None), row("A", 2.0, None)][..]));
+        assert!(free.contains("    make C at 4, 4\n      v = 3\n    make A"), "{free}");
+        assert!(s.hang(text, (0, 0.0, 0.0), Some(2)).is_none());
+        let (up, new) = s.hang(text, (2, 4.0, 4.0), Some(0)).unwrap();
+        assert_eq!((new[2], all(&up)[3].clone()), (3, row("C", 4.0, Some(0))));
+        assert_eq!(all(&s.remove(text, &[0, 1])), [row("A", 2.0, None)]);
+        assert!(!s.remove(text, &[0, 1, 4]).contains("start"));
+    }
+
+    #[test]
     fn many_berries_change_together() {
         let text = "game\n  start\n    make A at 1, 1\n      v = 2\n    make A at 2, 2\n    make A at 3, 3\nberry A\n  v = 1\n";
         let s = scene(text);
         let places = |text: &str| scene(text).placed.iter().map(|p| p.values[0].1).collect::<Vec<_>>();
         assert_eq!(places(&s.shift(text, &[(0, 8.0, 1.0), (2, 9.0, 1.0)])), [8.0, 2.0, 9.0]);
-        assert_eq!(places(&s.copy(text, &[(0, 8.0, 1.0), (1, 9.0, 1.0)])), [1.0, 2.0, 8.0, 9.0, 3.0]);
+        assert_eq!(places(&s.copy(text, &[(0, 8.0, 1.0), (1, 9.0, 1.0)]).0), [1.0, 2.0, 8.0, 9.0, 3.0]);
         assert_eq!(places(&s.remove(text, &[0, 2])), [2.0]);
         assert_eq!(s.remove(text, &[2, 0, 1]), "game\nberry A\n  v = 1\n");
     }

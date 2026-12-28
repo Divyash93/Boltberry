@@ -58,7 +58,7 @@ const KNOWN: &[&str] = &[
     "grey", "scanlines", "blocky", "amount", "spread", "exposure", "brightness", "contrast", "shadows", "midtones", "highlights",
     "bloom", "threshold", "softness", "temperature", "vibrance", "saturation", "sharpen", "noise", "still", "roundness", "blur",
     "red", "green", "blue",
-    "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "rope", "rod", "hinge", "strength", "last",
+    "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "stick", "unstick", "parent", "rope", "rod", "hinge", "strength", "last",
     "shadow", "relief", "water", "above", "waves", "reflect", "flow", "trail", "thick", "stands", "font", "corners", "keys", "phone", "arrows", "press", "held", "ask", "reset", "rumble",
     "slider", "switch", "bar", "field", "step", "most", "round", "wide", "letters", "shown", "ready", "typing", "entered", "length",
     "scale", "scalex", "scaley", "shear", "group",
