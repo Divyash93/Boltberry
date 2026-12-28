@@ -341,9 +341,13 @@ impl Editor {
             (Sign::Move, "Move", "W", "position tool gizmo", Box::new(|e, _| e.take_tool(Tool::Move))),
             (Sign::Turn, "Turn", "E", "rotate rotation angle tool gizmo", Box::new(|e, _| e.take_tool(Tool::Turn))),
             (Sign::Size, "Scale", "R", "change the size bigger smaller wider stretch tool gizmo", Box::new(|e, _| e.take_tool(Tool::Size))),
+            (Sign::Turn, "Pivot", "", "pivot hinge anchor origin center point turn around door", Box::new(|e, _| {
+                e.take_tool(Tool::Turn);
+                e.jump_to("Transform", "Pivot", false);
+            })),
             (Sign::Slant, "Shear", "Y", "slant skew lean tool gizmo", Box::new(|e, _| e.take_tool(Tool::Slant))),
             (Sign::Chain, "Stick to another berry", "", "parent child attach hang follow hold carry", Box::new(|e, _| e.pick_parent())),
-            (Sign::Move, "Transform", "", "position place rotation scale shear skew size", Box::new(|e, _| e.jump_to("Transform", "Transform", false))),
+            (Sign::Move, "Transform", "", "position place rotation scale shear skew size pivot", Box::new(|e, _| e.jump_to("Transform", "Transform", false))),
             (Sign::Folder, "New group in the list", "", "folder sort organize berries outliner", Box::new(|e, _| e.group_of_chosen())),
             (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap tiled tmx", Box::new(|e, _| {
                 e.page = Page::Scene;

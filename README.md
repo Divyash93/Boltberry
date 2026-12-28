@@ -219,13 +219,16 @@ Good to know:
   writes a script for you, like "Move with keys", "Follow ...", "Collect ..." or "Shoot ...". Look at the
   script afterwards to learn how it works.
 - **This one or every one**: click a berry in the scene, and "Only this one" changes just that berry: its
-  position, rotation, scale and shear under Transform, and its own values. The chain next to Scale keeps both
+  position, rotation, pivot, scale and shear under Transform, and its own values. The chain next to Scale keeps both
   sides together. The rest changes every berry of that kind.
 - **Numbers**: drag a number sideways to change it, or click it to write. × takes a value away again.
 - **Colors**: click a color to open the picker, or write it like F25C54.
 - **Animations**: choose a picture that has all frames in it, then say how many are side by side.
 - **Physics**: on the right side you choose if a berry is solid, a platform or falls, and its shape:
   round, box or capsule.
+- **Pivot**: choose the tool Turn (E) and drag the dot in the middle to the point that the berry should turn around.
+  It jumps to sides and corners, and with Shift it goes anywhere. The nine small dots next to "Pivot" under
+  Transform do the same with one click.
 - **Levels**: other engines call them scenes. They are at the top of the list on the left. Choose which one you see, or press + for a
   new one. Its name and its place are in "Project settings".
 - **Characters with bones**: choose a berry, then "+ Add something" and "Walking person" for a ready person
@@ -387,6 +390,34 @@ with all change together:
 
 `size` is for every berry of a kind and stays the same while the game runs. `scale` is for one berry and can always change.
 Berries that never use these words cost nothing extra.
+
+### Pivot
+
+A berry turns and grows around its middle. With `pivot` you choose another point, like the hinge of a door or the
+handle of a sword:
+
+    game
+      start
+        make Door at -80, 0
+
+    berry Door
+      picture square
+      size 20 120
+      pivot bottom
+      every frame
+        if clicked
+          glide angle to 90 in 0.5
+
+| Write | What it does |
+|---|---|
+| `pivot left` | Every berry of this kind turns around its left side. Also: `right`, `top`, `bottom`, `center` |
+| `pivot bottom left` | Around a corner |
+| `pivot -20 5` | Around a point, seen from the middle: 20 to the left and 5 up |
+| `pivotx = -20`, `pivoty = 5` | The same for one berry, or while the game runs |
+
+The place of the berry is its pivot: `make Door at -80, 0` puts the lower end of this door there, and `x` and `y` are
+that point. The places of its children are seen from there too. With `physics` and `turns`, things that tip over
+still turn around their middle. To hang something on a hinge that others can push, use `tie to Hook hinge`.
 
 ### Parent and child
 

@@ -54,7 +54,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("Esc", "Back"),
     ]),
     ("Scene", &[
-        ("Q  W  E  R", "Choose, move, turn, size"),
+        ("Q  W  E  R  Y", "Choose, move, turn, size, shear"),
         ("T", "Paint tiles"),
         ("G", "Show or hide the grid"),
         ("Shift+G", "Line up: off, 10, 20 or 50"),

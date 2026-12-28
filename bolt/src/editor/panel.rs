@@ -3,7 +3,7 @@
 use super::body::Form;
 use super::ready;
 use super::*;
-use boltberry_script::{Align as Side, Body, KindInfo, Press, STRETCH};
+use boltberry_script::{Align as Side, Body, KindInfo, PIVOT, Press, STRETCH};
 
 #[path = "effects_part.rs"]
 pub(super) mod effects_part;
@@ -190,7 +190,7 @@ impl Editor {
             // Hidden values, like the time of an `every 1 seconds`, have a space in the name.
             let own = kind.columns.iter().enumerate().filter(|(c, (name, _))| {
                 let physics = kind.body == Body::Physics && PHYSICS.contains(&name.as_str());
-                *c > ANGLE && !name.contains(' ') && !physics && !STRETCH.iter().any(|s| s.0 == *name)
+                *c > ANGLE && !name.contains(' ') && !physics && !STRETCH.iter().chain(&PIVOT).any(|s| s.0 == *name)
             });
             for (column, (name, _)) in own {
                 let mut own_words = self.scene.placed[i].words.iter();

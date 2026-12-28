@@ -2,7 +2,7 @@
 
 use super::*;
 use boltberry::Spot;
-use boltberry_script::Placed;
+use boltberry_script::{PIVOT, Placed};
 
 /// How much a berry can lean, in degrees.
 pub(in crate::editor) const MOST_SHEAR: f32 = 80.0;
@@ -10,6 +10,10 @@ pub(in crate::editor) const MOST_SHEAR: f32 = 80.0;
 /// Easy to read.
 pub(in crate::editor) fn tidy(n: f32) -> f32 {
     (n * 100.0).round() / 100.0 + 0.0
+}
+
+pub(in crate::editor) fn tidy_place(p: Vec2) -> Vec2 {
+    Vec2::new(tidy(p.x), tidy(p.y))
 }
 
 /// What has to be written so that a berry gets this stretch, when `usual` is what all others of
@@ -61,6 +65,61 @@ impl Editor {
         let first = all.iter().any(|(i, _)| self.program().kinds[self.shown[*i].kind].stretch().is_none());
         self.apply(engine, group, message, first, |d| new.iter().try_for_each(|(i, name, to)| d.own_value(*i, name, *to)));
         self.refresh();
+    }
+
+    /// The point that others of its kind turn around.
+    fn usual_pivot(&self, i: usize) -> Vec2 {
+        let kind = &self.program().kinds[self.shown[i].kind];
+        kind.pivot().map_or(Vec2::ZERO, |first| Vec2::new(kind.columns[first].1, kind.columns[first + 1].1))
+    }
+
+    /// Writes down which point these berries turn around. They and their children stay where they are.
+    pub(in crate::editor) fn write_pivots(&mut self, engine: &mut Engine, group: &str, new: &[(usize, Vec2)]) {
+        let moved = self.show_pivots(new);
+        let places: Vec<_> = moved.iter().map(|i| (*i, self.shown[*i].local.at.x, self.shown[*i].local.at.y)).collect();
+        let mut lines = Vec::new();
+        for (i, pivot) in new {
+            let usual = self.usual_pivot(*i).to_array().map(tidy);
+            for ((name, _), (to, usual)) in PIVOT.iter().zip(pivot.to_array().map(tidy).into_iter().zip(usual)) {
+                lines.push((*i, *name, (to != usual).then_some(to)));
+            }
+        }
+        let message = match new {
+            [(_, p)] if *p == Vec2::ZERO => "It turns and grows around its middle".into(),
+            [(_, p)] => format!("pivotx = {}, pivoty = {}", number_text(tidy(p.x)), number_text(tidy(p.y))),
+            _ => format!("{} berries turn and grow around another point", new.len()),
+        };
+        let first = new.iter().any(|(i, _)| self.program().kinds[self.shown[*i].kind].pivot().is_none());
+        self.apply(engine, group, &message, first, |d| {
+            // First the places: these other lines can move the lines of the script.
+            d.shift(&places)?;
+            lines.iter().try_for_each(|(i, name, to)| d.own_value(*i, name, *to))
+        });
+        self.refresh();
+    }
+
+    /// Nine small dots for the middle, the sides and the corners. The answer is the one that was clicked.
+    fn nine(&mut self, r: Rect, now: Option<Vec2>) -> Option<Vec2> {
+        self.ui.framed(r, DEEP, LINE);
+        let mut clicked = None;
+        for n in 0..9 {
+            let side = Vec2::new((n % 3) as f32 - 1.0, 1.0 - (n / 3) as f32);
+            let step = r.size / 3.0;
+            let cell = Rect { at: r.at + step * Vec2::new((n % 3) as f32, (n / 3) as f32), size: step };
+            let over = self.ui.over(cell);
+            let on = now.is_some_and(|now| now.distance(side) < 0.02);
+            let size = if on || over { 5.0 } else { 3.0 };
+            self.ui.round(Rect { at: cell.middle() - size * 0.5, size: Vec2::splat(size) }, if on || over { LEMON } else { DIM }, size * 0.5);
+            if over {
+                let word = ["bottom", "", "top"][(side.y + 1.0) as usize].to_string() + ["left", "", "right"][(side.x + 1.0) as usize];
+                let word = word.replace("topleft", "top left").replace("topright", "top right").replace("bottomleft", "bottom left").replace("bottomright", "bottom right");
+                self.hint = format!("Turn and grow around the {}", if word.is_empty() { "middle" } else { &word });
+            }
+            if self.ui.pressed(cell) {
+                clicked = Some(side);
+            }
+        }
+        clicked
     }
 
     /// The next berry that is clicked in the scene becomes the parent of what is chosen.
@@ -122,7 +181,7 @@ impl Editor {
         let r = f.named(&mut self.ui, "Position");
         if self.ui.over(r) {
             self.hint = match &parent {
-                Some(p) => format!("Seen from {p}: 0, 0 is the middle of {p}. x is sideways, y is up"),
+                Some(p) => format!("Seen from {p}: 0, 0 is the point that {p} turns around, mostly its middle. x is sideways, y is up"),
                 None => "x is sideways, y is up. The middle of the world is 0, 0".into(),
             };
         }
@@ -146,6 +205,34 @@ impl Editor {
             self.later(move |e, g| {
                 e.apply(g, "this angle", &message, false, |d| all.iter().try_for_each(|i| d.own_value(*i, "angle", to)));
             });
+        }
+
+        let own = given(self, &["pivotx", "pivoty"]);
+        let (r, back) = f.with_cross(&mut self.ui, "Pivot", own);
+        let (r, dots) = with_button(r, 19.0);
+        if self.ui.over(r) {
+            self.hint = "The point it turns and grows around, seen from its middle, like the hinge of a door. In the script: pivotx and pivoty".into();
+        }
+        let area = self.area(last);
+        let side = (area.inside(berry.place()) / area.half.max(Vec2::splat(0.001))).clamp(Vec2::splat(-9.0), Vec2::splat(9.0));
+        let clicked = self.nine(dots, Some(side));
+        let typed = self.red_and_green("this pivot", r, berry.pivot.to_array().map(tidy), 1.0, !own);
+        if back || clicked.is_some() || typed.is_some() {
+            let new = all.iter().map(|i| {
+                let mut now = self.shown[*i].pivot;
+                if back {
+                    now = self.usual_pivot(*i);
+                } else if let Some(side) = clicked {
+                    let area = self.area(*i);
+                    now = tidy_place(self.shown[*i].on_me(area.outside(area.half * side)));
+                } else if let Some((half, to)) = typed {
+                    now[half] = to;
+                }
+                (*i, now)
+            });
+            let new: Vec<_> = new.collect();
+            let group = if typed.is_some() { "this pivot" } else { "" };
+            self.later(move |e, g| e.write_pivots(g, group, &new));
         }
 
         let own = given(self, &["scale", "scalex", "scaley"]);

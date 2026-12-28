@@ -17,7 +17,7 @@ pub enum Tool {
 const TOOLS: [(Tool, Sign, char, &str); 5] = [
     (Tool::Choose, Sign::Pointer, 'q', "Choose (Q): click a berry or drag a box. Berries can be dragged too"),
     (Tool::Move, Sign::Move, 'w', "Move (W): drag the red arrow to move sideways, the green one to move up and down"),
-    (Tool::Turn, Sign::Turn, 'e', "Turn (E): drag the ring. Shift turns in steps of 15 degrees"),
+    (Tool::Turn, Sign::Turn, 'e', "Turn (E): drag the ring. Shift turns in steps of 15 degrees. Drag the dot in the middle to turn around another point"),
     (Tool::Size, Sign::Size, 'r', "Scale (R): drag a corner for both sides, red for wider, green for higher. Shift goes in steps"),
     (Tool::Slant, Sign::Slant, 'y', "Shear (Y): drag the red arrows over or under it, so it leans. Shift goes in steps of 15 degrees"),
 ];
@@ -47,6 +47,8 @@ pub enum Grip {
     Size { area: Area, from: Vec2, way: Vec2, all: Vec<(usize, [f32; 4])> },
     /// The same for leaning.
     Slant { area: Area, from: Vec2, all: Vec<(usize, [f32; 4])> },
+    /// The point that this berry turns around, how it was, and how far the mouse is away from it.
+    Pivot { berry: usize, was: Vec2, off: Vec2 },
 }
 
 /// What the mouse is over.
@@ -59,6 +61,8 @@ enum Handle {
     Side(Vec2),
     /// The edge at the top, or -1 at the bottom.
     Edge(f32),
+    /// The point that it turns around.
+    Pivot,
 }
 
 /// The mouse for a handle that goes this way in the window.
@@ -243,9 +247,20 @@ impl Editor {
         [middle - way * half, middle + way * half]
     }
 
+    /// The pivot at this point of the world. It jumps to the middle, a side or a corner that is near. With Shift it goes
+    /// anywhere.
+    fn near_side(&self, i: usize, point: Vec2, free: bool) -> Vec2 {
+        let area = self.area(i);
+        let near = |p: &Vec2| self.on_window(*p).distance(self.on_window(point));
+        let all = (0..9).map(|n| area.outside(area.half * Vec2::new((n % 3) as f32 - 1.0, (n / 3) as f32 - 1.0)));
+        let best = all.min_by(|a, b| near(a).total_cmp(&near(b))).filter(|p| !free && near(p) < NEAR);
+        let new = self.shown[i].on_me(best.unwrap_or(point));
+        if best.is_some() { panel::transform::tidy_place(new) } else { new.round() + 0.0 }
+    }
+
     fn handle_under(&self, mouse: Vec2) -> Option<Handle> {
         let i = *self.selected.last()?;
-        let middle = self.on_window(self.area(i).middle);
+        let middle = self.on_window(self.shown[i].place());
         let way = mouse - middle;
         let near = |p: Vec2| self.on_berry(i, p).distance(mouse) < NEAR;
         match self.tool {
@@ -253,6 +268,7 @@ impl Editor {
             Tool::Move if way.abs().max_element() < NEAR => Some(Handle::Arrow(Vec2::ONE)),
             Tool::Move if (0.0..ARROW + 10.0).contains(&way.x) && way.y.abs() < NEAR => Some(Handle::Arrow(Vec2::X)),
             Tool::Move if (0.0..ARROW + 10.0).contains(&-way.y) && way.x.abs() < NEAR => Some(Handle::Arrow(Vec2::Y)),
+            Tool::Turn | Tool::Size | Tool::Slant if way.length() < NEAR => Some(Handle::Pivot),
             Tool::Turn if (way.length() - self.ring_size(i)).abs() < NEAR => Some(Handle::Ring),
             Tool::Size if CORNERS.into_iter().any(near) => Some(Handle::Side(Vec2::ONE)),
             Tool::Size if near(Vec2::X) || near(-Vec2::X) => Some(Handle::Side(Vec2::X)),
@@ -276,18 +292,22 @@ impl Editor {
         self.hold = match handle {
             Handle::Arrow(only) => Hold::Berries { main: i, grip: start - point, from: self.ui.mouse, start, moved: false, only },
             Handle::Ring => {
-                let middle = area.middle;
+                let middle = start;
                 let angles = self.tops().iter().map(|i| (*i, self.shown[*i].values[ANGLE])).collect();
                 Hold::Grip(Grip::Turn { middle, from: (point - middle).to_angle().to_degrees(), angles })
             }
             Handle::Side(way) => {
                 // A text that begins at its place grows from there.
                 let fixed = Area { middle: start, ..area };
-                let far = fixed.inside(point).x.abs() > area.half.x * 0.5;
+                let far = fixed.inside(point).x.abs() > area.half.x * 0.1;
                 let area = if way == Vec2::X && !far { area } else { fixed };
                 Hold::Grip(Grip::Size { area, from: area.inside(point), way, all: all() })
             }
-            Handle::Edge(_) => Hold::Grip(Grip::Slant { area, from: area.inside(point), all: all() }),
+            Handle::Edge(_) => {
+                let area = Area { middle: start, ..area };
+                Hold::Grip(Grip::Slant { area, from: area.inside(point), all: all() })
+            }
+            Handle::Pivot => Hold::Grip(Grip::Pivot { berry: i, was: self.shown[i].pivot, off: start - point }),
         };
         true
     }
@@ -296,16 +316,25 @@ impl Editor {
     pub(super) fn drag_handle(&mut self, point: Vec2) {
         let shift = self.ui.held.shift;
         let mut hold = std::mem::replace(&mut self.hold, Hold::Nothing);
+        if let Hold::Grip(Grip::Pivot { berry, off, .. }) = hold {
+            if berry < self.shown.len() {
+                let new = self.near_side(berry, point + off, shift);
+                self.show_pivots(&[(berry, new)]);
+            }
+            self.hold = hold;
+            return;
+        }
         if let Hold::Grip(grip) = &mut hold {
             match grip {
                 Grip::Turn { middle, from, angles } => {
                     let by = (point - *middle).to_angle().to_degrees() - *from;
                     for (i, first) in angles.iter() {
                         if let Some(berry) = self.shown.get_mut(*i) {
-                            berry.values[ANGLE] = tidy_angle(first + by, shift);
+                            berry.turn(tidy_angle(first + by, shift));
                         }
                     }
                 }
+                Grip::Pivot { .. } => {}
                 Grip::Size { area, from, way, all } => {
                     let by = scaled(*from, area.inside(point), *way);
                     for (i, [whole, wide, high, shear]) in all.iter() {
@@ -348,6 +377,11 @@ impl Editor {
     /// Writes down what a handle did when it is let go.
     pub(super) fn drop_handle(&mut self, engine: &mut Engine, grip: Grip) {
         match grip {
+            Grip::Pivot { berry, was, .. } => {
+                if self.shown.get(berry).is_some_and(|b| b.pivot != was) {
+                    self.write_pivots(engine, "", &[(berry, self.shown[berry].pivot)]);
+                }
+            }
             Grip::Turn { angles, .. } => {
                 let new: Vec<(usize, f32, f32)> = angles.iter().filter_map(|(i, first)| Some((*i, *first, self.shown.get(*i)?.values[ANGLE]))).collect();
                 if new.iter().all(|(_, a, b)| a == b) {
@@ -422,6 +456,13 @@ impl Editor {
         self.ui.round(Rect { at: at - 5.75, size: Vec2::splat(11.5) }, color, 2.0);
     }
 
+    /// The point that a berry turns around: a dot in a ring.
+    fn target(&mut self, at: Vec2, color: Color) {
+        for (size, color) in [(17.0, EDGE), (14.5, RIM), (11.0, EDGE), (6.5, color)] {
+            self.ui.round(Rect { at: at - size * 0.5, size: Vec2::splat(size) }, color, size * 0.5);
+        }
+    }
+
     /// What a handle does, in numbers over the berry.
     fn handle_text(&mut self, text: &str, middle: Vec2, up: f32) {
         let size = Vec2::new(self.ui.width(text, SMALL) + 12.0, 17.0);
@@ -451,11 +492,19 @@ impl Editor {
     pub(super) fn draw_handles(&mut self) {
         let Some(i) = self.selected.last().copied().filter(|i| *i < self.shown.len()) else { return };
         self.draw_family(i);
-        if self.painter.on || self.broken.is_some() || self.tool == Tool::Choose {
+        if self.painter.on || self.broken.is_some() {
             return;
         }
         let area = self.work_area();
-        let middle = self.on_window(self.area(i).middle);
+        let middle = self.on_window(self.shown[i].place());
+        if self.tool == Tool::Choose {
+            if self.shown[i].pivot != Vec2::ZERO {
+                self.ui.only_in(area);
+                self.target(middle, LEMON);
+                self.ui.free();
+            }
+            return;
+        }
         let over = if matches!(self.hold, Hold::Nothing) && area.has(self.ui.mouse) { self.handle_under(self.ui.mouse) } else { None };
         self.ui.only_in(area);
         match self.tool {
@@ -484,7 +533,7 @@ impl Editor {
             Tool::Turn => {
                 let far = self.ring_size(i);
                 let held = if let Hold::Grip(Grip::Turn { angles, .. }) = &self.hold { angles.iter().find(|a| a.0 == i).map(|a| a.1) } else { None };
-                let color = if held.is_some() || over.is_some() { LEMON } else { AROUND };
+                let color = if held.is_some() || over == Some(Handle::Ring) { LEMON } else { AROUND };
                 let at = |n: usize| middle + Vec2::from_angle(n as f32 / 64.0 * std::f32::consts::TAU) * far;
                 for (thick, color) in [(THICK + 5.0, EDGE), (THICK + 2.5, RIM), (THICK, color)] {
                     for n in 0..64 {
@@ -510,7 +559,7 @@ impl Editor {
                 if held.is_some() {
                     self.handle_text(&format!("{}°", number_text(angle)), middle, far + 10.0);
                 }
-                if over.is_some() || held.is_some() {
+                if over == Some(Handle::Ring) || held.is_some() {
                     self.ui.pointer = Pointer::Grab;
                 }
             }
@@ -534,7 +583,7 @@ impl Editor {
                 match over {
                     Some(Handle::Side(way)) => {
                         // The mouse shows the way that the handle goes, also when the berry is turned.
-                        let p = if way == Vec2::ONE { self.ui.mouse - middle } else { self.on_berry(i, way) - middle };
+                        let p = if way == Vec2::ONE { self.ui.mouse - middle } else { self.on_berry(i, way) - self.on_berry(i, Vec2::ZERO) };
                         self.ui.pointer = pointer_of(p);
                     }
                     _ => {}
@@ -561,9 +610,22 @@ impl Editor {
                     let top = corners.iter().map(|c| c.y).fold(f32::MAX, f32::min);
                     self.handle_text(&format!("{}°", number_text(self.shown[i].stretch[3])), middle, middle.y - top + AWAY + 16.0);
                 }
-                if over.is_some() || held {
-                    self.ui.pointer = pointer_of(self.on_berry(i, Vec2::X) - middle);
+                if matches!(over, Some(Handle::Edge(_))) || held {
+                    self.ui.pointer = pointer_of(self.on_berry(i, Vec2::X) - self.on_berry(i, Vec2::ZERO));
                 }
+            }
+        }
+        if self.tool != Tool::Move {
+            let held = matches!(self.hold, Hold::Grip(Grip::Pivot { .. }));
+            let on = held || over == Some(Handle::Pivot);
+            self.target(middle, if on || self.shown[i].pivot != Vec2::ZERO { LEMON } else { RIM });
+            if on {
+                self.ui.pointer = Pointer::Move;
+                self.hint = "It turns and grows around this point. Drag it to a side or a corner, or with Shift anywhere".into();
+            }
+            if held {
+                let [x, y] = self.shown[i].pivot.to_array().map(|n| number_text(panel::transform::tidy(n)));
+                self.handle_text(&format!("pivot {x}, {y}"), middle, 16.0);
             }
         }
         self.ui.free();

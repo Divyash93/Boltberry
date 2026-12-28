@@ -2,7 +2,7 @@
 
 use super::*;
 use boltberry::{Spot, Stretch};
-use boltberry_script::{Body, KindInfo, Placed, STRETCH};
+use boltberry_script::{Body, KindInfo, PIVOT, Placed, STRETCH};
 
 /// A placed berry as it is shown.
 #[derive(Clone)]
@@ -15,6 +15,11 @@ pub struct Shown {
     /// How big, wide, high and slanted it is, and where its kind has columns for that.
     pub stretch: [f32; 4],
     stretches: Option<usize>,
+    /// The point that it turns and grows around, seen from its middle, and where its kind has columns for that.
+    pub pivot: Vec2,
+    pivots: Option<usize>,
+    /// Where that point is in the world. Scripts call this its place.
+    at: Vec2,
     /// The one that it sticks to, and where that one sees it. Without a parent that is its place in the world.
     pub parent: Option<usize>,
     pub local: Spot,
@@ -22,11 +27,47 @@ pub struct Shown {
 
 impl Shown {
     pub fn place(&self) -> Vec2 {
+        self.at
+    }
+
+    /// Without a pivot this is its place.
+    pub fn middle(&self) -> Vec2 {
         Vec2::new(self.values[X], self.values[Y])
     }
 
     fn put(&mut self, place: Vec2) {
-        (self.values[X], self.values[Y]) = (place.x, place.y);
+        self.at = place;
+        self.settle();
+    }
+
+    /// Puts its middle where its pivot says.
+    fn settle(&mut self) {
+        if let Some(first) = self.pivots {
+            self.values[first..first + PIVOT.len()].copy_from_slice(&[self.pivot.x, self.pivot.y, self.at.x, self.at.y]);
+        }
+        let away = if self.pivot == Vec2::ZERO { Vec2::ZERO } else { Vec2::from_angle(self.values[ANGLE].to_radians()).rotate(Stretch::new(self.stretch).put(self.pivot)) };
+        (self.values[X], self.values[Y]) = (self.at.x - away.x, self.at.y - away.y);
+    }
+
+    pub fn turn(&mut self, angle: f32) {
+        self.values[ANGLE] = angle;
+        self.settle();
+    }
+
+    /// Another point to turn around. The berry itself stays where it is.
+    pub fn put_pivot(&mut self, new: Vec2) {
+        let middle = self.middle();
+        self.pivot = new;
+        self.at = middle + Vec2::from_angle(self.values[ANGLE].to_radians()).rotate(Stretch::new(self.stretch).put(new));
+        self.settle();
+    }
+
+    /// Where a point of the world is on the berry, as if it was not turned and not stretched.
+    pub fn on_me(&self, point: Vec2) -> Vec2 {
+        let Stretch { scale, shear } = Stretch::new(self.stretch);
+        let p = Vec2::from_angle(-self.values[ANGLE].to_radians()).rotate(point - self.middle());
+        let p = Vec2::new(p.x - p.y * shear, p.y) / scale;
+        if p.is_finite() { p } else { Vec2::ZERO }
     }
 
     pub fn put_stretch(&mut self, new: [f32; 4]) {
@@ -34,6 +75,7 @@ impl Shown {
         if let Some(first) = self.stretches {
             self.values[first..first + STRETCH.len()].copy_from_slice(&new);
         }
+        self.settle();
     }
 
     /// How big it is sideways and up, both together.
@@ -47,8 +89,7 @@ impl Shown {
     }
 
     fn put_spot(&mut self, new: Spot) {
-        self.put(new.at);
-        self.values[ANGLE] = new.angle;
+        (self.at, self.values[ANGLE]) = (new.at, new.angle);
         self.put_stretch(new.stretch);
     }
 }
@@ -80,11 +121,12 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
         rows[kind] += 1;
         let stretches = program.kinds[kind].stretch();
         let stretch = std::array::from_fn(|i| stretches.map_or(STRETCH[i].1, |first| values[first + i]));
-        let local = Spot { at: Vec2::new(values[X], values[Y]), angle: values[ANGLE], stretch };
-        let mut new = Shown { kind, row: rows[kind] - 1, values, stretch, stretches, parent: p.parent, local };
-        if let Some(parent) = p.parent {
-            new.put_spot(local.on(&all[parent].spot()));
-        }
+        let pivots = program.kinds[kind].pivot();
+        let pivot = pivots.map_or(Vec2::ZERO, |first| Vec2::new(values[first], values[first + 1]));
+        let at = Vec2::from(program.kinds[kind].place().map(|c| values[c]));
+        let local = Spot { at, angle: values[ANGLE], stretch };
+        let mut new = Shown { kind, row: rows[kind] - 1, values, stretch, stretches, pivot, pivots, at, parent: p.parent, local };
+        new.put_spot(p.parent.map_or(local, |parent| local.on(&all[parent].spot())));
         Some(new)
     };
     for p in placed {
@@ -257,7 +299,7 @@ impl Editor {
         let info = &world.program().kinds[shown.kind];
         let angle = shown.values[ANGLE];
         let stretch = Stretch::new(shown.stretch);
-        let (mut middle, mut half) = (shown.place(), Vec2::from(info.size) * 0.5 * stretch.scale.abs());
+        let (mut middle, mut half) = (shown.middle(), Vec2::from(info.size) * 0.5 * stretch.scale.abs());
         if let Some(align) = info.text {
             let width = world.text_widths.iter().find(|t| (t.0, t.1) == (shown.kind, shown.row));
             // The measured width is already the stretched one.
@@ -366,6 +408,24 @@ impl Editor {
             self.choose(chosen);
         }
         self.refresh();
+    }
+
+    /// Gives berries another point to turn around. They stay where they are, and so do their children, but where
+    /// the script says that they are changes. The answer are all of them.
+    pub(super) fn show_pivots(&mut self, new: &[(usize, Vec2)]) -> Vec<usize> {
+        for (i, pivot) in new {
+            self.shown[*i].put_pivot(*pivot);
+        }
+        let has = |i: usize| new.iter().any(|n| n.0 == i);
+        let all: Vec<usize> = (0..self.shown.len()).filter(|i| has(*i) || self.shown[*i].parent.is_some_and(has)).collect();
+        for i in &all {
+            let now = self.shown[*i].spot();
+            let parent = self.shown[*i].parent.map(|p| self.shown[p].spot());
+            if let Some(local) = parent.map_or(Some(now), |p| now.seen_from(&p)) {
+                self.shown[*i].local.at = local.at;
+            }
+        }
+        all
     }
 
     /// Writes down where all chosen berries are shown now.
@@ -643,9 +703,11 @@ impl Editor {
             if let (Some(kind), true) = (brush, self.work_area().has(self.ui.mouse)) {
                 let mut values: Vec<f32> = self.program().kinds[kind].columns.iter().map(|c| c.1).collect();
                 let at = eye.world(self.ui.mouse * self.ui.scale);
-                (values[X], values[Y]) = (at.x, at.y);
+                let [x, y] = self.program().kinds[kind].place();
+                (values[x], values[y]) = (at.x, at.y);
                 let table = engine.berries.table_mut(self.play.world.as_ref().unwrap().kinds()[kind]);
                 let row = table.add_values(&values);
+                table.put_middles(row..row + 1);
                 table.looks_mut()[row].color[3] /= 2;
             }
             self.draw_tiles(engine, eye);
@@ -729,7 +791,7 @@ impl Editor {
         for berry in chosen {
             let info = &program.kinds[berry.kind];
             if info.body != Body::None || info.box_given || info.reach_given {
-                ring(engine, marks, berry.place(), &collider(info, Stretch::new(berry.stretch), berry.values[ANGLE]), COLLIDER, line);
+                ring(engine, marks, berry.middle(), &collider(info, Stretch::new(berry.stretch), berry.values[ANGLE]), COLLIDER, line);
             }
         }
         for i in &self.selected {
@@ -749,7 +811,9 @@ impl Editor {
             let info = self.program().kinds[kind].clone();
             let [r, g, b, a] = info.color;
             let size = Vec2::from(info.size) * eye.zoom / self.ui.scale;
-            let mouse = self.ui.mouse;
+            // The mouse holds it at its pivot.
+            let pivot = info.pivot().map_or(Vec2::ZERO, |first| Vec2::new(-info.columns[first].1, info.columns[first + 1].1));
+            let mouse = self.ui.mouse + pivot * eye.zoom / self.ui.scale;
             self.ui.only_in(area);
             match self.icon(kind) {
                 Some(icon) => self.ui.icon(Rect { at: mouse - size.abs() * 0.5, size: size.abs() }, icon, [r, g, b, a / 2]),
@@ -790,6 +854,23 @@ mod tests {
         assert_eq!(all[0].values[first..first + 4], [1.0, 5.0, 1.0, 0.0]);
         all[2].put_stretch([4.0, 1.0, 1.0, 0.0]);
         assert_eq!(all[2].scale(), [4.0, 4.0]);
+    }
+
+    #[test]
+    fn a_new_pivot_moves_nothing_that_is_seen() {
+        let text = "game\n  start\n    make Door at 100, 50\n      angle = 90\n      scale = 2\nberry Door\n  size 40 10\n  pivot left\n";
+        let mut all = shown(&Scene::read(text).unwrap().unwrap().placed, &Program::new(&[text]).unwrap(), &[]);
+        let door = &mut all[0];
+        let near = |a: Vec2, b: Vec2| assert!(a.distance(b) < 0.001, "{a} {b}");
+        near(door.place(), Vec2::new(100.0, 50.0));
+        near(door.middle(), Vec2::new(100.0, 90.0));
+        near(door.on_me(Vec2::new(100.0, 130.0)), Vec2::new(20.0, 0.0));
+        door.put_pivot(Vec2::new(20.0, 0.0));
+        near(door.middle(), Vec2::new(100.0, 90.0));
+        near(door.place(), Vec2::new(100.0, 130.0));
+        door.turn(0.0);
+        near(door.place(), Vec2::new(100.0, 130.0));
+        near(door.middle(), Vec2::new(60.0, 130.0));
     }
 
     #[test]
