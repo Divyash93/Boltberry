@@ -166,8 +166,8 @@ const COLLIDER: Color = [124, 154, 42, 255];
 
 impl Editor {
     pub fn work_area(&self) -> Rect {
-        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + self.low()) - ruler::RULER;
-        Rect { at: Vec2::new(self.side(), TOP) + ruler::RULER, size: size.max(Vec2::splat(40.0)) }
+        let size = self.ui.size - Vec2::new(self.side() + self.wide(), TOP + BAR + self.low()) - self.ruler();
+        Rect { at: Vec2::new(self.side(), TOP) + self.ruler(), size: size.max(Vec2::splat(40.0)) }
     }
 
     pub fn eye(&self) -> Eye {
@@ -301,8 +301,8 @@ impl Editor {
                 }
             });
         }
-        let step = match (self.grid > 0.0, self.ui.held.shift) {
-            (true, false) => self.grid,
+        let step = match (self.snap() > 0.0, self.ui.held.shift) {
+            (true, false) => self.snap(),
             (false, true) => 20.0,
             _ => 1.0,
         };
@@ -521,7 +521,7 @@ impl Editor {
         // Only the lines that can be seen.
         let far = eye.window * 0.5 / eye.zoom;
         let (low, high) = (eye.center - far, eye.center + far);
-        if squares.is_none() {
+        if squares.is_none() && self.desk.lines {
             let (big, small) = self.grid_steps();
             for (step, alpha) in [(small, 3), (big, 5)] {
                 let color = [255, 255, 255, alpha];

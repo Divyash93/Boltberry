@@ -20,11 +20,23 @@ pub struct Desk {
     pub tab: Option<Tab>,
     /// Parts that were opened or folded by hand.
     pub folds: HashMap<String, bool>,
+    /// How big the editor is, in percent, and the letters of the scripts.
+    pub size: u32,
+    pub letters: u32,
+    /// The thin lines in the scene, the rulers, and the step that berries line up with. 0 is none.
+    pub lines: bool,
+    pub rulers: bool,
+    pub snap: u32,
+    /// Start with the last game, and not with the home page.
+    pub last: bool,
+    /// Where games are kept, if it is not the usual place.
+    pub games: Option<PathBuf>,
 }
 
 impl Default for Desk {
     fn default() -> Self {
-        Self { side: 150.0, wide: 236.0, low: 124.0, tab: Some(Tab::Files), folds: HashMap::new() }
+        Self { side: 150.0, wide: 236.0, low: 124.0, tab: Some(Tab::Files), folds: HashMap::new(),
+            size: 100, letters: 12, lines: true, rulers: true, snap: 0, last: false, games: None }
     }
 }
 
@@ -35,6 +47,7 @@ impl Desk {
         for line in text.lines() {
             let Some((word, rest)) = line.split_once(' ') else { continue };
             let size = |[low, high]: [f32; 2], usual: f32| rest.parse().ok().filter(|n: &f32| n.is_finite()).map_or(usual, |n| n.clamp(low, high));
+            let one_of = |all: &[u32], usual: u32| rest.parse().ok().filter(|n| all.contains(n)).unwrap_or(usual);
             match word {
                 "left" => desk.side = size(SIDES, desk.side),
                 "right" => desk.wide = size(PANELS, desk.wide),
@@ -42,6 +55,13 @@ impl Desk {
                 "bottom" => desk.tab = TABS.iter().find(|t| t.2 == rest).map(|t| t.0),
                 "open" => drop(desk.folds.insert(rest.into(), true)),
                 "folded" => drop(desk.folds.insert(rest.into(), false)),
+                "size" => desk.size = one_of(&settings::SIZES, desk.size),
+                "letters" => desk.letters = one_of(&settings::LETTERS, desk.letters),
+                "snap" => desk.snap = one_of(&settings::SNAPS, desk.snap),
+                "grid" => desk.lines = rest != "off",
+                "rulers" => desk.rulers = rest != "off",
+                "start" => desk.last = rest == "last game",
+                "games" => desk.games = Some(rest.into()),
                 _ => {}
             }
         }
@@ -52,7 +72,12 @@ impl Desk {
         let mut folds: Vec<String> = self.folds.iter().map(|(name, open)| format!("{} {name}\n", if *open { "open" } else { "folded" })).collect();
         folds.sort();
         let tab = TABS.iter().find(|t| Some(t.0) == self.tab).map_or("nothing", |t| t.2);
-        format!("left {}\nright {}\nlow {}\nbottom {tab}\n{}", self.side, self.wide, self.low, folds.concat())
+        let on = |on| if on { "on" } else { "off" };
+        let mut text = format!("left {}\nright {}\nlow {}\nbottom {tab}\n", self.side, self.wide, self.low);
+        text += &format!("size {}\nletters {}\nsnap {}\n", self.size, self.letters, self.snap);
+        text += &format!("grid {}\nrulers {}\nstart {}\n", on(self.lines), on(self.rulers), if self.last { "last game" } else { "home page" });
+        text += &self.games.as_ref().map_or(String::new(), |g| format!("games {}\n", g.display()));
+        text + &folds.concat()
     }
 
     fn file() -> Option<PathBuf> {
@@ -373,10 +398,13 @@ mod tests {
     #[test]
     fn the_desk_stays_as_it_was() {
         let mut desk = Desk { side: 180.0, wide: 300.0, low: 200.0, tab: None, ..Desk::default() };
+        (desk.size, desk.letters, desk.snap, desk.lines, desk.rulers, desk.last) = (125, 16, 20, false, false, true);
+        desk.games = Some("D:/My games".into());
         desk.folds.insert("Screen effects".into(), true);
         desk.folds.insert("World".into(), false);
         assert_eq!(Desk::read(&desk.text()), desk);
-        let strange = Desk::read("left NaN\nright 99999\nwhat is this\nopen\n\n");
+        let strange = Desk::read("left NaN\nright 99999\nsize 0\nletters x\nsnap -5\nwhat is this\nopen\n\n");
+        assert_eq!((strange.size, strange.letters, strange.snap), (100, 12, 0));
         assert_eq!((strange.side, strange.wide, strange.folds.len()), (150.0, PANELS[1], 0));
     }
 }

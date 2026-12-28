@@ -40,6 +40,11 @@ fn recent() -> Vec<PathBuf> {
     text.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()
 }
 
+/// The game that was opened last, if it is still there.
+pub fn last_game() -> Option<PathBuf> {
+    recent().into_iter().next().filter(|p| p.exists())
+}
+
 fn write_recent(all: &[PathBuf]) {
     let Some(file) = recent_file() else { return };
     let text: String = all.iter().take(MOST).map(|p| format!("{}\n", p.display())).collect();
@@ -91,6 +96,8 @@ type Painted = (PathBuf, Option<SystemTime>, Option<Picture>);
 enum Chosen {
     Open,
     Import,
+    /// It is where games are kept from now on.
+    Games,
 }
 
 #[derive(Default)]
@@ -143,7 +150,7 @@ impl Home {
         }
         let (give, take) = channel();
         // Other projects are hardly ever where the own ones are, so Windows shows the last place then.
-        let from = matches!(then, Chosen::Open).then(|| whole(base));
+        let from = (!matches!(then, Chosen::Import)).then(|| whole(base));
         self.choosing = Some((take, then));
         // On the side, so the editor goes on while the window is open.
         std::thread::spawn(move || {
@@ -153,6 +160,15 @@ impl Home {
             }
             let _ = give.send(if zip { window.add_filter("Zip file", &["zip"]).pick_file() } else { window.pick_folder() });
         });
+    }
+
+    pub fn choose_games(&mut self, base: &Path) {
+        self.choose(base, "Choose the folder for your games", false, Chosen::Games);
+    }
+
+    /// A window of the system is open.
+    pub fn is_choosing(&self) -> bool {
+        self.choosing.is_some()
     }
 
     /// Shows the two ways to import.
@@ -408,12 +424,21 @@ impl Editor {
         let wide = (size.x - x - 28.0).max(200.0);
         let y = self.new_game_area(x, 24.0, wide);
         self.projects_area(x, y, wide);
+    }
+
+    /// What was chosen in a window of the system, and projects that were copied on the side.
+    pub(super) fn take_answers(&mut self) {
         // A folder was chosen, or the window for it was closed.
         if let Some((chosen, then)) = self.home.choosing.as_ref().and_then(|c| Some((c.0.try_recv().ok()?, c.1))) {
             self.home.choosing = None;
             match (chosen, then) {
                 (Some(place), Chosen::Open) => self.later(move |e, g| e.open(g, place)),
                 (Some(place), Chosen::Import) => self.home.import(place, &self.base),
+                (Some(place), Chosen::Games) => {
+                    self.desk.games = Some(place.clone());
+                    self.desk.save();
+                    self.move_base(place);
+                }
                 (None, _) => {}
             }
         }
@@ -496,6 +521,9 @@ impl Editor {
             && let Err(e) = crate::pack::show_licences()
         {
             self.message = e;
+        }
+        if self.ui.row(Rect::new(8.0, top + 75.0, MENU - 17.0, 22.0), Some(Sign::Gear), "Settings", false) {
+            self.open_settings(Default::default());
         }
         let end = size.y - 28.0;
         self.ui.lines("You can also drop the folder or the .zip of a game into this window.", 16.0, end - 26.0, TINY, MENU - 32.0, FAINT);

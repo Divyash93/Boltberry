@@ -4,8 +4,6 @@ use super::cursor::{Clipboard, Edit};
 use super::ui::*;
 use std::path::PathBuf;
 
-const SIZE: f32 = 12.0;
-const HIGH: f32 = 17.0;
 /// Space for the line numbers.
 const SIDE: f32 = 42.0;
 const TAB: usize = 4;
@@ -187,8 +185,10 @@ impl Code {
         if real != self.edit.text {
             self.edit.set(real);
         }
-        let step = ui.step(SIZE);
-        let (rows, columns) = (r.size.y / HIGH, (r.size.x - SIDE - 16.0) / step);
+        // The lines are a bit higher than the letters.
+        let (size, line_high) = (ui.code_size, (ui.code_size * 1.42).round());
+        let step = ui.step(size);
+        let (rows, columns) = (r.size.y / line_high, (r.size.x - SIDE - 16.0) / step);
         let mut changed = false;
         if ui.focus.is_none() {
             ui.show_cursor();
@@ -208,7 +208,7 @@ impl Code {
         }
 
         // The mouse.
-        let line_at = ((ui.mouse.y - r.at.y) / HIGH + self.top).floor().clamp(0.0, count as f32 - 1.0) as usize;
+        let line_at = ((ui.mouse.y - r.at.y) / line_high + self.top).floor().clamp(0.0, count as f32 - 1.0) as usize;
         let start = self.edit.place(line_at, 0);
         let line = &self.edit.text[start..self.edit.line_end(start)];
         let under = start + place(line, (ui.mouse.x - r.at.x - SIDE) / step + self.left);
@@ -245,13 +245,13 @@ impl Code {
         let range = self.edit.range();
         let mut at = 0;
         for (i, line) in self.edit.text.split('\n').enumerate() {
-            let y = r.at.y + (i as f32 - self.top) * HIGH;
+            let y = r.at.y + (i as f32 - self.top) * line_high;
             let from = at;
             at += line.len() + 1;
-            if y + HIGH < r.at.y || y > r.end().y {
+            if y + line_high < r.at.y || y > r.end().y {
                 continue;
             }
-            let whole = Rect::new(r.at.x, y, r.size.x, HIGH);
+            let whole = Rect::new(r.at.x, y, r.size.x, line_high);
             if mistake == Some(i) {
                 ui.rect(whole, RED);
             } else if i == line_now {
@@ -265,27 +265,27 @@ impl Code {
                 // A selected line end is shown as a bit of space.
                 let end = if b > from + line.len() { x(line.len()) + step * 0.6 } else { x(b - from) };
                 let start = x(a - from);
-                ui.rect(Rect::new(start, y, end - start, HIGH), LEMON_DARK);
+                ui.rect(Rect::new(start, y, end - start, line_high), LEMON_DARK);
             }
-            let middle = y + HIGH * 0.5;
+            let middle = y + line_high * 0.5;
             for (a, b, word) in words(line, berries) {
                 // Letters that can not be seen are not even asked for.
                 if x(b) > r.at.x && x(a) < r.end().x {
-                    ui.code(line[a..b].trim_end(), x(a), middle, SIZE, word.color());
+                    ui.code(line[a..b].trim_end(), x(a), middle, size, word.color());
                 }
             }
             if i == line_now && ui.focus.is_none() && ui.blink() {
-                ui.rect(Rect::new(x(self.edit.at - from) - 0.5, y + 2.0, 1.5, HIGH - 4.0), LEMON);
+                ui.rect(Rect::new(x(self.edit.at - from) - 0.5, y + 2.0, 1.5, line_high - 4.0), LEMON);
             }
             ui.only_in(r);
             let number = (i + 1).to_string();
             let x = r.at.x + SIDE - 16.0 - number.len() as f32 * ui.step(TINY);
             ui.code(&number, x, middle, TINY, if i == line_now { DIM } else { [78, 82, 76, 255] });
         }
-        let high = (count as f32 + 3.0) * HIGH;
+        let high = (count as f32 + 3.0) * line_high;
         if high > r.size.y {
             let part = r.size.y / high;
-            let bar = Rect::new(r.end().x - 6.0, r.at.y + self.top * HIGH * part + 2.0, 4.0, r.size.y * part - 4.0);
+            let bar = Rect::new(r.end().x - 6.0, r.at.y + self.top * line_high * part + 2.0, 4.0, r.size.y * part - 4.0);
             ui.round(bar, LIT, 2.0);
         }
         ui.free();

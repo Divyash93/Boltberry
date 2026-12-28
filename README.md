@@ -185,8 +185,12 @@ Good to know:
 - **Search everything**: press Ctrl+K and write what you want, like "gravity", "coin" or "jump". Enter
   goes there, and the setting lights up.
 - **The scene** has rulers at the edges, a grid, and two lines through the middle of the world: red goes
-  sideways, green goes up. The small row at its top left has the tools, the grid for lining up, and the
-  zoom.
+  sideways, green goes up. The small row at its top left has the tools and the zoom.
+- **The grid**: its button (G) hides the thin lines, and only the two lines through the middle stay. The
+  magnet next to it (Shift+G) makes berries line up in steps of 10, 20 or 50, also without the lines.
+- **Settings of the editor**: the gear at the top right, or Ctrl+comma. How big everything is, how big the
+  letters of the scripts are, if it starts with your last game, where your games are kept, the grid and the
+  rulers, and a list of all keys. They count for every game.
 - **Tools**: Choose, Move with arrows, Turn with a ring, and Size with corners. The size counts for every
   berry of that kind.
 - **The list on the left** puts berries in groups by itself: background, world, and on the screen. Find

@@ -138,6 +138,10 @@ pub struct Ui {
     pub held: Held,
     pub presses: Vec<Press>,
     pub scale: f32,
+    /// How much bigger the editor should be than Windows wants it.
+    pub bigger: f32,
+    /// How big the letters of scripts are.
+    pub code_size: f32,
     pub size: Vec2,
     clip: Option<Rect>,
     /// Where 0, 0 is on the screen and how much bigger everything is, and where the mouse really is.
@@ -289,8 +293,8 @@ pub fn prepare(engine: &mut Engine) -> TextureId {
 }
 
 /// Paints it again, for a screen where everything is bigger or smaller.
-pub fn repaint(engine: &mut Engine, boxes: TextureId) {
-    engine.replace_texture(boxes, DISCS, DISCS, &box_picture(engine.scale()), Filter::Smooth);
+pub fn repaint(engine: &mut Engine, boxes: TextureId, scale: f32) {
+    engine.replace_texture(boxes, DISCS, DISCS, &box_picture(scale), Filter::Smooth);
 }
 
 fn add_table(berries: &mut Berries, texture: TextureId, layer: f32, fixed: bool) -> KindId {
@@ -421,7 +425,7 @@ impl Ui {
             self.cell = engine.letters.width("M", 100.0, Font::Code) / 100.0;
         }
         self.time += dt;
-        self.scale = engine.scale();
+        self.scale = engine.scale() * self.bigger;
         self.size = engine.size().max(Vec2::ONE) / self.scale;
         self.press = engine.mouse_pressed(Mouse::Left).map(|p| p / self.scale);
         self.released = engine.mouse_released(Mouse::Left).is_some();
@@ -601,6 +605,15 @@ impl Ui {
     /// Where this is in the window.
     pub fn on_screen(&self, r: Rect) -> Rect {
         self.lens.map_or(r, |(from, zoom, _)| Rect { at: from + r.at * zoom, size: r.size * zoom })
+    }
+
+    /// Makes all texts so far darker, because something comes in front of them.
+    pub fn darken_texts(&mut self) {
+        for (_, shape, _) in &mut self.shapes {
+            if let Shape::Text { color, .. } = shape {
+                color[3] /= 4;
+            }
+        }
     }
 
     /// All letters are drawn in front of all boxes. So a box that covers letters that were

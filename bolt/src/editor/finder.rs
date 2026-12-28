@@ -135,7 +135,12 @@ impl Editor {
             if self.finder.open { self.finder.open = false } else { self.open_finder() }
             self.ui.presses.clear();
         }
-        self.covered = self.finder.open || self.menu.is_some();
+        self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some();
+        if self.ui.held.ctrl && !self.ui.held.alt && engine.presses().iter().any(|p| p.letter == Some(',')) {
+            if self.settings.is_some() { self.settings = None } else { self.open_settings(Default::default()) }
+            self.ui.presses.clear();
+            self.covered = self.settings.is_some();
+        }
         self.covered.then(|| Kept {
             mouse: std::mem::replace(&mut self.ui.mouse, Vec2::splat(-9999.0)),
             press: self.ui.press.take(),
@@ -149,7 +154,7 @@ impl Editor {
         (self.ui.mouse, self.ui.press, self.ui.wheel, self.ui.presses) = (kept.mouse, kept.press, kept.wheel, kept.presses);
         self.ui.pointer = Pointer::Default;
         if engine.key_pressed(Key::Escape) {
-            (self.finder.open, self.menu) = (false, None);
+            (self.finder.open, self.menu, self.settings) = (false, None, None);
             self.ui.leave_field();
         }
         self.ui.on_top = true;
@@ -157,6 +162,8 @@ impl Editor {
             self.show_finder();
         } else if self.menu.is_some() {
             self.show_menu();
+        } else if self.settings.is_some() {
+            self.show_settings();
         }
         self.ui.on_top = false;
         // The page gets nothing of it, also not in the scene.
@@ -329,7 +336,12 @@ impl Editor {
                 e.page = Page::Scene;
                 e.show_painter(true);
             })),
-            (Sign::Grid, "Grid", "G", "snap", Box::new(|e, _| e.next_grid())),
+            (Sign::Grid, "Show or hide the grid", "G", "lines viewport axis toggle on off", Box::new(|e, _| {
+                e.page = Page::Scene;
+                e.toggle_grid();
+            })),
+            (Sign::Magnet, "Line up", "Shift+G", "snap grid step", Box::new(|e, _| e.next_snap())),
+            (Sign::Gear, "Settings of the editor", "Ctrl+,", "preferences options", Box::new(|e, _| e.open_settings(Default::default()))),
             (Sign::Undo, "Undo", "Ctrl+Z", "back", Box::new(|e, g| e.undo(g, true))),
             (Sign::Redo, "Do it again", "Ctrl+Y", "redo", Box::new(|e, g| e.undo(g, false))),
             (Sign::Plus, "New berry", "Command", "add object sprite", Box::new(|e, g| e.add_plain_berry(g))),
@@ -348,6 +360,12 @@ impl Editor {
             (Sign::Home, "All games", "Command", "home projects close", Box::new(|e, g| e.go_home(g))),
         ] {
             add(sign, name, key, words, act);
+        }
+        for (name, tab, words) in settings::ALL {
+            add(Sign::Gear, name, "Setting of the editor", words, Box::new(move |e, _| {
+                e.open_settings(tab);
+                e.ui.light_up(name);
+            }));
         }
         for file in &self.media {
             add(Sign::File, file, "File", "", Box::new(|e, _| {

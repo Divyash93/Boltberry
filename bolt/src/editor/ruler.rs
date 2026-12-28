@@ -23,10 +23,23 @@ impl Editor {
         let zoom = self.eye().zoom / self.ui.scale;
         let (big, small) = steps(zoom, 64.0);
         // The grid that berries line up with is the one to see, if there is room for it.
-        if self.grid * zoom > 5.0 { (big.max(self.grid * 5.0), self.grid) } else { (big, small) }
+        if self.snap() * zoom > 5.0 { (big.max(self.snap() * 5.0), self.snap()) } else { (big, small) }
+    }
+
+    /// How much room the rulers take.
+    pub(super) fn ruler(&self) -> f32 {
+        if self.desk.rulers { RULER } else { 0.0 }
+    }
+
+    /// The step that berries line up with. 0 is none.
+    pub(super) fn snap(&self) -> f32 {
+        self.desk.snap as f32
     }
 
     pub(super) fn rulers(&mut self) {
+        if !self.desk.rulers {
+            return;
+        }
         let area = self.work_area();
         let eye = self.eye();
         let s = self.ui.scale;

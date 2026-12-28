@@ -96,10 +96,7 @@ impl Editor {
             self.held.made = self.play.made;
             self.find_hero();
         }
-        let before = std::mem::replace(&mut self.ui.scale, engine.scale());
-        if before != self.ui.scale {
-            repaint(engine, self.boxes);
-        }
+        self.fit_size(engine);
         if self.book.tick(dt) {
             self.save();
         }
@@ -152,7 +149,8 @@ impl Editor {
     pub(super) fn run_pill(&mut self, engine: &mut Engine, dt: f32) {
         const SHOWS: f32 = 2.5;
         self.run_time += dt;
-        let (s, size) = (engine.scale(), engine.size() / engine.scale());
+        self.fit_size(engine);
+        let (s, size) = (self.ui.scale, engine.size() / self.ui.scale);
         let bed = Rect::new((size.x * 0.5 - 76.0).round(), 5.0, 152.0, 25.0);
         let mouse = engine.mouse() / s;
         let near = bed.shrink(-12.0).has(mouse) && (self.pill || mouse.y < 7.0);

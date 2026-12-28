@@ -238,7 +238,7 @@ impl Editor {
             }
             (true, false) => {
                 let point = self.eye().world(mouse * self.ui.scale);
-                let step = if self.grid > 0.0 { self.grid } else { 1.0 };
+                let step = if self.snap() > 0.0 { self.snap() } else { 1.0 };
                 let point = (point / step).round() * step + 0.0;
                 self.later(move |e, g| e.drop_file(g, &file, point));
             }

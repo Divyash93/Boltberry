@@ -69,8 +69,8 @@ impl Editor {
             return;
         }
         let at = self.work_area().at + 7.0;
-        let grid = if self.grid > 0.0 { WIDE + 16.0 } else { WIDE };
-        let bed = Rect::new(at.x, at.y, WIDE * 5.0 + grid + 11.0, HIGH + 4.0);
+        let snap = if self.snap() > 0.0 { WIDE + 16.0 } else { WIDE };
+        let bed = Rect::new(at.x, at.y, WIDE * 6.0 + snap + 18.0, HIGH + 4.0);
         self.ui.framed(bed, PANEL, LINE);
         let mut x = at.x + 2.0;
         let mut next = |wide: f32| {
@@ -97,13 +97,23 @@ impl Editor {
         if self.ui.sign_button(r, Some(Sign::Tiles), "", if on { Style::On } else { Style::Ghost }) {
             self.later(move |e, _| e.show_painter(!on));
         }
-        let r = next(grid);
+        let line = next(7.0);
+        self.ui.rect(Rect::new(line.middle().x, line.at.y + 3.0, 1.0, HIGH - 6.0), LIT);
+        let r = next(WIDE);
+        let lines = self.desk.lines;
         if self.ui.over(r) {
-            self.hint = "Grid (G): off, 10, 20 or 50. Berries line up with it".into();
+            self.hint = if lines { "Hide the grid (G). The two axes stay" } else { "Show the grid (G)" }.into();
         }
-        let name = if self.grid > 0.0 { self.grid.to_string() } else { String::new() };
-        if self.ui.sign_button(r, Some(Sign::Grid), &name, if self.grid > 0.0 { Style::On } else { Style::Ghost }) {
-            self.next_grid();
+        if self.ui.sign_button(r, Some(Sign::Grid), "", if lines { Style::On } else { Style::Ghost }) {
+            self.toggle_grid();
+        }
+        let r = next(snap);
+        if self.ui.over(r) {
+            self.hint = "Line up (Shift+G): off, or in steps of 10, 20 or 50".into();
+        }
+        let name = if self.snap() > 0.0 { self.snap().to_string() } else { String::new() };
+        if self.ui.sign_button(r, Some(Sign::Magnet), &name, if self.snap() > 0.0 { Style::On } else { Style::Ghost }) {
+            self.next_snap();
         }
         // Nothing of the scene is pressed through it.
         self.ui.take_pressed(bed);
@@ -118,14 +128,22 @@ impl Editor {
         }
     }
 
-    pub(super) fn next_grid(&mut self) {
-        self.grid = match self.grid as i32 {
-            0 => 10.0,
-            10 => 20.0,
-            20 => 50.0,
-            _ => 0.0,
+    /// Shows or hides the thin lines. The two axes always stay.
+    pub(super) fn toggle_grid(&mut self) {
+        self.desk.lines = !self.desk.lines;
+        self.desk.save();
+        self.message = if self.desk.lines { "The grid is on" } else { "The grid is off. G shows it again" }.into();
+    }
+
+    pub(super) fn next_snap(&mut self) {
+        self.desk.snap = match self.desk.snap {
+            0..10 => 10,
+            10..20 => 20,
+            20..50 => 50,
+            _ => 0,
         };
-        self.message = if self.grid > 0.0 { format!("Berries line up in steps of {}", self.grid) } else { "The grid is off".into() };
+        self.desk.save();
+        self.message = if self.snap() > 0.0 { format!("Berries line up in steps of {}", self.snap()) } else { "Berries go anywhere, without steps".into() };
     }
 
     /// The keys of the tools. True if it was one of them.
@@ -136,7 +154,8 @@ impl Editor {
         }
         match letter {
             Some('t') => self.show_painter(!self.painter.on),
-            Some('g') => self.next_grid(),
+            Some('g') if self.ui.held.shift => self.next_snap(),
+            Some('g') => self.toggle_grid(),
             Some('f') => self.look_at_chosen(),
             _ => return false,
         }

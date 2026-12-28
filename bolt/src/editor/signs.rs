@@ -83,6 +83,9 @@ pub enum Sign {
     Sides,
     /// An arrow into a box.
     Import,
+    /// Berries line up.
+    Magnet,
+    Gear,
 }
 
 /// All of them, in the same order.
@@ -96,7 +99,7 @@ pub const ALL: &[Sign] = {
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
         Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Machine, Hidden,
-        Pointer, Move, Size, Front, Sides, Import,
+        Pointer, Move, Size, Front, Sides, Import, Magnet, Gear,
     ]
 };
 pub const COUNT: usize = ALL.len();
@@ -357,6 +360,25 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
         Sign::Front => vec![
             Full(&[(1.5, 1.5), (8.0, 1.5), (8.0, 8.0), (1.5, 8.0)]),
             Line(&[(10.0, 5.0), (11.5, 5.0), (11.5, 11.5), (5.0, 11.5), (5.0, 10.0)]),
+        ],
+        Sign::Gear => vec![
+            circle(6.5, 6.5, 3.6),
+            Dot(6.5, 6.5, 1.0),
+            Line(&[(10.10, 6.50), (11.70, 6.50)]),
+            Line(&[(9.05, 9.05), (10.18, 10.18)]),
+            Line(&[(6.50, 10.10), (6.50, 11.70)]),
+            Line(&[(3.95, 9.05), (2.82, 10.18)]),
+            Line(&[(2.90, 6.50), (1.30, 6.50)]),
+            Line(&[(3.95, 3.95), (2.82, 2.82)]),
+            Line(&[(6.50, 2.90), (6.50, 1.30)]),
+            Line(&[(9.05, 3.95), (10.18, 2.82)]),
+        ],
+        Sign::Magnet => vec![
+            Line(&[(2.5, 2.0), (2.5, 6.5)]),
+            Line(&[(10.5, 2.0), (10.5, 6.5)]),
+            Arc(6.5, 6.5, 4.0, 0.0, 180.0),
+            Line(&[(1.2, 4.2), (3.8, 4.2)]),
+            Line(&[(9.2, 4.2), (11.8, 4.2)]),
         ],
         Sign::Import => vec![
             Line(&[(1.5, 7.5), (1.5, 11.5), (11.5, 11.5), (11.5, 7.5)]),

@@ -29,6 +29,7 @@ mod rig;
 mod rig_page;
 mod ruler;
 mod scene;
+mod settings;
 mod shader_page;
 mod signs;
 mod starters;
@@ -162,8 +163,6 @@ pub struct Editor {
     /// The place of the world in the middle of the work area, and how much closer than normal.
     look: Vec2,
     closer: f32,
-    /// Berries line up in steps of this. 0 is off.
-    grid: f32,
     code: Code,
     creator: shader_page::Creator,
     /// Pictures, sounds and songs in the game's folder.
@@ -188,6 +187,8 @@ pub struct Editor {
     finder: finder::Finder,
     finder_mouse: Vec2,
     menu: Option<finder::Menu>,
+    /// The settings of the editor are open.
+    settings: Option<settings::Tab>,
     covered: bool,
     /// Where the right button was pressed.
     right_from: Vec2,
@@ -223,17 +224,25 @@ fn nothing(play: &mut Play) -> Loaded {
     files.load(&mut play.album).unwrap_or_else(|_| unreachable!("an empty game is fine"))
 }
 
+/// Where games are kept if nothing else was chosen. The program that people download keeps them next
+/// to itself, wherever it is started from.
+fn usual_games() -> PathBuf {
+    let usual = pack::released().map_or("games".into(), |folder| folder.join("games"));
+    let ready = usual.is_dir() || usual.is_absolute() && std::fs::create_dir_all(&usual).is_ok();
+    if ready { usual } else { ".".into() }
+}
+
 impl Editor {
     /// Opens this game, or the list of all games.
     pub fn new(place: Option<PathBuf>) -> Self {
         let mut play = Play::nothing(place.clone().unwrap_or_default());
         play.title_end = " - playing. F6 stops the time, Esc goes back to the editor";
         let parent = place.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
-        // The program that people download keeps the games next to itself, wherever it is started from.
-        let usual = crate::pack::released().map_or("games".into(), |folder| folder.join("games"));
-        let base = parent.filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| {
-            let ready = usual.is_dir() || usual.is_absolute() && std::fs::create_dir_all(&usual).is_ok();
-            if place.is_none() && ready { usual } else { PathBuf::from(".") }
+        let desk = desk::Desk::load();
+        let base = parent.filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| match &desk.games {
+            _ if place.is_some() => PathBuf::from("."),
+            Some(own) if own.is_dir() => own.clone(),
+            _ => usual_games(),
         });
         Self {
             play,
@@ -278,7 +287,6 @@ impl Editor {
             mouse_before: Vec2::ZERO,
             look: Vec2::ZERO,
             closer: 1.0,
-            grid: 0.0,
             code: Code::default(),
             creator: Default::default(),
             media: Vec::new(),
@@ -289,12 +297,13 @@ impl Editor {
             adding: false,
             panel_of: None,
             wanted: Vec::new(),
-            desk: desk::Desk::load(),
+            desk,
             alone: false,
             unsaved_desk: false,
             finder: Default::default(),
             finder_mouse: Vec2::ZERO,
             menu: None,
+            settings: None,
             covered: false,
             right_from: Vec2::ZERO,
             picker: Default::default(),
@@ -892,7 +901,7 @@ impl Editor {
             }
         }
         if wide > 820.0 {
-            let r = Rect::new(wide - 188.0, Y, 150.0, HIGH);
+            let r = Rect::new(wide - 214.0, Y, 150.0, HIGH);
             let over = self.ui.over(r);
             if over {
                 self.hint = "Finds berries, settings, scripts, files and commands".into();
@@ -904,6 +913,13 @@ impl Editor {
             if self.ui.take_pressed(r) {
                 self.later(|e, _| e.open_finder());
             }
+        }
+        let r = Rect::new(wide - 57.0, Y, 24.0, HIGH);
+        if self.ui.over(r) {
+            self.hint = "Settings of the editor (Ctrl+,)".into();
+        }
+        if self.ui.sign_button(r, Some(Sign::Gear), "", Style::Ghost) {
+            self.open_settings(Default::default());
         }
         let r = Rect::new(wide - 31.0, Y, 24.0, HIGH);
         if self.ui.over(r) {
@@ -1099,7 +1115,10 @@ impl Game for Editor {
         self.boxes = prepare(engine);
         self.make_tables(engine);
         let place = std::mem::take(&mut self.play.place);
-        if place.as_os_str().is_empty() {
+        let last = home::last_game().filter(|_| self.desk.last && place.as_os_str().is_empty());
+        if let Some(last) = last {
+            self.open(engine, last);
+        } else if place.as_os_str().is_empty() {
             self.go_home(engine);
         } else {
             self.open(engine, place);
@@ -1165,10 +1184,7 @@ impl Game for Editor {
         }
 
         if !self.playing {
-            let before = std::mem::replace(&mut self.ui.scale, engine.scale());
-            if before != self.ui.scale {
-                repaint(engine, self.boxes);
-            }
+            self.fit_size(engine);
             self.ui.begin(engine, dt);
             if !self.ui.down
                 && let Some((berry, color)) = self.painting.take()
@@ -1185,6 +1201,7 @@ impl Game for Editor {
             for file in engine.dropped().to_vec() {
                 self.take_file(engine, &file);
             }
+            self.take_answers();
             let page = self.page;
             self.edges();
             match page {
