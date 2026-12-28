@@ -58,6 +58,8 @@ pub struct World {
     heirs: Vec<Heir>,
     /// For these kinds, the column that is 1 as long as they have a parent.
     has_parent: Vec<(KindId, usize)>,
+    /// Those that turn around another point than their middle.
+    pivots: Vec<KindId>,
     casts: Vec<Cast>,
     places: Places,
     bindings: Bindings,
@@ -326,6 +328,7 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
         });
         berries.table_mut(id).far = far_of(k);
         berries.table_mut(id).stands = k.foot().map(Stand::Below);
+        berries.table_mut(id).pivot = k.pivot();
         berries.table_mut(id).stretches = k.stretch().map(|first| Stretches { first, more });
         // A ball is the same however it is turned.
         if !k.corners.is_empty() || (k.stands_turned() && (k.half.is_some() || k.stretch().is_some())) {
@@ -407,6 +410,7 @@ impl World {
             knots: Knots::default(),
             heirs: heirs(&program, &kinds),
             has_parent: has_parent(&program, &kinds),
+            pivots: kinds.iter().zip(&program.kinds).filter(|k| k.1.pivot().is_some()).map(|k| *k.0).collect(),
             casts: actors::find(&program, &kinds, &pictures.puppets),
             places: Places::new(&program),
             level: 0,
@@ -551,6 +555,7 @@ impl World {
                 }
                 to.add_values(&values);
             }
+            to.put_middles(0..to.len());
         }
         let kept = keep(&self.program.shared, &new.program.shared);
         for (value, kept) in new.ctx.host.shared.iter_mut().zip(kept) {
@@ -612,6 +617,7 @@ impl World {
             let awake: Vec<bool> = self.program.kinds.iter().enumerate().map(|(i, k)| k.always && !self.is_talk_kind(i)).collect();
             self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| awake[k]));
             glide::step(&self.program, &self.kinds, berries, dt, true);
+            self.put_middles(berries);
             self.saw(berries, Cause::Glide(None));
             self.travel(berries);
             self.go_on_talking(berries);
@@ -624,15 +630,18 @@ impl World {
         self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| !talks[k]));
         glide::step_shared(&self.program, &mut self.ctx.host.shared, dt);
         glide::step(&self.program, &self.kinds, berries, dt, false);
+        self.put_middles(berries);
         self.saw(berries, Cause::Glide(None));
         for chase in &mut self.chases {
             chase.step(berries, dt);
         }
+        self.put_pivots(berries);
         self.saw(berries, Cause::Chase);
         if self.bodies.iter().any(|b| matches!(b.moves, Moves::Free { .. })) {
             // What is carried must be where it is now.
             self.take_children(berries);
             berries.physics(&self.bodies, self.program.game.gravity, dt);
+            self.put_pivots(berries);
         }
         self.saw(berries, Cause::Physics);
         self.take_children(berries);
@@ -699,7 +708,7 @@ impl World {
             for (kind, tag) in self.kinds.iter().zip(&tags) {
                 let table = berries.table(*kind);
                 for row in 0..table.len() {
-                    let place = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+                    let place = table.place(row);
                     // What walked over to the camera stays.
                     if !far.keeps(table.column(*tag)[row] as u32, place) && !stuck.contains(&(*kind, row)) {
                         gone.push((*kind, row));
@@ -728,6 +737,33 @@ impl World {
             }
         }
         self.ctx.host.random = random;
+    }
+
+    /// Berries with a pivot stand where that is, after something moved or turned them.
+    fn put_middles(&self, berries: &mut Berries) {
+        for kind in &self.pivots {
+            let table = berries.table_mut(*kind);
+            table.put_middles(0..table.len());
+        }
+    }
+
+    /// The other way around, after the engine itself moved them.
+    fn put_pivots(&self, berries: &mut Berries) {
+        self.pivots.iter().for_each(|kind| berries.table_mut(*kind).put_pivots());
+    }
+
+    /// The same as [`World::put_middles`] for what this block changed.
+    fn put_changed(&self, berries: &mut Berries, block: usize) {
+        if self.pivots.is_empty() {
+            return;
+        }
+        let block = &self.program.blocks[block];
+        let other = if let Happens::Touch(other) = block.happens { Some(other) } else { None };
+        for (kind, changed) in [(block.kind, &block.changes_me), (other, &block.changes_other)] {
+            let Some(kind) = kind.filter(|_| !changed.is_empty()) else { continue };
+            let table = berries.table_mut(self.kinds[kind]);
+            table.put_middles(0..table.len());
+        }
     }
 
     /// Everything that sticks to another berry moves with it, and goes when that one goes.
@@ -760,7 +796,7 @@ impl World {
             let stuck: Vec<usize> = berries.sticks().filter(|s| s[0].kind() == *kind).filter_map(|s| berries.row(s[0])).collect();
             let table = berries.table_mut(*kind);
             for (i, (side, more)) in corner.into_iter().zip(more.to_array()).enumerate() {
-                let [places, moved] = table.columns_mut([i, first + i]);
+                let [places, moved] = table.columns_mut([info.place()[i], first + i]);
                 for (row, (place, moved)) in places.iter_mut().zip(moved).enumerate() {
                     let wanted = side * more;
                     if *moved != wanted {
@@ -771,6 +807,7 @@ impl World {
                     }
                 }
             }
+            table.put_middles(0..table.len());
         }
     }
 
@@ -909,11 +946,10 @@ impl World {
         let mut found: Option<[Vec2; 2]> = None;
         for kind in &game.camera {
             let table = berries.table(self.kinds[*kind]);
-            let (xs, ys) = (table.column(X), table.column(Y));
             // When all must fit, all count. Otherwise the first one of each kind.
             let count = if game.follow.fit.is_some() { usize::MAX } else { 1 };
             for row in (0..table.len()).filter(|row| !table.is_leaving(*row)).take(count) {
-                let at = Vec2::new(xs[row], ys[row]);
+                let at = table.place(row);
                 found = Some(found.map_or([at; 2], |[low, high]| [low.min(at), high.max(at)]));
             }
         }
@@ -1343,6 +1379,7 @@ impl World {
         } else {
             unsafe { self.program.run(block, &mut self.ctx, &self.me, &self.other, start, end) };
         }
+        self.put_changed(berries, block);
         self.hear();
         self.remove(berries, block);
     }
@@ -1383,6 +1420,9 @@ impl World {
                 self.hear();
                 self.remove(berries, block);
             }
+        }
+        if !pairs.is_empty() {
+            self.put_changed(berries, block);
         }
         self.pairs = pairs;
     }
@@ -1432,6 +1472,7 @@ impl World {
             for Made { kind, at, by } in host.made.drain(..) {
                 let columns = self.program.kinds[kind].columns.len();
                 let row = berries.table_mut(self.kinds[kind]).add_values(&host.made_values[at..at + columns]);
+                berries.table_mut(self.kinds[kind]).put_middles(row..row + 1);
                 if !self.program.ties.is_empty() {
                     self.knots.made(berries, self.kinds[kind], row);
                 }
@@ -1446,14 +1487,16 @@ impl World {
             for (map, x, y) in host.maps.drain(..) {
                 for group in &self.program.maps[map].groups {
                     let mut values: Vec<f32> = self.program.kinds[group.kind].columns.iter().map(|c| c.1).collect();
+                    let [across, high] = self.program.kinds[group.kind].place();
                     for [right, up, frame, row] in &group.places {
                         let table = berries.table_mut(self.kinds[group.kind]);
-                        (values[X], values[Y]) = (x + right, y + up);
+                        (values[across], values[high]) = (x + right, y + up);
                         if let Some(look) = group.look {
                             // Without animate, the picture stays.
                             look.into_iter().zip([*frame, *row, 0.0]).for_each(|(c, v)| values[c] = v);
                         }
                         let new = table.add_values(&values);
+                        table.put_middles(new..new + 1);
                         if let Some(watch) = &mut self.watch {
                             watch.made(berries, self.kinds[group.kind], new, line);
                         }
@@ -2551,6 +2594,32 @@ mod tests {
         t.world.replace(program, &mut t.berries, &Default::default(), true);
         t.step(0.1);
         assert!(near(&t, "B", 21.0, 0.0), "{:?}", t.values("B", "x"));
+    }
+
+    #[test]
+    fn berries_turn_and_grow_around_their_pivot() {
+        let mut t = Test::new("game\n  start\n    make Door at 100, 50\n    make Box at 0, 0\n    make Gun at 7, 7\nberry Door\n  picture square\n  size 40 10\n  pivot left\n  hits = 0\n  every frame\n    angle = 90\n  touch Box\n    hits += 1\nberry Box\n  size 10\n  x = 1\n  every frame\n    x = 100\n    y = 75\nberry Gun\n  size 20\n  pivot -5 0\n  start\n    make Flash at 10, 0\n      stick to me\n  every frame\n    x = Box.x\n    y = 0\n    angle = 180\n    scale = 2\nberry Flash\n  size 2\n");
+        t.step(0.1).step(0.1);
+        assert!(near(&t, "Door", 100.0, 50.0), "its hinge stays");
+        let middle = |t: &Test, kind: usize| t.berries.table(t.world.kinds[kind]).column(X)[0];
+        assert!((middle(&t, 0) - 100.0).abs() < 0.01 && t.values("Door", "hits")[0] >= 1.0, "it stands up and touches the box");
+        assert!(near(&t, "Gun", 100.0, 0.0) && (middle(&t, 2) - 90.0).abs() < 0.01, "{}", middle(&t, 2));
+        // The place of a child is seen from the pivot too.
+        assert!(near(&t, "Flash", 94.0, 14.0), "{:?} {:?}", t.values("Flash", "x"), t.values("Flash", "y"));
+        // A new pivot while the game goes on: the place stays, and the picture moves over.
+        let new = Program::new(&["game\n  start\n    make Door at 100, 50\nberry Door\n  picture square\n  size 40 10\n  pivot bottom right\n"]).unwrap();
+        t.world.replace(new, &mut t.berries, &Default::default(), false);
+        t.step(0.1);
+        assert!(near(&t, "Door", 100.0, 50.0) && (middle(&t, 0) - 95.0).abs() < 0.01, "{}", middle(&t, 0));
+    }
+
+    #[test]
+    fn physics_and_walkers_take_their_pivot_along() {
+        let mut t = Test::new("game\n  gravity 900\n  start\n    make Player at 0, 20\n    make Floor at 0, 0\n    make Ghost at 200, 80\nberry Player\n  picture square\n  size 20 40\n  pivot bottom\n  physics\nberry Floor\n  picture square\n  size 900 10\n  pivot top\n  solid\nberry Ghost\n  size 20\n  pivot top\n  chase Player\n  speed = 100\n");
+        seconds(&mut t, 1.0);
+        assert!(near(&t, "Player", 0.0, 0.0), "its feet stand on the floor: {:?}", t.values("Player", "y"));
+        let (x, y) = (t.values("Ghost", "x")[0], t.values("Ghost", "y")[0]);
+        assert!(((x - 200.0).hypot(y - 80.0) - 100.0).abs() < 3.0 && x < 120.0, "{x} {y}");
     }
 
     #[test]

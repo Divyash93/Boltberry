@@ -5,7 +5,7 @@
 //! again from a copy, with machine code that says what it does. The same things happen again to
 //! the last bit, so the answer is about what really happened.
 
-use boltberry::{Berries, Berry, KindId, Vec2, X, Y};
+use boltberry::{Berries, Berry, KindId, Vec2};
 use boltberry_script::{At, Ctx, KindInfo};
 
 /// More removed berries than this are not remembered.
@@ -151,7 +151,7 @@ impl Watch {
     pub fn removed(&mut self, berries: &Berries, kinds: &[KindId], kind: usize, row: usize, cause: Cause) {
         let table = berries.table(kinds[kind]);
         if self.gone.len() < MOST_GONE {
-            let place = Vec2::new(table.column(X)[row], table.column(Y)[row]);
+            let place = table.place(row);
             self.gone.push(Gone { frame: self.frame, kind, place, cause });
         }
     }

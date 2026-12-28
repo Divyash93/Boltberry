@@ -162,6 +162,8 @@ pub struct Table {
     pub stands: Option<Stand>,
     /// Set if single berries can be bigger or slanted.
     pub stretches: Option<Stretches>,
+    /// The first of four columns, if berries turn around another point than their middle: see `pivot.rs`.
+    pub pivot: Option<usize>,
     /// Rows that only look stretched for one picture, although their kind has no columns for it.
     pub tried: Vec<(usize, Stretch)>,
     pub(crate) changes: u64,
@@ -196,6 +198,7 @@ impl Table {
             far: None,
             stands: None,
             stretches: None,
+            pivot: None,
             tried: Vec::new(),
             changes: 0,
             turned: 1,

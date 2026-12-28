@@ -127,12 +127,13 @@ pub struct Heir {
 impl Table {
     fn spot(&self, row: usize) -> Spot {
         let stretch = self.stretches.map_or([1.0, 1.0, 1.0, 0.0], |s| std::array::from_fn(|i| self.column(s.first + i)[row]));
-        Spot { at: Vec2::new(self.column(X)[row], self.column(Y)[row]), angle: self.column(ANGLE)[row], stretch }
+        Spot { at: self.place(row), angle: self.column(ANGLE)[row], stretch }
     }
 
     /// Writes only what is different, so that nobody looks at things again that stand still.
     fn put_spot(&mut self, row: usize, old: &Spot, new: &Spot) {
-        for (column, old, new) in [(X, old.at.x, new.at.x), (Y, old.at.y, new.at.y), (ANGLE, old.angle, new.angle)] {
+        let [x, y] = self.place_columns();
+        for (column, old, new) in [(x, old.at.x, new.at.x), (y, old.at.y, new.at.y), (ANGLE, old.angle, new.angle)] {
             if old != new {
                 self.column_mut(column)[row] = new;
             }
@@ -140,6 +141,7 @@ impl Table {
         if let Some(s) = self.stretches.filter(|_| old.stretch != new.stretch) {
             (0..4).for_each(|i| self.column_mut(s.first + i)[row] = new.stretch[i]);
         }
+        self.put_middles(row..row + 1);
     }
 }
 
@@ -256,7 +258,7 @@ impl Berries {
             let (Some([vx, vy]), Some(row)) = (speed(child.kind), self.row(child)) else { continue };
             carried.push((child.kind, row));
             let table = self.table_mut(child.kind);
-            let at = table.spot(row).at;
+            let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
             if let Some(before) = self.sticks.all[i].before.replace(at)
                 && dt > 0.0
             {

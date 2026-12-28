@@ -1,7 +1,7 @@
 //! Runs dialogs: which step comes next, and the box with what is said.
 
 use super::World;
-use boltberry::{Berries, Vec2, Y};
+use boltberry::{Berries, Vec2};
 use boltberry_script::{Happens, Program, TALK_BERRIES};
 
 /// The most answers that can be chosen from.
@@ -158,7 +158,7 @@ impl World {
                         }
                     }
                     // The answers stand above each other, the last one at the bottom.
-                    values[Y] += (count - 1 - i) as f32 * Vec2::from(info.size).y * 1.18;
+                    values[info.place()[1]] += (count - 1 - i) as f32 * Vec2::from(info.size).y * 1.18;
                     if *kind == t.kinds[ANSWER] && i == 0 {
                         column(*kind, "chosen").into_iter().for_each(|c| values[c] = 1.0);
                     }

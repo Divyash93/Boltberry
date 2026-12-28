@@ -255,12 +255,14 @@ impl Editor {
                 if (place - eye.center).abs().cmpgt(far + half).any() {
                     continue;
                 }
-                (stamp.values[X], stamp.values[Y]) = (place.x, place.y);
+                let [x, y] = info.place();
+                (stamp.values[x], stamp.values[y]) = (place.x, place.y);
                 if let Some([f, r, animate]) = stamp.look {
                     (stamp.values[f], stamp.values[r], stamp.values[animate]) = (frame, row, 0.0);
                 }
                 let table = engine.berries.table_mut(world.kinds()[stamp.kind]);
                 let at = table.add_values(&stamp.values);
+                table.put_middles(at..at + 1);
                 if faint {
                     let [r, g, b, a] = info.color;
                     table.looks_mut()[at].color = [r, g, b, a / 7];

@@ -11,7 +11,7 @@ use crate::corners::cut;
 use crate::lists::{Change, ListInfo};
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
-    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, STRETCH, Tie, To, Wanted, Words, X, Y, Z,
+    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, PIVOT, Picture, PictureFile, SOUNDS, STRETCH, Tie, To, Wanted, Words, X, Y, Z,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -188,6 +188,8 @@ pub struct Checked {
 enum Missing {
     /// The values of [`STRETCH`].
     Stretch(String),
+    /// The values of [`PIVOT`].
+    Pivot(String),
     /// What this kind wants to know about its parent, and true if that is words. Without a name: if it has one.
     Heir(String, Option<String>, bool),
 }
@@ -618,18 +620,26 @@ impl Scope<'_> {
         match column_of(kind, name) {
             Some(c) => Ok(c),
             None => {
-                if STRETCH.iter().any(|s| s.0 == name) {
-                    self.all.missing.replace(Some(Missing::Stretch(kind.name.clone())));
-                }
+                self.ask_for(kind, name);
                 let hint = guess(name, kind.columns.iter().map(|(n, _)| n.as_str()));
                 fail(at, format!("{} has no value called \"{name}\"{hint}", kind.name))
             }
         }
     }
 
+    /// Some values are only there for kinds that use them. This one does.
+    fn ask_for(&self, kind: &KindInfo, name: &str) {
+        let has = |all: &[(&str, f32)]| all.iter().any(|v| v.0 == name);
+        if has(&STRETCH) {
+            self.all.missing.replace(Some(Missing::Stretch(kind.name.clone())));
+        } else if has(&PIVOT) {
+            self.all.missing.replace(Some(Missing::Pivot(kind.name.clone())));
+        }
+    }
+
     fn unknown<T>(&self, at: At, name: &str) -> Result<T> {
-        if let (Some(kind), true) = (self.kind, STRETCH.iter().any(|s| s.0 == name)) {
-            self.all.missing.replace(Some(Missing::Stretch(self.all.kinds[kind].name.clone())));
+        if let Some(kind) = self.kind {
+            self.ask_for(&self.all.kinds[kind], name);
         }
         if self.list_named(name).is_some() {
             return fail(at, format!("\"{name}\" is a list. Take one of it, like {name}[1], or count({name}) for how many there are"));
@@ -1815,6 +1825,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         let (mut reach, mut picture, mut file, mut frames, mut moving) = (None, None, None, None, None);
         // A setting that needs a body, and whether it must be one that moves.
         let mut bodily: Option<(At, &String, bool)> = None;
+        let mut pivot = None;
         // Values that come with light and other things for the eye.
         let mut eye = Vec::new();
         for (at, name, setting) in &part.settings {
@@ -1873,6 +1884,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     kind.size = numbers(*at, name, setting, "size 32, or: size 60 20")?;
                     kind.wanted = Wanted::Exact;
                 }
+                ("pivot", _) => pivot = Some(crate::pivots::read(*at, setting, kind.text.is_some())?),
                 ("layer", _) => [kind.layer] = numbers(*at, name, setting, "layer 2")?,
                 ("stands", Setting::Words(w)) if w.is_empty() => kind.stands = Some(f32::NAN),
                 ("stands", _) => kind.stands = Some(numbers::<1>(*at, name, setting, "stands. Or how far the feet are below its middle: stands 20")?[0]),
@@ -2021,7 +2033,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
-                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader",
+                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -2186,6 +2198,20 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         if stretches {
             kind.columns.extend(STRETCH.iter().map(|(name, value)| (name.to_string(), *value)));
         }
+        let turns_around = |name: &str| PIVOT[..2].iter().any(|p| p.0 == name);
+        let pivots = pivot.is_some() || added.contains(&Missing::Pivot(name.clone())) || part.values.iter().any(|v| turns_around(&v.1));
+        if pivots {
+            // Its place is another column from now on, so that is the one that every script finds.
+            kind.columns.iter_mut().zip(crate::MIDDLE).for_each(|(c, middle)| c.0 = middle.into());
+            kind.columns.extend(PIVOT.iter().map(|(name, value)| (name.to_string(), *value)));
+            let first = kind.pivot().expect("just made");
+            match pivot {
+                Some(crate::pivots::Pivot::At(at)) => (0..2).for_each(|i| kind.columns[first + i].1 = at[i]),
+                Some(crate::pivots::Pivot::Side(side)) => kind.pivot_side = Some(side),
+                None => {}
+            }
+            kind.pivot_up();
+        }
         for (at, name, value) in &part.values {
             let (value, text) = first_value(*at, value)?;
             if text {
@@ -2201,6 +2227,12 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 Some(c) if kind.body == Body::Physics && kind.turns && name == SPIN => kind.columns[c].1 = value,
                 Some(c) if more.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
                 Some(c) if stretches && given(name) => kind.columns[c].1 = value,
+                Some(c) if pivots && PIVOT.iter().any(|p| p.0 == name) => {
+                    if turns_around(name) && pivot.is_some() {
+                        return fail(*at, "Its pivot is already given. Take out this line or the one with: pivot");
+                    }
+                    kind.columns[c].1 = value;
+                }
                 Some(c) if chasing && name == "speed" => kind.columns[c].1 = value,
                 Some(c) if eye.iter().any(|e| e.0 == name) => kind.columns[c].1 = value,
                 Some(Z) => return fail(*at, "To choose what is in front, write: layer 2"),

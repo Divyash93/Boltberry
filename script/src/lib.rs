@@ -24,6 +24,7 @@ mod outside;
 mod parts;
 mod patch;
 mod pieces;
+mod pivots;
 mod read;
 mod scene;
 mod states;
@@ -56,6 +57,12 @@ pub const OWN: usize = 4;
 /// How big one berry is, how wide and how high, and how slanted in degrees. A kind only has these
 /// if anybody uses one of them.
 pub const STRETCH: [(&str, f32); 4] = [("scale", 1.0), ("scalex", 1.0), ("scaley", 1.0), ("shear", 0.0)];
+
+/// The point that one berry turns and grows around, seen from its middle, and then where that point is. A kind
+/// only has these if anybody uses one of the first two. Its x and y are here then, and the first columns say
+/// where its middle is: they are called [`MIDDLE`].
+pub const PIVOT: [(&str, f32); 4] = [("pivotx", 0.0), ("pivoty", 0.0), ("x", 0.0), ("y", 0.0)];
+pub(crate) const MIDDLE: [&str; 2] = ["middle x", "middle y"];
 
 /// Names of the ready made sounds. The engine has a sound for each of them.
 pub const SOUNDS: [&str; 9] =
@@ -282,6 +289,8 @@ pub struct KindInfo {
     pub color: [u8; 4],
     pub size: [f32; 2],
     pub wanted: Wanted,
+    /// The pivot is at a side: -1 is left or down, 1 is right or up.
+    pub pivot_side: Option<[f32; 2]>,
     pub layer: f32,
     /// Berries of one layer that stand on the ground: whoever is lower is in front. How far their feet are
     /// below their place, or not a number for the lower edge.
@@ -401,6 +410,23 @@ impl KindInfo {
         self.columns.windows(STRETCH.len()).position(|all| all.iter().zip(&STRETCH).all(|(a, b)| a.0 == b.0))
     }
 
+    /// The first column of [`PIVOT`], if it has them.
+    pub fn pivot(&self) -> Option<usize> {
+        self.columns.windows(PIVOT.len()).position(|all| all.iter().zip(&PIVOT).all(|(a, b)| a.0 == b.0))
+    }
+
+    /// Where it keeps the place that scripts know: its x and y.
+    pub fn place(&self) -> [usize; 2] {
+        self.pivot().map_or([X, Y], |first| [first + 2, first + 3])
+    }
+
+    /// The pivot is at a side or a corner, so it needs to know how big the berry is.
+    pub(crate) fn pivot_up(&mut self) {
+        if let (Some(side), Some(first)) = (self.pivot_side, self.pivot()) {
+            (0..2).for_each(|i| self.columns[first + i].1 = side[i] * self.size[i].abs() * 0.5);
+        }
+    }
+
     /// How far its feet are below its place, if it stands on the ground.
     pub fn foot(&self) -> Option<f32> {
         self.stands.map(|foot| if foot.is_nan() { self.size[1].abs() * 0.5 } else { foot })
@@ -429,6 +455,7 @@ impl KindInfo {
             Wanted::Exact => {}
         }
         self.shape_up();
+        self.pivot_up();
     }
 
     /// Chooses with what it touches, if the script does not say so.
@@ -456,6 +483,7 @@ impl Default for KindInfo {
             color: [255; 4],
             size: [32.0; 2],
             wanted: Wanted::Own,
+            pivot_side: None,
             layer: 0.0,
             stands: None,
             font: None,

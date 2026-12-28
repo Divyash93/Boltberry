@@ -28,6 +28,7 @@ mod music;
 #[cfg(target_arch = "wasm32")]
 mod page;
 mod physics;
+mod pivot;
 mod picture;
 mod rays;
 mod run;
