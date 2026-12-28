@@ -692,7 +692,8 @@ impl Physics {
         same
     }
 
-    fn gather(&mut self, berries: &Berries, bodies: &[Body], pull: f32, dt: f32) {
+    /// `carried` are the rows that hang on another berry, sorted. They do not fall and push nobody.
+    fn gather(&mut self, berries: &Berries, bodies: &[Body], carried: &[(KindId, usize)], pull: f32, dt: f32) {
         (self.things.clear(), self.rows.clear(), self.starts.clear());
         let fresh = self.turning.begin(bodies);
         if fresh {
@@ -707,9 +708,10 @@ impl Physics {
             let all_rough = body.is_rough();
             let table = berries.table(body.kind);
             let [x, y, vx, vy] = [X, Y, vx, vy].map(|c| table.column(c));
+            let held = |row: usize| !carried.is_empty() && carried.binary_search(&(body.kind, row)).is_ok();
             for row in 0..table.len() {
                 let (at, speed) = (Vec2::new(x[row], y[row]), Vec2::new(vx[row], vy[row]));
-                if table.is_leaving(row) || !at.is_finite() || !speed.is_finite() {
+                if table.is_leaving(row) || !at.is_finite() || !speed.is_finite() || held(row) {
                     continue;
                 }
                 self.rows.push((row as u32, 0));
@@ -955,7 +957,9 @@ impl Physics {
 
     /// Moves everything on by `dt` seconds. `pull` is how fast falling things become faster.
     pub fn step(&mut self, berries: &mut Berries, bodies: &[Body], pull: f32, dt: f32) {
-        self.gather(berries, bodies, pull, dt);
+        let speed = |kind| bodies.iter().find(|b| b.kind == kind).and_then(|b| if let Moves::Free { speed, .. } = b.moves { Some(speed) } else { None });
+        let carried = berries.carry(speed, dt);
+        self.gather(berries, bodies, &carried, pull, dt);
         let free = self.rows.len();
         if free == 0 || dt <= 0.0 {
             return;

@@ -25,6 +25,7 @@ struct Page {
 pub struct Moment {
     pages: Vec<Page>,
     physics: Kept,
+    sticks: crate::stick::Sticks,
 }
 
 fn bytes<T: bytemuck::NoUninit>(list: &[T]) -> &[u8] {
@@ -95,7 +96,7 @@ impl Moment {
     /// About how many bytes this needs. What it shares with the copy `old` is not counted.
     pub fn weight(&self, old: Option<&Moment>) -> usize {
         let pages = self.pages.iter().enumerate();
-        pages.map(|(i, p)| p.weight(old.and_then(|o| o.pages.get(i)))).sum::<usize>() + self.physics.weight()
+        pages.map(|(i, p)| p.weight(old.and_then(|o| o.pages.get(i)))).sum::<usize>() + self.physics.weight() + self.sticks.weight()
     }
 }
 
@@ -104,7 +105,7 @@ impl Berries {
     /// that was made before, if there is one.
     pub fn copy(&self, kinds: usize, old: Option<&Moment>) -> Moment {
         let page = |(i, table)| Page::new(table, old.and_then(|o| o.pages.get(i)));
-        Moment { pages: self.tables[..kinds].iter().enumerate().map(page).collect(), physics: self.physics.keep() }
+        Moment { pages: self.tables[..kinds].iter().enumerate().map(page).collect(), physics: self.physics.keep(), sticks: self.sticks.clone() }
     }
 
     /// Everything is like it was in this copy. The kinds must be the same as then. Kinds that were
@@ -114,6 +115,7 @@ impl Berries {
             page.put_into(table);
         }
         self.physics.go_back(&moment.physics);
+        self.sticks.clone_from(&moment.sticks);
     }
 }
 

@@ -20,7 +20,7 @@ pub const ANGLE: usize = 3;
 pub const OWN: usize = 4;
 
 /// Names a kind of berry. A plain number, so scripts can hold one too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KindId(pub(crate) u32);
 
 /// Names one berry for as long as it lives. After the berry is removed this name
@@ -445,6 +445,7 @@ pub struct Berries {
     pub(crate) tables: Vec<Table>,
     grid: Grid,
     pub(crate) physics: Physics,
+    pub(crate) sticks: crate::stick::Sticks,
 }
 
 impl Berries {
@@ -512,7 +513,7 @@ impl Berries {
         self.physics.ties.knots.iter().map(|k| (k.ends, k.how))
     }
 
-    /// Takes over the knots of other berries that are in the same rows here. `kind` says what each
+    /// Takes over the knots and the children of other berries that are in the same rows here. `kind` says what each
     /// kind is called here.
     pub fn take_ties(&mut self, old: &Berries, kind: impl Fn(KindId) -> Option<KindId>) {
         for knot in &old.physics.ties.knots {
@@ -521,6 +522,7 @@ impl Berries {
                 self.physics.ties.knots.push(Knot { ends: [a, b], ..*knot });
             }
         }
+        self.take_sticks(old, kind);
     }
 
     /// Where a berry is in its table right now. None once it has been removed.
