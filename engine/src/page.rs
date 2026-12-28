@@ -16,6 +16,11 @@ pub fn canvas() -> Result<HtmlCanvasElement, String> {
     Ok(canvas)
 }
 
+/// Is a finger what people use here, like on a phone?
+pub fn touches() -> bool {
+    window().and_then(|w| w.match_media("(pointer: coarse)").ok().flatten()).is_some_and(|m| m.matches())
+}
+
 pub fn set_title(title: &str) {
     if let Some(page) = window().and_then(|w| w.document()) {
         page.set_title(title);

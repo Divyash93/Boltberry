@@ -6,6 +6,7 @@ use crate::areas::Areas;
 use crate::bindings::Bindings;
 use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
+use crate::touch::Touched;
 use crate::why::{Cause, Watch};
 #[path = "widgets.rs"]
 pub mod widgets;
@@ -112,6 +113,7 @@ struct Places {
     wheel: Option<usize>,
     camera: [Option<usize>; 4],
     paused: Option<usize>,
+    phone: Option<usize>,
     area: [Option<usize>; 2],
     level: Option<usize>,
     /// For every kind: the column that is 1 for berries that stay when a level ends.
@@ -132,6 +134,7 @@ impl Places {
             wheel: program.find("mouse wheel"),
             camera: ["camera x", "camera y", "camera zoom", "camera angle"].map(|n| program.find(n)),
             paused: program.find("paused now"),
+            phone: program.find("phone now"),
             area: ["area x", "area y"].map(|n| program.find(n)),
             level: program.find("level number"),
             stays: columns("stays always"),
@@ -598,6 +601,30 @@ impl World {
         self.saw(berries, Cause::Looks);
         self.look(berries, dt);
         self.come_near(berries);
+    }
+
+    /// Tells the game what fingers do. The keys must be in the input too. Call it before [`World::step`].
+    pub fn use_fingers(&mut self, berries: &mut Berries, touched: &Touched) {
+        self.bindings.touches = touched.phone;
+        if let Some(place) = self.places.phone {
+            self.ctx.host.shared[place] = touched.phone as u8 as f32;
+        }
+        for (i, info) in self.program.kinds.iter().enumerate().filter(|k| k.1.press.is_some()) {
+            let column = info.columns.iter().position(|c| c.0 == "held").expect("every button has it");
+            let table = berries.table_mut(self.kinds[i]);
+            let held = table.column_mut(column);
+            held.fill(0.0);
+            for (_, row) in touched.held.iter().filter(|h| h.0 == i) {
+                if let Some(held) = held.get_mut(*row) {
+                    *held = 1.0;
+                }
+            }
+        }
+    }
+
+    /// The key that a button on the screen for this action stands for.
+    pub fn key_of(&self, action: usize) -> usize {
+        self.bindings.first(action)
     }
 
     /// Did the script say `paused = 1`?

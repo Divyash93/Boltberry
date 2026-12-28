@@ -853,6 +853,42 @@ Give a key a name under `game`, and the player can choose another one while play
 
 What the player chose is kept when the game is closed.
 
+### Buttons and a stick for phones
+
+Somebody with a phone has no keys. One line puts them on the screen, and the game needs no other change:
+
+    game
+      keys jump space w padA
+      phone stick jump
+
+Only people with a touch screen see it. More than one finger works, so the player can run and jump at the
+same time. `games/hills` has it too. To try it with the mouse, switch on Try it here under On a phone in Project
+settings, or write `phone` behind the command:
+
+    cargo run --release -p bolt -- games/hills phone
+
+A berry can be such a button too, with your own picture:
+
+    berry Fire
+      picture ball
+      size 80
+      fixed bottom right
+      press x
+
+      every frame
+        y = -200 - held * 6
+
+| Write | What it does |
+|---|---|
+| `phone stick` | A stick at the lower left. It is `stick.x` and `stick.y`, and also the arrow keys |
+| `phone arrows` | Two buttons there instead, for the keys left and right |
+| `phone stick jump x` | Up to 6 round buttons at the lower right, each for a key or for a name from `keys`. They go away in a pause and while somebody talks |
+| `press jump` | For a berry: while a finger or the mouse is on it, this key is down. People without a phone see it too. If they should not, make it with: `if phone = 1` |
+| `held` | 1 while a finger is on this berry, or 0 |
+| `phone` | 1 if the player uses a touch screen, or 0 |
+
+A finger that is on none of them is the mouse with its left button.
+
 ### Smooth moves, animations and states
 
 | Write | What it does |
@@ -1091,7 +1127,8 @@ any web page as it is, for example on itch.io or GitHub Pages.
 - **Scripts** become machine code there too: the game makes its own WebAssembly when it starts.
 - **Drawing** uses WebGPU, or WebGL2 where that is missing.
 - **Keys, mouse, gamepad, sound and `save`** work like on Windows. Sound begins with the first click, key or
-  touch, because browsers want it that way. The first finger on a phone is the left mouse button.
+  touch, because browsers want it that way. On a phone, a finger is the left mouse button, and
+  [buttons on the screen](#buttons-and-a-stick-for-phones) are the keys: [play Hills](https://divyash93.github.io/Boltberry/play/hills.html).
 - **Not there**: videos stay black, and only one CPU core is used.
 - Tested in Edge and Chrome on Windows. Not yet in Firefox, Safari or on real phones.
 
@@ -1102,7 +1139,7 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
 - **Looks**: shadows from the sun, lamps that shine in one direction. Things do not swim by themselves: a few lines of script do it.
-- **Playing**: more than one finger and buttons on the screen, games for several players over the internet. In menus: lists that open or scroll.
+- **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.
 - **Making games**: apps for phones, Mac and Linux. In a browser a game uses one CPU core, and videos stay black.

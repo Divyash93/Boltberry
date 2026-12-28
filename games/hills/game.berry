@@ -2,6 +2,9 @@
 game
   title "Hills"
   size 960 540
+  # Only those with a touch screen see these buttons.
+  keys jump space
+  phone arrows jump
   background 126 186 226
   camera Player
   camera.offset 0 90
@@ -77,8 +80,8 @@ berry Near
 # What the player walks on.
 berry Ground
   picture square
-  size 4000 300
-  y = -320
+  size 4000 1200
+  y = -770
   color 74 122 74
   solid
   always
@@ -112,7 +115,7 @@ berry Player
       vx = -330
     if key right
       vx = 330
-    if pressed space and ground
+    if pressed jump and ground
       vy = 560
       play jump
 

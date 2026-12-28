@@ -4,6 +4,7 @@ use crate::actors::Puppet;
 use crate::cinema::{Cinema, paint};
 use crate::files::{Album, Film, Files, Loaded, Rig, Stamp};
 use crate::monitor::Monitor;
+use crate::touch::Touch;
 use crate::rewind::{Input, Tape};
 use crate::show::Show;
 use crate::why::Watch;
@@ -115,6 +116,8 @@ pub struct Play {
     /// Particles, lights, screen effects and shaders.
     pub show: Show,
     monitor: Monitor,
+    /// Buttons on the screen for fingers.
+    pub touch: Touch,
     pub world: Option<World>,
     pub pictures: Pictures,
     keys: Vec<Key>,
@@ -167,6 +170,7 @@ impl Play {
             songs: Vec::new(),
             show: Show::default(),
             monitor: Monitor::default(),
+            touch: Touch::default(),
             world: None,
             pictures: Pictures::default(),
             keys: keys(),
@@ -209,6 +213,7 @@ impl Play {
         let version = Rc::new(Version::from(loaded));
         self.use_files(engine, &version);
         self.monitor.forget();
+        self.touch.begin();
         (self.monitor.held, self.monitor.quiet) = (false, false);
         (self.tape, self.watching, self.drawn) = (None, None, false);
         self.made += 1;
@@ -607,6 +612,7 @@ impl Play {
     fn take_over(&mut self, engine: &mut Engine, version: &Rc<Version>, again: bool) {
         self.use_files(engine, version);
         self.monitor.forget();
+        self.touch.forget();
         self.made += 1;
         let world = self.world.as_mut().unwrap();
         world.replace(version.program.clone(), &mut engine.berries, &self.pictures, again);
@@ -664,6 +670,7 @@ impl Play {
         if other {
             self.use_files(engine, &copy.version);
             self.monitor.forget();
+            self.touch.forget();
             self.made += 1;
             engine.berries = Berries::default();
             copy.world.add_tables(&mut engine.berries, &self.pictures);
@@ -772,6 +779,7 @@ impl Play {
             return None;
         }
         if self.monitor.held && !one_more {
+            self.touch.hide(engine);
             engine.gamepad.stop_rumble();
             self.hold(engine, real);
             return None;
@@ -903,12 +911,20 @@ impl Play {
         let (down, pressed) = all.split_at_mut(KEYS.len());
         add_pad(down, |button| pad.down(button));
         add_pad(pressed, |button| pad.pressed(button));
+        let touched = self.world.as_ref().map(|world| self.touch.look(engine, world)).unwrap_or_default();
+        for key in &touched.pressed {
+            pressed[*key] |= 1 - down[*key];
+        }
+        touched.down.iter().for_each(|key| down[*key] = 1);
+        // Whoever is pushed further, stick or gamepad.
+        let left = if touched.stick.length_squared() > pad.left.length_squared() { touched.stick } else { pad.left };
         Input {
             dt,
             keys: all,
-            pad: [pad.left.x, pad.left.y, pad.right.x, pad.right.y, pad.triggers[0], pad.triggers[1]],
+            pad: [left.x, left.y, pad.right.x, pad.right.y, pad.triggers[0], pad.triggers[1]],
             window: engine.size().max(Vec2::ONE),
             mouse: engine.mouse(),
+            touched,
             wheel: engine.wheel(),
             ended: Vec::new(),
             typed: self.typed(engine),
@@ -947,6 +963,7 @@ impl Play {
         world.point(input.window, input.mouse, input.wheel);
         world.ctx.host.keys = input.keys;
         world.typed.clone_from(&input.typed);
+        world.use_fingers(&mut engine.berries, &input.touched);
         for (name, value) in PAD_VALUES.iter().zip(input.pad) {
             if let Some(place) = world.program().find(name) {
                 world.ctx.host.shared[place] = value;
@@ -977,6 +994,7 @@ impl Play {
             engine.gamepad.rumble(strength, seconds);
         }
         self.monitor.draw(engine, world, &self.pictures, views);
+        self.touch.draw(engine, world, &self.pictures, views[1]);
         let view = world.views(input.window)[0];
         for (sound, volume, pitch, from) in world.ctx.host.played.drain(..) {
             let (loud, side) = heard(from.into(), view);

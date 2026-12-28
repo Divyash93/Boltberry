@@ -599,7 +599,7 @@ impl Scope<'_> {
         let known = mine
             .chain(self.all.shared.iter().map(|(n, _)| n.as_str()))
             .chain(self.locals.iter().map(|(n, _)| n.as_str()))
-            .chain(["dt", "time", "width", "height", "level", "over", "clicked", "paused"]);
+            .chain(["dt", "time", "width", "height", "level", "over", "clicked", "paused", "phone"]);
         fail(at, format!("I do not know \"{name}\"{}", guess(name, known)))
     }
 
@@ -756,6 +756,7 @@ impl Scope<'_> {
                     "width" => Num::Const(self.all.game.size[0]),
                     "height" => Num::Const(self.all.game.size[1]),
                     "paused" => self.hidden("paused now", 0.0),
+                    "phone" => self.hidden("phone now", 0.0),
                     "language" => self.hidden("language now", 0.0),
                     "talking" => self.hidden("talking now", 0.0),
                     _ if self.all.languages.iter().any(|l| l.0 == *name) => {
@@ -1529,6 +1530,26 @@ fn action(all: &Checked, at: At, words: &[String]) -> Result<Action> {
     Ok(Action { name, keys })
 }
 
+/// The most round buttons on a phone, besides the stick.
+const MOST_BUTTONS: usize = 6;
+const PHONE: &str = "Write what is on the screen of a phone, like: phone stick space. Or: phone arrows jump";
+
+/// The key or the name for keys that a button on the screen stands for.
+fn press(all: &Checked, at: At, name: &str) -> Result<crate::Press> {
+    if let Some(i) = all.actions.iter().position(|a| a.name == name) {
+        return Ok(crate::Press::Action(i));
+    }
+    let low = name.to_lowercase();
+    match KEYS.iter().position(|k| *k == low) {
+        Some(_) if low.ends_with("mouse") => fail(at, "A finger already is the mouse. Use a key, like: space"),
+        Some(i) => Ok(crate::Press::Key(i)),
+        None => {
+            let hint = guess(name, all.actions.iter().map(|a| a.name.as_str()).chain(KEYS));
+            fail(at, format!("I do not know the key \"{name}\"{hint}. {PHONE}. Give keys a name like this: keys jump space w"))
+        }
+    }
+}
+
 /// `corners 12`, `corners 12 8`, or `corners 4 to 12`.
 fn corners(at: At, setting: &Setting) -> Result<[f32; 4]> {
     let two = |n: &[f32]| matches!(n.len(), 1 | 2).then(|| [n[0], *n.get(1).unwrap_or(&n[0])]);
@@ -1600,6 +1621,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
     }
     let (mut camera, mut saved, mut chases, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut ignores, mut written) = (Vec::new(), Vec::new());
+    let (mut phone, mut presses) = (Vec::new(), Vec::new());
     for part in parts.iter().filter(|p| p.effect) {
         effects::check_effect(&mut all, part)?;
     }
@@ -1653,10 +1675,12 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                         let action = action(&all, *at, w)?;
                         all.actions.push(action);
                     }
+                    ("phone", Setting::Words(w)) => phone.extend(w.iter().map(|w| (*at, w.clone()))),
+                    ("phone", _) => return fail(*at, PHONE),
                     ("keys", _) => return fail(*at, "Write a name, and the keys for it, like: keys jump space w padA"),
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "window", "pointer", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "phone", "window", "pointer", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }
@@ -1752,6 +1776,11 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 ("always", Setting::Words(w)) if w.is_empty() => kind.always = true,
                 ("choice", Setting::Words(w)) if w.is_empty() => kind.choice = true,
                 ("choice", _) => return fail(*at, "Write only: choice"),
+                ("press", Setting::Words(w)) if w.len() == 1 => {
+                    kind.press = Some(crate::Press::Key(0));
+                    presses.push((all.kinds.len(), *at, w[0].clone()));
+                }
+                ("press", _) => return fail(*at, "Write which key this button on the screen is, like: press space"),
                 ("label", Setting::Text(_)) => kind.label = true,
                 ("label", _) => return fail(*at, "Write the words on it like this: label \"Start\""),
                 (_, Setting::Widget(new)) => {
@@ -1882,7 +1911,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
-                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters",
                         "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader",
                     ];
                     let hint = guess(name, known.into_iter());
@@ -1995,7 +2024,10 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 kind.columns.push((name.into(), value));
             }
         }
-        let own: [(bool, &[(&str, f32)]); 5] = [
+        let own: [(bool, &[(&str, f32)]); 7] = [
+            (kind.press.is_some(), &[("held", 0.0)]),
+            // A finger must find all of a text.
+            (kind.press.is_some() && kind.text.is_some(), &[("text wide", 0.0)]),
             (kind.corner.is_some(), &[("corner x", 0.0), ("corner y", 0.0)]),
             (!kind.clips.is_empty(), &CLIPS),
             (!kind.states.is_empty(), &[("state", 0.0), ("lasted", 0.0), ("state before", 0.0)]),
@@ -2070,6 +2102,26 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
     }
     for kind in all.kinds.iter_mut().filter(|k| k.text.is_some() || k.label) {
         kind.font = kind.font.or(all.game.font);
+    }
+    for (kind, at, name) in presses {
+        all.kinds[kind].press = Some(press(&all, at, &name)?);
+    }
+    for (at, name) in phone {
+        let new = match name.as_str() {
+            "stick" => crate::Press::Stick,
+            "arrows" => crate::Press::Arrows,
+            _ => press(&all, at, &name)?,
+        };
+        if all.game.phone.contains(&new) {
+            return fail(at, format!("\"{name}\" is there two times"));
+        }
+        all.game.phone.push(new);
+    }
+    if all.game.phone.contains(&crate::Press::Stick) && all.game.phone.contains(&crate::Press::Arrows) {
+        return fail(parts.iter().find(|p| p.name.is_none()).unwrap().at, "On a phone there is only room for one of these: stick or arrows");
+    }
+    if all.game.phone.iter().filter(|p| matches!(p, crate::Press::Key(_) | crate::Press::Action(_))).count() > MOST_BUTTONS {
+        return fail(parts.iter().find(|p| p.name.is_none()).unwrap().at, format!("There is only room for {MOST_BUTTONS} buttons on a phone"));
     }
     for (kind, at, names) in ignores {
         let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };

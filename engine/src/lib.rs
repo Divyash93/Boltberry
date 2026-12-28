@@ -59,7 +59,7 @@ pub use form::CORNERS;
 pub use physics::{Body, Moves, Shape, Tie};
 pub use picture::{Frames, Picture};
 pub use rays::Rays;
-pub use run::{Config, Engine, FrameTimes, Game, Press, run};
+pub use run::{Config, Engine, Finger, FrameTimes, Game, Press, Zone, run};
 pub use screen::{Middle, Screen};
 pub use shaders::ShaderId;
 pub use shadows::Blocks;

@@ -2,7 +2,7 @@
 //!
 //! Everything here comes only from the keys of the frame, so going back in time works.
 
-use boltberry_script::{Action, Asked, Ctx, KEYS, Program};
+use boltberry_script::{Action, Asked, Ctx, KEYS, Press, Program};
 
 /// Gamepad buttons with an own name begin here in [`KEYS`].
 const FIRST_PAD: usize = KEYS.len() - 10;
@@ -22,20 +22,28 @@ pub struct Bindings {
     quiet: bool,
     /// The player uses the gamepad right now.
     pad: bool,
+    /// The names of actions that are buttons on the screen, and if they can be seen.
+    on_screen: Vec<Option<String>>,
+    pub touches: bool,
 }
 
 /// How a key is called in a text.
-fn title(key: usize) -> String {
+pub fn title(key: usize) -> String {
     match KEYS[key] {
         "rightmouse" => "Right mouse".into(),
         "padstart" => "Start".into(),
         "padback" => "Back".into(),
         name => {
             let name = name.strip_prefix("pad").filter(|_| key >= FIRST_PAD).unwrap_or(name);
-            let mut letters = name.chars();
-            letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+            big(name)
         }
     }
+}
+
+/// With a big letter at the beginning.
+pub fn big(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
 impl Bindings {
@@ -44,6 +52,7 @@ impl Bindings {
         Self {
             keys: program.actions.iter().map(|a| a.keys.clone()).collect(),
             places: program.actions.iter().map(place).collect(),
+            on_screen: program.actions.iter().enumerate().map(|(i, a)| program.game.phone.contains(&Press::Action(i)).then(|| big(&a.name))).collect(),
             ..Self::default()
         }
     }
@@ -56,6 +65,7 @@ impl Bindings {
             }
         }
         self.pad = old.pad;
+        self.touches = old.touches;
     }
 
     /// Tells the scripts about the keys of this frame. Call it before anything else happens.
@@ -95,6 +105,11 @@ impl Bindings {
         self.write_names(ctx);
     }
 
+    /// The key that a button on the screen stands for.
+    pub fn first(&self, action: usize) -> usize {
+        self.keys[action][0]
+    }
+
     fn on(&self, action: usize, down: &[u8]) -> bool {
         let keys = &self.keys[action];
         let own_button = keys.iter().any(|k| *k >= FIRST_PAD);
@@ -116,6 +131,7 @@ impl Bindings {
             let best = keys.iter().find(|k| (**k >= FIRST_PAD) == self.pad).or(keys.first());
             let new = match best {
                 _ if self.waits == Some(i) => "...".into(),
+                _ if self.touches && !self.pad && self.on_screen[i].is_some() => self.on_screen[i].clone().unwrap(),
                 Some(key) => title(*key),
                 None => String::new(),
             };

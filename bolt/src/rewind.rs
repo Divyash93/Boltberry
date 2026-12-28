@@ -7,6 +7,7 @@
 
 use crate::play::Version;
 use crate::show::Show;
+use crate::touch::Touched;
 use crate::world::{Typed, World};
 use boltberry::{Berries, Effects, Moment, Vec2};
 use boltberry_script::KEYS;
@@ -30,6 +31,8 @@ pub struct Input {
     pub pad: [f32; 6],
     pub window: Vec2,
     pub mouse: Vec2,
+    /// What fingers do on the buttons of the screen. Their keys are also in `keys`.
+    pub touched: Touched,
     pub wheel: f32,
     /// Kinds whose video was over. Videos do not run along when the time goes back.
     pub ended: Vec<usize>,
@@ -249,7 +252,7 @@ berry Coin
     fn input(n: u64) -> Input {
         let mut keys = [0; KEYS.len() * 2];
         (keys[1], keys[4]) = ((n / 20 % 2) as u8, (n / 35 % 2) as u8);
-        Input { dt: 1.0 / 60.0, keys, pad: [0.0; 6], window: Vec2::new(960.0, 640.0), mouse: Vec2::ZERO, wheel: 0.0, ended: Vec::new(), typed: Vec::new() }
+        Input { dt: 1.0 / 60.0, keys, pad: [0.0; 6], window: Vec2::new(960.0, 640.0), mouse: Vec2::ZERO, touched: Touched::default(), wheel: 0.0, ended: Vec::new(), typed: Vec::new() }
     }
 
     impl Test {

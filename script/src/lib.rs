@@ -75,6 +75,8 @@ pub struct Error {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameInfo {
+    /// What is on the screen of a phone while the game is played.
+    pub phone: Vec<Press>,
     pub title: String,
     pub size: [f32; 2],
     pub background: [u8; 4],
@@ -106,6 +108,19 @@ pub struct GameInfo {
     /// What Windows shows in the properties of the finished game.
     pub version: String,
     pub author: String,
+}
+
+/// Something on the screen for fingers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// It does the same as the left stick of a gamepad, so it is also the arrow keys.
+    Stick,
+    /// Two buttons, for the keys left and right.
+    Arrows,
+    /// Place in [`KEYS`].
+    Key(usize),
+    /// Place in [`Program::actions`].
+    Action(usize),
 }
 
 /// How the window of a game begins.
@@ -149,7 +164,7 @@ impl Default for Follow {
 
 impl Default for GameInfo {
     fn default() -> Self {
-        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None, window: Window::Normal, no_pointer: false, icon: None, version: String::new(), author: String::new() }
+        Self { phone: Vec::new(), title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None, window: Window::Normal, no_pointer: false, icon: None, version: String::new(), author: String::new() }
     }
 }
 
@@ -331,6 +346,8 @@ pub struct KindInfo {
     pub machine: bool,
     /// Can be chosen with keys or a gamepad, like in a menu.
     pub choice: bool,
+    /// It is a button for fingers. While one is on it, or the mouse, this is held down. It also has the value held.
+    pub press: Option<Press>,
     /// Goes on while the game is paused.
     pub always: bool,
     /// For something fixed: the corner or edge of the screen that it keeps its distance to, from -1 to 1.
@@ -469,6 +486,7 @@ impl Default for KindInfo {
             rules: Vec::new(),
             machine: false,
             choice: false,
+            press: None,
             always: false,
             corner: None,
             glides: Vec::new(),

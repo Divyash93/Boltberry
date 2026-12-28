@@ -63,10 +63,10 @@ pub fn add_shapes(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec
 }
 
 /// Draws shapes around one place, turned like the berry there.
-struct Brush<'a> {
-    table: &'a mut Table,
-    place: Vec2,
-    angle: f32,
+pub struct Brush<'a> {
+    pub table: &'a mut Table,
+    pub place: Vec2,
+    pub angle: f32,
 }
 
 impl Brush<'_> {
@@ -80,7 +80,7 @@ impl Brush<'_> {
     }
 
     /// A box with round corners, `at` from the middle.
-    fn round(&mut self, at: Vec2, size: Vec2, radius: f32, color: [u8; 4]) {
+    pub fn round(&mut self, at: Vec2, size: Vec2, radius: f32, color: [u8; 4]) {
         let half = size * 0.5;
         if half.min_element() <= 0.0 {
             return;

@@ -39,6 +39,7 @@ mod rewind;
 mod shine;
 mod tiled;
 mod show;
+mod touch;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 mod why;
@@ -92,7 +93,7 @@ fn main() {
     }
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let mut said = |word: &str| words.iter().position(|w| w == word).map(|i| words.remove(i)).is_some();
-    let (only_check, edit, export, web) = (said("check"), said("edit"), said("export"), said("web"));
+    let (only_check, edit, export, web, phone) = (said("check"), said("edit"), said("export"), said("web"), said("phone"));
     if edit || words.is_empty() && !only_check && !export && !web {
         let released = pack::released().is_some();
         if released {
@@ -163,7 +164,10 @@ fn main() {
             report(program, &files);
             return Ok(());
         }
-        run(play::window_of(&loaded), Play::new(place.clone(), files, loaded, album))
+        let config = play::window_of(&loaded);
+        let mut play = Play::new(place.clone(), files, loaded, album);
+        play.touch.always = phone;
+        run(config, play)
     });
     if let Err(e) = done {
         println!("\n{e}\n");

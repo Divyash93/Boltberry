@@ -73,6 +73,35 @@ pub struct FrameTimes {
     pub draw: f32,
 }
 
+/// A place of the window that belongs to fingers, like a button on the screen of a phone. In pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Zone {
+    pub middle: Vec2,
+    pub half: Vec2,
+    pub round: bool,
+}
+
+impl Zone {
+    pub fn has(&self, at: Vec2) -> bool {
+        let far = (at - self.middle).abs() / self.half.max(Vec2::ONE);
+        if self.round { far.length_squared() <= 1.0 } else { far.max_element() <= 1.0 }
+    }
+}
+
+/// A finger, or the mouse with its left button, that went down in a [`Zone`].
+#[derive(Clone, Copy, Debug)]
+pub struct Finger {
+    pub id: u64,
+    /// Where it went down, and where it is now.
+    pub began: Vec2,
+    pub at: Vec2,
+    /// It is gone after this frame.
+    pub up: bool,
+}
+
+/// The mouse among the fingers.
+const MOUSE: u64 = u64::MAX;
+
 /// Everything a game can touch. Pictures and berries are named by plain ids,
 /// so a script can call these same functions later.
 pub struct Engine {
@@ -88,6 +117,12 @@ pub struct Engine {
     pub background: [f64; 3],
     /// When true, the camera follows the window size (one unit = one pixel).
     pub auto_camera: bool,
+    /// Here fingers and the left mouse button are in [`Engine::fingers`], and not the mouse of the game. It is
+    /// empty again after each frame, so a game says it every time.
+    pub zones: Vec<Zone>,
+    zones_now: Vec<Zone>,
+    fingers: Vec<Finger>,
+    touches: bool,
     gpu: Gpu,
     window: Arc<Window>,
     keys: HashSet<Key>,
@@ -184,6 +219,28 @@ impl Engine {
         self.released.get(&button).copied()
     }
 
+    /// All fingers that went down in one of the [`Engine::zones`].
+    pub fn fingers(&self) -> &[Finger] {
+        &self.fingers
+    }
+
+    /// True if the player uses a touch screen.
+    pub fn touches(&self) -> bool {
+        self.touches
+    }
+
+    /// True if this finger belongs to a zone.
+    fn finger(&mut self, id: u64, at: Vec2, begins: bool, up: bool) -> bool {
+        if begins && self.zones_now.iter().any(|z| z.has(at)) {
+            self.fingers.retain(|f| f.id != id);
+            self.fingers.push(Finger { id, began: at, at, up: false });
+            return true;
+        }
+        let Some(finger) = self.fingers.iter_mut().find(|f| f.id == id && !f.up) else { return false };
+        (finger.at, finger.up) = (at, up);
+        true
+    }
+
     /// How far the mouse wheel was turned in this frame. Up is more than 0.
     pub fn wheel(&self) -> f32 {
         self.wheel
@@ -250,6 +307,10 @@ impl Engine {
     }
 
     fn mouse_button(&mut self, button: Mouse, state: ElementState) {
+        let down = state == ElementState::Pressed;
+        if button == Mouse::Left && self.finger(MOUSE, self.mouse, down, !down) {
+            return;
+        }
         if state == ElementState::Pressed {
             self.buttons.insert(button);
             self.clicked.insert(button, self.mouse);
@@ -310,6 +371,8 @@ impl<G: Game> App<G> {
         engine.clicked.clear();
         engine.released.clear();
         engine.wheel = 0.0;
+        engine.fingers.retain(|f| !f.up);
+        engine.zones_now = std::mem::take(&mut engine.zones);
         let updated = Instant::now();
         let next = engine.gpu.begin();
         let ready = Instant::now();
@@ -346,6 +409,13 @@ impl<G: Game> App<G> {
             screen: Camera::flat(Vec2::ZERO, Vec2::ONE),
             background: [0.01, 0.01, 0.02],
             auto_camera: true,
+            zones: Vec::new(),
+            zones_now: Vec::new(),
+            fingers: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            touches: crate::page::touches(),
+            #[cfg(not(target_arch = "wasm32"))]
+            touches: false,
             gpu,
             window,
             keys: HashSet::new(),
@@ -520,6 +590,7 @@ impl<G: Game> ApplicationHandler for App<G> {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(engine) = &mut self.engine {
                     engine.mouse = Vec2::new(position.x as f32, position.y as f32);
+                    engine.finger(MOUSE, engine.mouse, false, false);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -527,14 +598,21 @@ impl<G: Game> ApplicationHandler for App<G> {
                     engine.mouse_button(button, state);
                 }
             }
-            // On a phone the first finger is the mouse with its left button. Others do nothing.
-            WindowEvent::Touch(touch) if cfg!(target_arch = "wasm32") => {
+            // A finger that belongs to a zone stays with it. Of the others, the first one is the mouse with its
+            // left button, and the rest do nothing.
+            WindowEvent::Touch(touch) => {
                 let Some(engine) = &mut self.engine else { return };
+                engine.touches = true;
+                let at = Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                let up = matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                if engine.finger(touch.id, at, touch.phase == TouchPhase::Started, up) {
+                    return;
+                }
                 let begins = touch.phase == TouchPhase::Started && self.finger.is_none();
                 if !begins && self.finger != Some(touch.id) {
                     return;
                 }
-                engine.mouse = Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                engine.mouse = at;
                 match touch.phase {
                     TouchPhase::Started => {
                         self.finger = Some(touch.id);
@@ -562,6 +640,7 @@ impl<G: Game> ApplicationHandler for App<G> {
                 if let Some(engine) = &mut self.engine {
                     engine.keys.clear();
                     engine.buttons.clear();
+                    engine.fingers.iter_mut().for_each(|f| f.up = true);
                 }
             }
             WindowEvent::RedrawRequested => {

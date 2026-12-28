@@ -61,7 +61,7 @@ impl World {
         self.talk.as_ref().is_some_and(|t| t.kinds.contains(&kind))
     }
 
-    pub(super) fn is_talking(&self) -> bool {
+    pub fn is_talking(&self) -> bool {
         self.talk.as_ref().is_some_and(|t| self.ctx.host.shared[t.waits] != 0.0)
     }
 
