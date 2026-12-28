@@ -4,6 +4,9 @@ use crate::files::Film;
 use crate::world::World;
 use boltberry::{Engine, Sounding, TextureId, VideoPicture};
 use boltberry_script::Picture;
+#[cfg(target_arch = "wasm32")]
+use crate::boltberry_video::{Frame, Kind, Settings, Video, VideoSound};
+#[cfg(not(target_arch = "wasm32"))]
 use boltberry_video::{Frame, Kind, Settings, Video, VideoSound};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, mpsc};
@@ -144,6 +147,8 @@ impl Cinema {
             let playing = table.column(playing)[row] > 0.0 && (info.always || !world.paused());
             let (again, volume) = (table.column(again)[row] > 0.0, table.column(volume)[row]);
             match &mut show.state {
+                // Videos can not be shown there yet.
+                State::Waiting if cfg!(target_arch = "wasm32") => show.state = State::Broken,
                 State::Waiting => {
                     let (send, answer) = mpsc::channel();
                     let film = show.film.clone();

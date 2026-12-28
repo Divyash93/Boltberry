@@ -35,6 +35,14 @@ Make one .exe file out of a game, to give to friends. In the editor it is the bu
 
     cargo run --release -p bolt -- export games/catch
 
+Or make a web page out of it. Everybody can play it from a link, without a download:
+
+    python tools/make_web.py
+    cargo run --release -p bolt -- web games/catch
+
+The first line is only needed once, and after changes of the engine. It makes the player for browsers and says
+what is missing for it.
+
 Watch 50,000 berries bounce, in 30 lines of script:
 
     cargo run --release -p bolt -- games/storm
@@ -1073,6 +1081,20 @@ yourself:
 Parts that make berries, use `random`, change shared values like `score`, or react to touch run one
 berry at a time. That is still machine code. Not compared with other script languages yet.
 
+### In a browser
+
+A game becomes one .html file of about 4 MB, with everything inside. A double click plays it, and you can put it on
+any web page as it is, for example on itch.io or GitHub Pages.
+[Play Catch](https://divyash93.github.io/Boltberry/play/catch.html) or
+[watch 50,000 berries](https://divyash93.github.io/Boltberry/play/storm.html).
+
+- **Scripts** become machine code there too: the game makes its own WebAssembly when it starts.
+- **Drawing** uses WebGPU, or WebGL2 where that is missing.
+- **Keys, mouse, gamepad, sound and `save`** work like on Windows. Sound begins with the first click, key or
+  touch, because browsers want it that way. The first finger on a phone is the left mouse button.
+- **Not there**: videos stay black, and only one CPU core is used.
+- Tested in Edge and Chrome on Windows. Not yet in Firefox, Safari or on real phones.
+
 ### Not there yet
 
 What professional 2D engines have and Boltberry does not have yet:
@@ -1080,10 +1102,10 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
   tremble a little.
 - **Looks**: shadows from the sun, lamps that shine in one direction. Things do not swim by themselves: a few lines of script do it.
-- **Playing**: touch screens, games for several players over the internet. In menus: lists that open or scroll.
+- **Playing**: more than one finger and buttons on the screen, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.
-- **Making games**: games for phones, the web, Mac and Linux.
+- **Making games**: apps for phones, Mac and Linux. In a browser a game uses one CPU core, and videos stay black.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.
 

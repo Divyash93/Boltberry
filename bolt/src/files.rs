@@ -2,6 +2,9 @@
 
 use boltberry::{Clip, FontFile, Frames, Picture, Song, Vec2, shaders::check};
 use boltberry_bones::{Character, Skeleton};
+#[cfg(target_arch = "wasm32")]
+use crate::boltberry_video::{Frame, Kind, Settings, Video};
+#[cfg(not(target_arch = "wasm32"))]
 use boltberry_video::{Frame, Kind, Settings, Video};
 use crate::tiled::{Tiled, sheet_of};
 use boltberry::Aseprite;
@@ -117,7 +120,8 @@ impl Film {
         let mut film = Self { name: path.display().to_string(), source, size: [0; 2], first: None };
         let mut video = film.open(&Settings { sound_rate: 0, kind: Kind::Nv12, graphics_card: false })?;
         film.size = video.size().into();
-        for _ in 0..200 {
+        // In a browser nothing can be waited for, and there is no picture yet.
+        for _ in 0..if cfg!(target_arch = "wasm32") { 0 } else { 200 } {
             if let Some(frame) = video.frame(0.0) {
                 film.first = Some(frame.clone());
                 break;

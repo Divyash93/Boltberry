@@ -81,7 +81,7 @@ def home():
 <h1>Make 2D games with a mouse and a few lines</h1>
 <p>Boltberry is a 2D game engine with its own editor and its own small script language. Scripts become real
 machine code, and a change in a script shows in the running game at once.</p>
-<a class="go" href="{DOWNLOAD}">Download for Windows</a> <a href="guide.html">Read the user guide</a>
+<a class="go" href="{DOWNLOAD}">Download for Windows</a> <a href="play/catch.html">Play a game right here</a> <a href="guide.html">Read the user guide</a>
 </div>
 {picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
 </section>
@@ -118,7 +118,8 @@ class, no bracket and nothing to import.</p>
 <a href="features.html#speed">All measurements</a></p>
 
 {h2("Where it runs")}
-<p>The editor and the games run on Windows. Phones, the web, Mac and Linux are not there yet. See
+<p>The editor runs on Windows. Games run on Windows and in a browser: play <a href="play/catch.html">Catch</a>, or watch
+<a href="play/storm.html">50,000 berries bounce</a>. Apps for phones, Mac and Linux are not there yet. See
 <a href="future.html">what comes next</a>.</p>
 """
 
@@ -225,6 +226,15 @@ makes berries line up in steps.</p>
 <p>In Project settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
 Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
 and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
+<p>Or press <strong>Make a web page (.html)</strong>. You get one file too, and your friends need only a browser. A double click
+plays it, and <strong>Try it</strong> next to the button opens it. To give your friends a link, put the file on a web site:</p>
+<ul>
+<li><strong>itch.io:</strong> make a new project of the kind HTML, upload the file, and tick "This file will be played in the browser".</li>
+<li><strong>GitHub Pages:</strong> put the file into your repository and switch on Pages in its settings.</li>
+</ul>
+<p>Sound begins with the first click, key or touch, and videos stay black in a browser. The first finger on a phone is the left mouse
+button, so a game that only knows keys can not be played there. <a href="play/catch.html">Try Catch in your browser</a>.
+This is newer than version 0.2.0, the download.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 """
@@ -559,7 +569,8 @@ def future():
 {h2("In more places")}
 <ul>
 <li>Games for several players over the internet.</li>
-<li>Phones and touch screens, the web, Mac and Linux.</li>
+<li>Buttons on the screen for phones, more than one finger, and apps for phones, Mac and Linux.</li>
+<li>Videos and all CPU cores in the browser.</li>
 </ul>
 
 {h2("3D")}

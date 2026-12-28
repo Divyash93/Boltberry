@@ -12,7 +12,7 @@ use boltberry::{Berries, Effects, Moment, Vec2};
 use boltberry_script::KEYS;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 /// How many seconds are kept.
 const LONGEST: f32 = 60.0;

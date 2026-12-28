@@ -30,6 +30,8 @@ def run(*words):
 
 
 run(sys.executable, "-B", "tools/make_licences.py")
+# It goes into the program, so that it can make web pages.
+run(sys.executable, "-B", "tools/make_web.py")
 # Without this, the folders of the person who builds it, with their name, are inside the program.
 BUILD = ROOT / "target" / "for-release"
 HOME = pathlib.Path(os.environ.get("CARGO_HOME") or pathlib.Path.home() / ".cargo")

@@ -7,7 +7,7 @@ use crate::monitor::Monitor;
 use crate::rewind::{Input, Tape};
 use crate::show::Show;
 use crate::why::Watch;
-use crate::editor::cursor::{Board, Clipboard};
+use crate::cursor::{Board, Clipboard};
 use crate::world::widgets::disc;
 use crate::world::{Pictures, Sheet, Typed, World};
 use boltberry::*;
@@ -15,7 +15,7 @@ use boltberry_script::{Happens, KEYS, KindInfo, Program, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use web_time::{Duration, Instant, SystemTime};
 
 /// Seconds between looks at the files.
 pub const LOOK_AGAIN: f32 = 0.2;
@@ -54,6 +54,33 @@ pub fn version(program: Rc<Program>) -> Rc<Version> {
     Rc::new(Version { program, paths: Vec::new(), clips, songs, pictures, rigs, films, shaders, fonts })
 }
 
+/// A picture of at most 128 pixels, for small buttons.
+pub fn smaller(p: &Picture) -> Picture {
+    let step = p.width.max(p.height).div_ceil(128).max(1);
+    let (width, height) = (p.width.div_ceil(step), p.height.div_ceil(step));
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            let mut count = 0;
+            for py in y * step..((y + 1) * step).min(p.height) {
+                for px in x * step..((x + 1) * step).min(p.width) {
+                    let at = ((py * p.width + px) * 4) as usize;
+                    let a = p.rgba[at + 3] as u32;
+                    for c in 0..3 {
+                        sum[c] += p.rgba[at + c] as u32 * a;
+                    }
+                    sum[3] += a;
+                    count += 1;
+                }
+            }
+            let a = sum[3].max(1);
+            rgba.extend([(sum[0] / a) as u8, (sum[1] / a) as u8, (sum[2] / a) as u8, (sum[3] / count) as u8]);
+        }
+    }
+    Picture { width, height, rgba }
+}
+
 /// The window that a game wants.
 pub fn window_of(loaded: &Loaded) -> Config {
     let game = &loaded.program.game;
@@ -64,7 +91,7 @@ pub fn window_of(loaded: &Loaded) -> Config {
         maximized: game.window == Window::Big,
         full: game.window == Window::Full,
         fixed: game.window == Window::Fixed,
-        icon: loaded.icon.as_ref().map(|i| crate::editor::smaller(&i.picture)),
+        icon: loaded.icon.as_ref().map(|i| smaller(&i.picture)),
         ..Config::default()
     }
 }
@@ -188,7 +215,7 @@ impl Play {
         engine.berries = Berries::default();
         let mut world = World::new(version.program.clone(), &mut engine.berries, &self.pictures, random);
         if !world.program().saved.is_empty() || !world.program().saved_lists.is_empty() || !world.program().actions.is_empty() {
-            world.use_saved(&std::fs::read_to_string(self.keep_file()).unwrap_or_default());
+            world.use_saved(&read_kept(&self.keep_file()));
         }
         self.kept = world.saved();
         self.cinema = Cinema::new(&world, &self.films_on_card);
@@ -224,14 +251,8 @@ impl Play {
     pub fn keep_values(&mut self) {
         self.keep_again = 1.0;
         let Some(now) = self.world.as_ref().map(World::saved).filter(|now| *now != self.kept) else { return };
-        // First into another file, so the old values are safe if the computer stops right now.
-        let (file, new) = (self.keep_file(), self.keep_file().with_extension("new"));
-        if self.finished.is_some() {
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
-        }
-        match std::fs::write(&new, &now).and_then(|_| std::fs::rename(&new, &file)) {
-            Ok(()) => {}
-            Err(e) => println!("I can not save into {}: {e}", file.display()),
+        if let Err(e) = write_kept(&self.keep_file(), &now, self.finished.is_some()) {
+            println!("I can not save into {}: {e}", self.keep_file().display());
         }
         self.kept = now;
     }
@@ -424,6 +445,25 @@ impl Play {
         }
     }
 }
+
+/// The values that a game saved, or nothing.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_kept(file: &std::path::Path) -> String {
+    std::fs::read_to_string(file).unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_kept(file: &std::path::Path, text: &str, new_folder: bool) -> std::io::Result<()> {
+    if new_folder {
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
+    }
+    // First into another file, so the old values are safe if the computer stops right now.
+    let new = file.with_extension("new");
+    std::fs::write(&new, text).and_then(|_| std::fs::rename(&new, file))
+}
+
+#[cfg(target_arch = "wasm32")]
+use crate::browser::{read_kept, write_kept};
 
 /// The kind whose way is shown when the time goes back: what the camera follows, or what walks.
 fn hero(program: &Program) -> Option<String> {
@@ -808,6 +848,9 @@ impl Game for Play {
         engine.show_pointer(!self.hides_pointer());
         if let Some(problem) = self.frame(engine, dt) {
             match &self.finished {
+                #[cfg(target_arch = "wasm32")]
+                Some(_) => crate::browser::say(&problem),
+                #[cfg(not(target_arch = "wasm32"))]
                 Some((_, place)) => *place.lock().unwrap() = Some(problem),
                 None => println!("\n{problem}\n"),
             }

@@ -9,7 +9,7 @@
 use crate::files::{Album, Files, ICON};
 use crate::play::Play;
 use boltberry::{Picture, run};
-use boltberry_script::GameInfo;
+use boltberry_script::{GameInfo, Program};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -39,8 +39,8 @@ fn check_number(bytes: &[u8]) -> u64 {
 }
 
 impl Pack {
-    /// Everything that goes behind the program.
-    fn bytes(&self) -> Vec<u8> {
+    /// Everything that goes behind the program, or into a web page.
+    pub fn bytes(&self) -> Vec<u8> {
         let mut all = Vec::new();
         let mut put = |kind: u8, path: &Path, data: &[u8]| {
             let name = path.to_string_lossy();
@@ -77,7 +77,7 @@ impl Pack {
     }
 
     /// Looks for a game at the end of a program. None if there never was one.
-    fn find(file: &mut (impl Read + Seek)) -> Option<Result<Self, String>> {
+    pub fn find(file: &mut (impl Read + Seek)) -> Option<Result<Self, String>> {
         let damaged = || Some(Err("This file is damaged. Please copy or download it again.".to_string()));
         let size = file.seek(SeekFrom::End(0)).ok()?;
         let mut end = [0; END];
@@ -106,7 +106,7 @@ impl Pack {
     }
 
     /// Everything that the scripts in this place use. A game with a mistake is not packed.
-    pub fn collect(place: &Path) -> Result<(Self, GameInfo), String> {
+    pub fn collect(place: &Path) -> Result<(Self, Program), String> {
         let mut files = Files::read(place)?;
         let program = files.load(&mut Album::default()).map_err(|e| files.explain(&e))?.program;
         let folder = Files::folder(place);
@@ -123,7 +123,7 @@ impl Pack {
         for (path, text) in files.paths.iter().zip(files.texts) {
             pack.scripts.insert(path.strip_prefix(folder).unwrap_or(path).into(), text);
         }
-        Ok((pack, program.game))
+        Ok((pack, program))
     }
 }
 
@@ -156,10 +156,19 @@ fn window_place(program: &[u8]) -> Option<usize> {
     (program.get(head..head + 4)? == b"PE\0\0" && program.len() > place + 1).then_some(place)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+/// The picture of a game. None if it has no icon.
+pub fn icon_of(place: &Path, game: &GameInfo) -> Result<Option<Picture>, String> {
+    let icon = game.icon.as_ref().map_or(ICON, |i| &i.1);
+    let bytes = std::fs::read(Files::folder(place).join(icon)).ok();
+    bytes.map(|bytes| Picture::from_file(&bytes).map_err(|e| format!("I can not use {icon}: {e}"))).transpose()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// Makes one .exe out of a game. Without `to` it is put into the game's folder. Gives back where
 /// it is.
 pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
-    let (pack, game) = Pack::collect(place)?;
+    let (pack, Program { game, .. }) = Pack::collect(place)?;
     let mut to = to.unwrap_or_else(|| Files::folder(place).join(safe_name(&game.title) + ".exe"));
     if to.extension().is_none_or(|e| !e.eq_ignore_ascii_case("exe")) {
         to.as_mut_os_string().push(".exe");
@@ -171,9 +180,7 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     if own.ends_with(EDITOR) {
         own.truncate(own.len() - EDITOR.len());
     }
-    let icon = game.icon.as_ref().map_or(ICON, |i| &i.1);
-    let bytes = std::fs::read(Files::folder(place).join(icon)).ok();
-    let icon = bytes.map(|bytes| Picture::from_file(&bytes).map_err(|e| format!("I can not use {icon}: {e}"))).transpose()?;
+    let icon = icon_of(place, &game)?;
     let about = About { title: &game.title, version: &game.version, author: &game.author };
     // First into another file, so a finished game is never half written.
     let new = to.with_extension("exe.new");
@@ -186,12 +193,14 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     done.map(|_| to)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_game(program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, about: &About, to: &Path) -> Result<(), String> {
     let mut program = with_window(program, icon, about, to)?;
     program.extend(pack.bytes());
     std::fs::write(to, program).map_err(|e| format!("I can not write {}: {e}", to.display()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The same program without a black window, and with this icon and these words in its properties. Uses the file `to` on the way.
 fn with_window(mut program: Vec<u8>, icon: Option<&Picture>, about: &About, to: &Path) -> Result<Vec<u8>, String> {
     let wrong = |e: std::io::Error| format!("I can not write {}: {e}", to.display());
@@ -205,8 +214,9 @@ fn with_window(mut program: Vec<u8>, icon: Option<&Picture>, about: &About, to: 
 
 /// The licence texts of everything in this program. They must be in every copy of it, so they are
 /// also in every finished game.
-const LICENCES: &str = include_str!("../../LICENCES.txt");
+pub const LICENCES: &str = include_str!("../../LICENCES.txt");
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Opens the licence texts, in the program that Windows uses for texts.
 pub fn show_licences() -> Result<(), String> {
     let file = std::env::temp_dir().join("Boltberry licences.txt");
@@ -215,6 +225,7 @@ pub fn show_licences() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Makes the program for people who only want to download it: without a black window, and with an
 /// icon. A double click on it opens the editor.
 pub fn release(to: &Path, icon: &Path) -> Result<(), String> {
@@ -238,11 +249,13 @@ pub fn released() -> Option<PathBuf> {
     is_editor(&mut std::fs::File::open(&place).ok()?).then(|| place.parent().map(Path::to_path_buf))?
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Shows a message in a small window, for programs that have no black one.
 pub fn say(title: &str, message: &str) {
     rfd::MessageDialog::new().set_title(title).set_description(message).set_level(rfd::MessageLevel::Error).show();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Plays the game that stands behind this program. False if there is none.
 pub fn play_own() -> bool {
     let file = std::env::current_exe().and_then(std::fs::File::open);
@@ -260,11 +273,13 @@ pub fn play_own() -> bool {
     true
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Where a finished game keeps its saved values. The place of the .exe may be write protected.
 fn keep_file(title: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join(safe_name(title)).join("saved.txt"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn play(pack: Pack) -> Result<(), String> {
     let mut files = Files::new(Path::new(""), &pack.scripts);
     let mut album = Album::packed(pack.media);
@@ -279,6 +294,7 @@ fn play(pack: Pack) -> Result<(), String> {
     problem.map_or(Ok(()), Err)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// What Windows shows in the properties of a program.
 struct About<'a> {
     title: &'a str,
@@ -286,6 +302,7 @@ struct About<'a> {
     author: &'a str,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl About<'_> {
     /// The way Windows wants it: parts in parts, each with its length in front.
     fn bytes(&self) -> Vec<u8> {
@@ -320,6 +337,7 @@ impl About<'_> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The picture that Windows shows for a program, and its properties.
 mod icon {
     use super::*;
@@ -531,8 +549,8 @@ mod tests {
         write("more/c.png", png);
         write("secret.txt", b"not for friends");
         write("icon.png", png);
-        let (pack, game) = Pack::collect(&folder).unwrap();
-        assert_eq!(game.title, "A: B");
+        let (pack, program) = Pack::collect(&folder).unwrap();
+        assert_eq!(program.game.title, "A: B");
         assert_eq!(pack.scripts.len(), 2);
         let mut names: Vec<_> = pack.media.keys().collect();
         names.sort();

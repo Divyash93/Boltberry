@@ -9,7 +9,6 @@ mod book;
 mod canvas;
 mod code;
 mod cover;
-pub mod cursor;
 mod desk;
 mod draft;
 mod draw_page;
@@ -47,7 +46,8 @@ use boltberry::*;
 use boltberry_script::{Part, Program, Scene, parts};
 use code::Code;
 use draft::Draft;
-pub use home::{show_folder, smaller};
+use crate::cursor;
+pub use home::show_folder;
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
@@ -216,6 +216,8 @@ pub struct Editor {
     broken: Option<Broken>,
     look_again: f32,
     try_in: Option<f32>,
+    /// The web page that was made last, to try it.
+    web_page: Option<PathBuf>,
 }
 
 fn nothing(play: &mut Play) -> Loaded {
@@ -323,6 +325,7 @@ impl Editor {
             broken: None,
             look_again: 0.0,
             try_in: None,
+            web_page: None,
         }
     }
 
@@ -676,7 +679,7 @@ impl Editor {
             let picture = std::fs::read(folder.join(name)).ok().and_then(|b| Picture::from_file(&b).ok());
             let texture = texture.unwrap_or_else(|| engine.add_texture(1, 1, &[0; 4], Filter::Smooth));
             let icon = picture.map(|p| {
-                let small = home::smaller(&p);
+                let small = crate::play::smaller(&p);
                 engine.replace_texture(texture, small.width, small.height, &small.rgba, Filter::Smooth);
                 Icon { texture, uv: [0, 0, u16::MAX, u16::MAX], size: Vec2::new(p.width as f32, p.height as f32) }
             });

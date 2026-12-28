@@ -11,6 +11,9 @@ berry Player
       x -= speed * dt
     if key right or key d
       x += speed * dt
+    # A finger on a phone is the mouse too.
+    if key mouse
+      x += clamp(mouse.x - x, -speed * dt, speed * dt)
     x = clamp(x, -444, 444)
 
   touch Coin

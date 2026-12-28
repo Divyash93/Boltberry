@@ -9,8 +9,14 @@ MIT = (ROOT / "LICENSE").read_text(encoding="utf-8").split("\n\n", 2)[2]
 
 
 def libraries():
-    """All libraries that end up in the program. Not those that only help to build it."""
-    ask = ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc"]
+    """All libraries that end up in the program, or in the player for web pages, which is inside of it."""
+    both = {p["id"]: p for system in ("x86_64-pc-windows-msvc", "wasm32-unknown-unknown") for p in libraries_for(system)}
+    return sorted(both.values(), key=lambda p: (p["name"], p["version"]))
+
+
+def libraries_for(system):
+    """Not those that only help to build it."""
+    ask = ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", system]
     told = json.loads(subprocess.run(ask, cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout)
     package = {p["id"]: p for p in told["packages"]}
     needs = {n["id"]: n["deps"] for n in told["resolve"]["nodes"]}
@@ -20,7 +26,7 @@ def libraries():
         if now not in found:
             found.add(now)
             todo += [d["pkg"] for d in needs[now] if any(k["kind"] is None for k in d["dep_kinds"])]
-    return sorted((package[i] for i in found if package[i]["source"]), key=lambda p: (p["name"], p["version"]))
+    return [package[i] for i in found if package[i]["source"]]
 
 
 def clean(text):

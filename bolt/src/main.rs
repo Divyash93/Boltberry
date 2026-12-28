@@ -6,13 +6,24 @@
 //! Add the word `edit` to open the editor. Without a game, it shows all games and makes new ones.
 //! Without any word, the editor opens too, so a double click is enough.
 //! Add the word `export` to make one .exe for friends. A name for it can follow.
+//! Add the word `web` to make one .html that plays in a browser. A name for it can follow too.
 //! Add the word `check` to look for mistakes without playing, and to see how each part runs.
 //! The word `licences` shows the licences of everything in the program. Finished games know it too.
 //! `release Boltberry.exe icon.png` makes the program that people download.
 
+// Much of it is only for the editor, and that is not on a web page.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 mod actors;
+#[cfg(target_arch = "wasm32")]
+#[path = "no_video.rs"]
+mod boltberry_video;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+mod cursor;
 mod chase;
 mod cinema;
+#[cfg(not(target_arch = "wasm32"))]
 mod editor;
 mod files;
 mod areas;
@@ -21,22 +32,32 @@ mod glide;
 mod menu;
 mod monitor;
 mod knots;
+#[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
 mod pack;
 mod play;
 mod rewind;
 mod shine;
 mod tiled;
 mod show;
+#[cfg(not(target_arch = "wasm32"))]
+mod web;
 mod why;
 mod world;
 
+#[cfg(not(target_arch = "wasm32"))]
 use boltberry::{Config, run};
+#[cfg(not(target_arch = "wasm32"))]
 use boltberry_script::{Happens, Program};
+#[cfg(not(target_arch = "wasm32"))]
 use editor::Editor;
+#[cfg(not(target_arch = "wasm32"))]
 use files::{Album, Files};
+#[cfg(not(target_arch = "wasm32"))]
 use play::Play;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Says how each part of the game runs.
 fn report(program: &Program, files: &Files) {
     println!("No mistakes found.\n");
@@ -59,6 +80,11 @@ fn report(program: &Program, files: &Files) {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+/// A page begins with [`browser::play_pack`].
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // A finished game has its files behind its end.
     if pack::play_own() {
@@ -66,8 +92,8 @@ fn main() {
     }
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let mut said = |word: &str| words.iter().position(|w| w == word).map(|i| words.remove(i)).is_some();
-    let (only_check, edit, export) = (said("check"), said("edit"), said("export"));
-    if edit || words.is_empty() && !only_check && !export {
+    let (only_check, edit, export, web) = (said("check"), said("edit"), said("export"), said("web"));
+    if edit || words.is_empty() && !only_check && !export && !web {
         let released = pack::released().is_some();
         if released {
             std::panic::set_hook(Box::new(|e| pack::say("The editor stopped", &format!("Something went wrong.\n\n{e}"))));
@@ -105,6 +131,22 @@ fn main() {
         }
         if cfg!(debug_assertions) {
             println!("Make it again with \"cargo run --release\", or the game will be slow.");
+        }
+        return;
+    }
+    if web && let [place, to @ ..] = &words[..] {
+        match web::export(&PathBuf::from(place), to.first().map(PathBuf::from)) {
+            Ok(made) => {
+                println!("{} is ready ({}).", made.file.display(), made.size());
+                println!("A double click plays it. You can upload it as it is, for example to itch.io or GitHub Pages.");
+                if made.videos {
+                    println!("{}.", web::NO_VIDEOS);
+                }
+            }
+            Err(e) => {
+                println!("\n{e}\n");
+                std::process::exit(1);
+            }
         }
         return;
     }

@@ -388,33 +388,6 @@ pub fn show_page(address: &str) {
     let _ = std::process::Command::new(program).arg(address).spawn();
 }
 
-/// A picture of at most 128 pixels, for small buttons.
-pub fn smaller(p: &Picture) -> Picture {
-    let step = p.width.max(p.height).div_ceil(128).max(1);
-    let (width, height) = (p.width.div_ceil(step), p.height.div_ceil(step));
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        for x in 0..width {
-            let mut sum = [0u32; 4];
-            let mut count = 0;
-            for py in y * step..((y + 1) * step).min(p.height) {
-                for px in x * step..((x + 1) * step).min(p.width) {
-                    let at = ((py * p.width + px) * 4) as usize;
-                    let a = p.rgba[at + 3] as u32;
-                    for c in 0..3 {
-                        sum[c] += p.rgba[at + c] as u32 * a;
-                    }
-                    sum[3] += a;
-                    count += 1;
-                }
-            }
-            let a = sum[3].max(1);
-            rgba.extend([(sum[0] / a) as u8, (sum[1] / a) as u8, (sum[2] / a) as u8, (sum[3] / count) as u8]);
-        }
-    }
-    Picture { width, height, rgba }
-}
-
 impl Editor {
     pub(super) fn home_page(&mut self, engine: &Engine) {
         let size = self.ui.size;
@@ -738,7 +711,7 @@ mod tests {
     #[test]
     fn small_pictures_keep_their_colour() {
         let rgba = (0..300 * 200).flat_map(|i| if i % 2 == 0 { [200, 10, 0, 255] } else { [0, 0, 0, 0] }).collect();
-        let small = smaller(&Picture { width: 300, height: 200, rgba });
+        let small = crate::play::smaller(&Picture { width: 300, height: 200, rgba });
         assert_eq!((small.width, small.height), (100, 67));
         assert_eq!((small.rgba[0], small.rgba[1]), (200, 10));
         // Two of the three columns in the first field are solid.

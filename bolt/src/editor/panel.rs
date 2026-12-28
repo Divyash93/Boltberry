@@ -1256,6 +1256,7 @@ impl Editor {
             self.open_folder();
         }
         self.export_button(f.row(ROW));
+        self.web_button(f.row(ROW));
     }
 
     /// How the game begins, and what the finished .exe says about itself.

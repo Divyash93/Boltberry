@@ -6,12 +6,20 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-arboard = { version = "3.7.0", default-features = false }
 boltberry = { path = "../engine" }
 boltberry-bones = { path = "../bones" }
 boltberry-paths = { path = "../paths" }
 boltberry-script = { path = "../script" }
-boltberry-video = { path = "../video" }
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 flate2 = "1.1"
+# On Windows this is just the clock of Rust.
+web-time = "1.1.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { version = "3.7.0", default-features = false }
+boltberry-video = { path = "../video" }
 rfd = { version = "0.18.0", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "=0.3.107", features = ["Storage", "Window", "console"] }

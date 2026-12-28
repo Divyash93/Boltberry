@@ -11,6 +11,24 @@ pub trait Board {
 /// The clipboard of the computer.
 pub struct Clipboard;
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// A page may not simply read what was copied somewhere else, so it stays inside the game.
+    static COPIED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Board for Clipboard {
+    fn get(&mut self) -> Option<String> {
+        COPIED.with_borrow(Clone::clone)
+    }
+
+    fn set(&mut self, text: String) {
+        COPIED.set(Some(text));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl Board for Clipboard {
     fn get(&mut self) -> Option<String> {
         arboard::Clipboard::new().ok()?.get_text().ok()

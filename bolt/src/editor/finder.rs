@@ -358,6 +358,8 @@ impl Editor {
                 e.new_piece(g);
             })),
             (Sign::Sides, "Hide or show the sides", "Tab", "panels full", Box::new(|e, _| e.alone = !e.alone)),
+            (Sign::Screen, "Make a game file (.exe)", "Command", "export build finish share friends program", Box::new(|e, g| e.export(g))),
+            (Sign::Screen, "Make a web page (.html)", "Command", "export build browser online link share friends upload itch html5 internet", Box::new(|e, g| e.export_web(g))),
             (Sign::Folder, "Open folder", "Command", "files explorer", Box::new(|e, _| e.open_folder())),
             (Sign::Import, "Import project", "Command", "zip folder game copy bring in", Box::new(|e, g| {
                 e.go_home(g);
