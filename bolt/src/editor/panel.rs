@@ -3,7 +3,7 @@
 use super::body::Form;
 use super::ready;
 use super::*;
-use boltberry_script::{Align as Side, Body, KindInfo};
+use boltberry_script::{Align as Side, Body, KindInfo, Press};
 
 #[path = "effects_part.rs"]
 pub(super) mod effects_part;
@@ -458,13 +458,14 @@ impl Editor {
             (no_tool, Sign::Click, "Text field", "The player writes words into it, like a name", "field", None),
             (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
         ];
-        let more: [More; 9] = [
+        let more: [More; 10] = [
             (!kind.machine && !part.piece && !is_text, Sign::Machine, "States", "What it can do, like stand, walk and jump, one at a time, and when it changes", "states", None),
             (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
             (still && free && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
             (still && free && !is_water && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
             (!kind.clear && free && !is_water, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
             (!kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked", "place", Some(("choice", ""))),
+            (kind.press.is_none() && !is_water, Sign::Keys, "Button for fingers", "While a finger or the mouse is on it, a key is down, like space. For phones", "place", Some(("press", "space"))),
             (!kind.always, Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1", "place", Some(("always", ""))),
             (part.values.is_empty(), Sign::Values, "Value", "A number of its own, like speed or lives", "values", None),
             (part.uses().is_empty() && (!part.piece || self.pieces.len() > 1), Sign::Piece, "Piece", "Something that many berries share", "pieces", None),
@@ -552,6 +553,7 @@ impl Editor {
             (endless, "endless", Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background"),
             (kind.clear, "clear", Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright"),
             (kind.choice, "choice", Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked"),
+            (kind.press.is_some(), "press", Sign::Keys, "Button for fingers", "While a finger or the mouse is on it, this key is down. In the script: press space"),
             (kind.always, "always", Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1"),
         ];
         let count = flags.iter().filter(|f| f.0).count() + far as usize;
@@ -565,6 +567,20 @@ impl Editor {
         }
         for (_, flag, sign, label, help) in flags.into_iter().filter(|f| f.0) {
             self.one_flag(f, &name, flag, true, sign, label, help);
+        }
+        if let Some(press) = kind.press {
+            let word = self.press_word(press);
+            let r = f.named(&mut self.ui, "Its key");
+            if self.ui.over(r) {
+                self.hint = "A key like space, or a name from Keys like jump. Then press Enter".into();
+            }
+            if let Some(typed) = self.ui.field("press key", r, &word, false)
+                && typed.done
+                && !typed.text.trim().is_empty()
+                && typed.text.trim() != word
+            {
+                self.set(Some(&name), "press", Some(typed.text.trim().to_string()));
+            }
         }
     }
 
@@ -862,6 +878,56 @@ impl Editor {
         {
             let name = typed.text.trim().to_string();
             self.change("", format!("Ask for it in a script: if pressed {name}"), move |d| d.keys(&name, Some("space")));
+        }
+    }
+
+    /// How something for fingers is written in the script.
+    fn press_word(&self, press: Press) -> String {
+        match press {
+            Press::Stick => "stick".into(),
+            Press::Arrows => "arrows".into(),
+            Press::Key(key) => boltberry_script::KEYS[key].into(),
+            Press::Action(i) => self.program().actions[i].name.clone(),
+        }
+    }
+
+    /// A stick and buttons on the screen, which only those with a touch screen see.
+    fn phone_part(&mut self, f: &mut Flow) {
+        let now = self.program().game.phone.clone();
+        let words: Vec<String> = now.iter().map(|p| self.press_word(*p)).collect();
+        if !self.section(f, Sign::Screen, "On a phone", !now.is_empty(), &if now.is_empty() { "none".into() } else { now.len().to_string() }) {
+            return;
+        }
+        let write = |e: &mut Self, side: Option<&str>, buttons: &str| {
+            let all = [side.unwrap_or(""), buttons.trim()].join(" ").trim().to_string();
+            e.set(None, "phone", (!all.is_empty()).then_some(all));
+        };
+        let sides = [None, Some("stick"), Some("arrows")];
+        let side = words.iter().map(String::as_str).find(|w| sides.contains(&Some(w)));
+        let buttons = words.iter().map(String::as_str).filter(|w| !sides.contains(&Some(w))).collect::<Vec<_>>().join(" ");
+        let help = [
+            "Nothing at the lower left",
+            "A stick at the lower left. It is the arrow keys, and stick.x and stick.y",
+            "Two buttons at the lower left, for the keys left and right",
+        ];
+        let r = f.named(&mut self.ui, "Move");
+        if let Some(i) = self.ui.choices(r, &["none", "stick", "arrows"], sides.iter().position(|s| *s == side), |i| self.hint = help[i].into()) {
+            write(self, sides[i], &buttons);
+        }
+        let r = f.named(&mut self.ui, "Buttons");
+        if self.ui.over(r) {
+            self.hint = "Round buttons at the lower right: keys, or names from Keys, like: jump x. Then press Enter".into();
+        }
+        if let Some(typed) = self.ui.field("phone buttons", r, &buttons, false)
+            && typed.done
+            && typed.text.trim() != buttons
+        {
+            write(self, side, &typed.text);
+        }
+        let r = f.named(&mut self.ui, "Try it here");
+        let on = self.play.touch.always;
+        if let Some(i) = self.ui.choices(r, &["off", "on"], Some(on as usize), |_| self.hint = "Shows them when you press Play here, and the mouse is the finger".into()) {
+            self.play.touch.always = i == 1;
         }
     }
 
@@ -1232,6 +1298,7 @@ impl Editor {
         self.window_part(f);
         self.world_part(f, part.as_ref().map(|p| &p.1));
         self.keys_part(f);
+        self.phone_part(f);
         self.game_eye_part(f, part.as_ref().map(|p| &p.1));
 
         let count = part.as_ref().map_or(0, |p| p.1.values.len() + p.1.words.len()) + self.program().lists.len();

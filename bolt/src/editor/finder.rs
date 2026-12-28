@@ -54,7 +54,7 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 22] = [
+const GAME: [(&str, &str, &str); 23] = [
     ("Begins as", "Window and game file", "window full screen fullscreen maximized resizable size"),
     ("Mouse", "Window and game file", "pointer cursor hide show"),
     ("Icon", "Window and game file", "logo picture exe program"),
@@ -67,6 +67,7 @@ const GAME: [(&str, &str, &str); 22] = [
     ("Back color", "", "background colour sky"),
     ("Font", "", "letters text ttf otf"),
     ("Keys", "Keys", "controls input binding remap keyboard gamepad buttons"),
+    ("On a phone", "On a phone", "touch screen mobile joystick stick buttons fingers tablet android iphone"),
     ("Gravity", "World and camera", "fall physics"),
     ("Camera", "World and camera", "follow player view"),
     ("Speed", "World and camera", "camera follow"),
@@ -80,7 +81,7 @@ const GAME: [(&str, &str, &str); 22] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 31] = [
+const BERRY: [(&str, &str, &str, &str); 32] = [
     ("States", "States", "state machine animator fsm transition behaviour ai idle run jump", "states"),
     ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
     ("Switch", "Menu", "menu settings toggle checkbox on off ui", "switch"),
@@ -109,6 +110,7 @@ const BERRY: [(&str, &str, &str, &str); 31] = [
     ("Without an end", "On the screen", "endless repeat background", "endless"),
     ("Always clear", "On the screen", "no effects", "clear"),
     ("In a menu", "On the screen", "button choice", "choice"),
+    ("Button for fingers", "On the screen", "touch phone mobile press tap", "press"),
     ("In a pause", "On the screen", "always paused", "always"),
     ("Value", "Values", "variable number", ""),
     ("Piece", "Pieces", "share component", "use"),
