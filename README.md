@@ -199,10 +199,14 @@ Good to know:
 - **Settings of the editor**: the gear at the top right, or Ctrl+comma. How big everything is, how big the
   letters of the scripts are, if it starts with your last game, where your games are kept, the grid and the
   rulers, and a list of all keys. They count for every game.
-- **Tools**: Choose, Move with arrows, Turn with a ring, and Size with corners. The size counts for every
-  berry of that kind.
-- **The list on the left** puts berries in groups by itself: background, world, and on the screen. Find
+- **Tools**: Choose (Q), Move (W), Turn (E), Scale (R) and Shear (Y). Red handles go sideways, green ones go
+  up and down, and the blue ring turns. They change only the berries that you chose. With Shift they go
+  in steps. Move, Turn, Scale and Shear work with many chosen berries at once.
+- **The list on the left** sorts berries by itself: background, world, and on the screen. Find
   one by its name. The eye hides a berry while you build. In the game it is always there.
+- **Your own groups**: choose a berry in the list and press the folder next to "Berries". Write a name for
+  the group, then drag more berries into it. A click folds it. With the right button you rename it, hide all
+  of it, or remove only the group. In the script it is one line in each berry: `group "Enemies"`.
 - **New berry**: the button at the bottom left. Or drop a .png file into the window.
 - **At the bottom** are Files, Mistakes and Animation. Drag a picture from Files into the scene and it is
   a berry. Drag a sound there and it plays from the start. A click plays it once.
@@ -211,14 +215,15 @@ Good to know:
 - **+ Add something**: on the right side of a berry. A light, a trail, or something to do: one click
   writes a script for you, like "Move with keys", "Follow ...", "Collect ..." or "Shoot ...". Look at the
   script afterwards to learn how it works.
-- **This one or every one**: click a berry in the scene, and "Only this one" changes just that berry. The
-  rest changes every berry of that kind.
+- **This one or every one**: click a berry in the scene, and "Only this one" changes just that berry: its
+  position, rotation, scale and shear under Transform, and its own values. The chain next to Scale keeps both
+  sides together. The rest changes every berry of that kind.
 - **Numbers**: drag a number sideways to change it, or click it to write. × takes a value away again.
 - **Colors**: click a color to open the picker, or write it like F25C54.
 - **Animations**: choose a picture that has all frames in it, then say how many are side by side.
 - **Physics**: on the right side you choose if a berry is solid, a platform or falls, and its shape:
   round, box or capsule.
-- **Levels**: they are at the top of the list on the left. Choose which one you see, or press + for a
+- **Levels**: other engines call them scenes. They are at the top of the list on the left. Choose which one you see, or press + for a
   new one. Its name and its place are in "Project settings".
 - **Characters with bones**: choose a berry, then "+ Add something" and "Walking person" for a ready person
   that can stand, walk and jump, or "Own bones" to draw your own. "Animate" at the top opens the
@@ -349,6 +354,36 @@ Pictures are .png files. Save a changed picture while the game runs, and the gam
 
 Texts can move and be removed like every berry. See the "+1" in `games/catch/texts.berry`.
 When you change the game's own `start` and save, the game starts again. Other changes keep it going.
+
+### Scale, rotation and shear
+
+Every berry can be bigger, turned or slanted on its own. Its picture, its text and the shape that it touches
+with all change together:
+
+    game
+      start
+        make Rock at -200, 0
+        make Rock at 200, 0
+          scale = 2
+          angle = 15
+
+    berry Rock
+      picture square
+      size 60
+      solid
+      every frame
+        if clicked
+          glide scale to 1.5 in 0.2 spring
+
+| Write | What it does |
+|---|---|
+| `scale = 2` | Twice as big. 0.5 is half as big |
+| `scalex = 2`, `scaley = 0.5` | Only wider, or only higher. -1 is a mirror |
+| `shear = 20` | Leans to the right, in degrees. -20 leans to the left |
+| `angle = 45` | Turned to the left, in degrees |
+
+`size` is for every berry of a kind and stays the same while the game runs. `scale` is for one berry and can always change.
+Berries that never use these words cost nothing extra.
 
 ### Walls and physics
 

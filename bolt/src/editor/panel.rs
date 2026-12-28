@@ -3,12 +3,14 @@
 use super::body::Form;
 use super::ready;
 use super::*;
-use boltberry_script::{Align as Side, Body, KindInfo, Press};
+use boltberry_script::{Align as Side, Body, KindInfo, Press, STRETCH};
 
 #[path = "effects_part.rs"]
 pub(super) mod effects_part;
 #[path = "menu_part.rs"]
 mod menu_part;
+#[path = "transform.rs"]
+pub(super) mod transform;
 
 pub(super) const ROW: f32 = 19.0;
 const LABEL: f32 = 60.0;
@@ -181,24 +183,14 @@ impl Editor {
         }
         let title = if count == 1 { "Only this one".into() } else { format!("{count} berries") };
         self.small_title(f, &title);
+        self.transform_part(f, kind);
         if let [i] = self.selected[..] {
             let values = self.shown[i].values.clone();
             let set = self.scene.placed[i].values.clone();
-            let place = f.named(&mut self.ui, "Place");
-            for (half, (name, column)) in [("x", X), ("y", Y)].into_iter().enumerate() {
-                let r = place.column(half, 2);
-                if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], 1.0, false) {
-                    let (mut x, mut y) = (values[X], values[Y]);
-                    *if column == X { &mut x } else { &mut y } = new;
-                    self.later(move |e, g| {
-                        e.apply(g, "place", "Moved", false, |d| d.shift(&[(i, x, y)]));
-                    });
-                }
-            }
             // Hidden values, like the time of an `every 1 seconds`, have a space in the name.
             let own = kind.columns.iter().enumerate().filter(|(c, (name, _))| {
                 let physics = kind.body == Body::Physics && PHYSICS.contains(&name.as_str());
-                *c >= ANGLE && !name.contains(' ') && !physics
+                *c > ANGLE && !name.contains(' ') && !physics && !STRETCH.iter().any(|s| s.0 == *name)
             });
             for (column, (name, _)) in own {
                 let mut own_words = self.scene.placed[i].words.iter();
@@ -225,8 +217,7 @@ impl Editor {
                     }
                     continue;
                 }
-                let step = if column == ANGLE { 5.0 } else { step_of(values[column]) };
-                if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], step, !given) {
+                if let Some(new) = self.ui.number(&format!("this {name}"), r, values[column], step_of(values[column]), !given) {
                     let name = name.clone();
                     self.later(move |e, g| {
                         let message = format!("Only this one: {name} = {}", number_text(new));

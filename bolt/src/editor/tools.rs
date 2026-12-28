@@ -1,5 +1,7 @@
 //! The small row of tools over the scene, and moving, turning and sizing berries with handles.
 
+use super::panel::transform::MOST_SHEAR;
+use super::scene::Area;
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -9,26 +11,33 @@ pub enum Tool {
     Move,
     Turn,
     Size,
+    Slant,
 }
 
-const TOOLS: [(Tool, Sign, char, &str); 4] = [
+const TOOLS: [(Tool, Sign, char, &str); 5] = [
     (Tool::Choose, Sign::Pointer, 'q', "Choose (Q): click a berry or drag a box. Berries can be dragged too"),
-    (Tool::Move, Sign::Move, 'w', "Move (W): drag an arrow to move only sideways or only up and down"),
+    (Tool::Move, Sign::Move, 'w', "Move (W): drag the red arrow to move sideways, the green one to move up and down"),
     (Tool::Turn, Sign::Turn, 'e', "Turn (E): drag the ring. Shift turns in steps of 15 degrees"),
-    (Tool::Size, Sign::Size, 'r', "Size (R): drag a corner. It counts for every berry of this kind. Shift keeps the shape"),
+    (Tool::Size, Sign::Size, 'r', "Scale (R): drag a corner for both sides, red for wider, green for higher. Shift goes in steps"),
+    (Tool::Slant, Sign::Slant, 'y', "Shear (Y): drag the top or the bottom edge, so it leans. Shift goes in steps of 15 degrees"),
 ];
 
 /// How long the arrows are, and from how far away the mouse finds a handle. In points.
 const ARROW: f32 = 48.0;
-const NEAR: f32 = 7.0;
+const NEAR: f32 = 8.0;
+/// The colour of turning. Sideways is red and up is green, like the axes.
+const AROUND: Color = [96, 156, 246, 255];
+const CORNERS: [Vec2; 4] = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
 
 /// A handle that the mouse holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Grip {
     /// The middle of the ring, where the mouse was as an angle, and the first angles of all chosen.
     Turn { middle: Vec2, from: f32, angles: Vec<(usize, f32)> },
-    /// The kind of berry, its first size, its new size, and if both sides stay in proportion.
-    Size { berry: usize, kind: usize, first: Vec2, now: Vec2, one: bool },
+    /// The berry as it was, where it was taken, which sides change, and how big all chosen were.
+    Size { area: Area, from: Vec2, way: Vec2, all: Vec<(usize, [f32; 4])> },
+    /// The same for leaning.
+    Slant { area: Area, from: Vec2, all: Vec<(usize, [f32; 4])> },
 }
 
 /// What the mouse is over.
@@ -37,21 +46,38 @@ enum Handle {
     /// Only along this way.
     Arrow(Vec2),
     Ring,
-    Corner,
+    /// Makes it wider, higher, or both.
+    Side(Vec2),
+    /// The edge at the top, or -1 at the bottom.
+    Edge(f32),
 }
 
-/// The new size when a corner is dragged here. `at` is how far the mouse is from the middle, along
-/// the sides of the berry.
-fn sized(first: Vec2, at: Vec2, same_shape: bool) -> Vec2 {
-    let at = at.abs() * 2.0;
-    let new = if same_shape {
-        // As big as the farther side wants it.
-        first * (at / first.max(Vec2::splat(0.01))).max_element()
-    } else {
-        at
-    };
-    let tidy = |n: f32| if n < 10.0 { (n * 10.0).round() / 10.0 } else { n.round() };
-    Vec2::new(tidy(new.x), tidy(new.y)).max(Vec2::ONE)
+/// The mouse for a handle that goes this way in the window.
+fn pointer_of(way: Vec2) -> Pointer {
+    match (way.to_angle().to_degrees().rem_euclid(180.0) / 45.0).round() as i32 {
+        1 => Pointer::NwseResize,
+        2 => Pointer::NsResize,
+        3 => Pointer::NeswResize,
+        _ => Pointer::EwResize,
+    }
+}
+
+/// How the scale changes when a handle is dragged from one place to another, both seen from the
+/// middle. `way` is 0 for a side that stays.
+fn scaled(from: Vec2, to: Vec2, way: Vec2) -> Vec2 {
+    let safe = |n: f32| if n.abs() < 0.01 { 0.01f32.copysign(n) } else { n };
+    if way == Vec2::ONE {
+        // Both sides together, as far as the mouse went away from the middle.
+        return Vec2::splat((from.dot(to) / from.length_squared().max(1e-6)).max(0.01));
+    }
+    Vec2::new(if way.x != 0.0 { safe(to.x / safe(from.x)) } else { 1.0 }, if way.y != 0.0 { safe(to.y / safe(from.y)) } else { 1.0 })
+}
+
+/// Rounded, but never to nothing.
+fn tidy_scale(n: f32, steps: bool) -> f32 {
+    let step = if steps { 0.25 } else { 0.01 };
+    let new = (n / step).round() * step;
+    if new == 0.0 { step.copysign(n) } else { new }
 }
 
 /// An angle from 0 to 360 that is easy to read.
@@ -70,7 +96,7 @@ impl Editor {
         }
         let at = self.work_area().at + 7.0;
         let snap = if self.snap() > 0.0 { WIDE + 16.0 } else { WIDE };
-        let bed = Rect::new(at.x, at.y, WIDE * 6.0 + snap + 18.0, HIGH + 4.0);
+        let bed = Rect::new(at.x, at.y, WIDE * 7.0 + snap + 18.0, HIGH + 4.0);
         self.ui.framed(bed, PANEL, LINE);
         let mut x = at.x + 2.0;
         let mut next = |wide: f32| {
@@ -188,23 +214,33 @@ impl Editor {
         (area.half.length() * self.eye().zoom / self.ui.scale + 10.0).clamp(30.0, 160.0)
     }
 
-    fn corners_of(&self, i: usize) -> [Vec2; 4] {
+    /// Where a handle is, in the window. The middle of the berry is 0, 0 and its corners are 1.
+    /// Handles of small berries stand farther out, so that they can be told apart.
+    fn on_berry(&self, i: usize, p: Vec2) -> Vec2 {
         let area = self.area(i);
-        let turn = Vec2::from_angle(area.angle.to_radians());
-        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-            .map(|(x, y)| self.on_window(area.middle + turn.rotate(area.half * Vec2::new(x, y))))
+        let half = area.half.max(Vec2::splat(18.0 * self.ui.scale / self.eye().zoom));
+        self.on_window(area.outside(half * p))
     }
 
     fn handle_under(&self, mouse: Vec2) -> Option<Handle> {
         let i = *self.selected.last()?;
         let middle = self.on_window(self.area(i).middle);
         let way = mouse - middle;
+        let near = |p: Vec2| self.on_berry(i, p).distance(mouse) < NEAR;
         match self.tool {
             Tool::Choose => None,
-            Tool::Move if (8.0..ARROW + 8.0).contains(&way.x) && way.y.abs() < NEAR => Some(Handle::Arrow(Vec2::X)),
-            Tool::Move if (8.0..ARROW + 8.0).contains(&-way.y) && way.x.abs() < NEAR => Some(Handle::Arrow(Vec2::Y)),
+            Tool::Move if way.abs().max_element() < NEAR => Some(Handle::Arrow(Vec2::ONE)),
+            Tool::Move if (0.0..ARROW + 10.0).contains(&way.x) && way.y.abs() < NEAR => Some(Handle::Arrow(Vec2::X)),
+            Tool::Move if (0.0..ARROW + 10.0).contains(&-way.y) && way.x.abs() < NEAR => Some(Handle::Arrow(Vec2::Y)),
             Tool::Turn if (way.length() - self.ring_size(i)).abs() < NEAR => Some(Handle::Ring),
-            Tool::Size if self.corners_of(i).iter().any(|c| c.distance(mouse) < NEAR) => Some(Handle::Corner),
+            Tool::Size if CORNERS.into_iter().any(near) => Some(Handle::Side(Vec2::ONE)),
+            Tool::Size if near(Vec2::X) || near(-Vec2::X) => Some(Handle::Side(Vec2::X)),
+            Tool::Size if near(Vec2::Y) || near(-Vec2::Y) => Some(Handle::Side(Vec2::Y)),
+            Tool::Slant => [1.0, -1.0].into_iter().find(|side| {
+                let [a, b] = [-0.5, 0.5].map(|x| self.on_berry(i, Vec2::new(x, *side)));
+                let on = ((mouse - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                a.lerp(b, on).distance(mouse) < NEAR
+            }).map(Handle::Edge),
             _ => None,
         }
     }
@@ -214,20 +250,23 @@ impl Editor {
         let Some(handle) = self.handle_under(self.ui.mouse) else { return false };
         let i = *self.selected.last().unwrap();
         let start = self.shown[i].place();
+        let area = self.area(i);
+        let all = || self.selected.iter().map(|i| (*i, self.shown[*i].stretch)).collect();
         self.hold = match handle {
             Handle::Arrow(only) => Hold::Berries { main: i, grip: start - point, from: self.ui.mouse, start, moved: false, only },
             Handle::Ring => {
-                let middle = self.area(i).middle;
+                let middle = area.middle;
                 let angles = self.selected.iter().map(|i| (*i, self.shown[*i].values[ANGLE])).collect();
                 Hold::Grip(Grip::Turn { middle, from: (point - middle).to_angle().to_degrees(), angles })
             }
-            Handle::Corner => {
-                let kind = self.shown[i].kind;
-                let first = Vec2::from(self.program().kinds[kind].size).abs();
-                let part = self.outline.iter().find(|p| p.1.name.as_ref() == Some(&self.program().kinds[kind].name));
-                let two = part.and_then(|p| p.1.setting("size")).is_some_and(|s| s.split_whitespace().count() == 2);
-                Hold::Grip(Grip::Size { berry: i, kind, first, now: first, one: !two })
+            Handle::Side(way) => {
+                // A text that begins at its place grows from there.
+                let fixed = Area { middle: start, ..area };
+                let far = fixed.inside(point).x.abs() > area.half.x * 0.5;
+                let area = if way == Vec2::X && !far { area } else { fixed };
+                Hold::Grip(Grip::Size { area, from: area.inside(point), way, all: all() })
             }
+            Handle::Edge(_) => Hold::Grip(Grip::Slant { area, from: area.inside(point), all: all() }),
         };
         true
     }
@@ -246,12 +285,37 @@ impl Editor {
                         }
                     }
                 }
-                Grip::Size { berry, first, now, one, .. } if *berry < self.shown.len() => {
-                    let area = self.area(*berry);
-                    let at = Vec2::from_angle(-area.angle.to_radians()).rotate(point - area.middle);
-                    *now = sized(*first, at, *one || shift);
+                Grip::Size { area, from, way, all } => {
+                    let by = scaled(*from, area.inside(point), *way);
+                    for (i, [whole, wide, high, shear]) in all.iter() {
+                        let old = Vec2::new(whole * wide, whole * high);
+                        let mut new = old * by;
+                        if *way == Vec2::ONE && old.x.abs() == old.y.abs() {
+                            // Rounded alike, so that one line in the script is enough.
+                            let n = tidy_scale(new.x.abs(), shift);
+                            new = Vec2::splat(n) * old.signum();
+                        } else {
+                            new = Vec2::new(if way.x != 0.0 { tidy_scale(new.x, shift) } else { old.x }, if way.y != 0.0 { tidy_scale(new.y, shift) } else { old.y });
+                        }
+                        if let Some(berry) = self.shown.get_mut(*i).filter(|_| by != Vec2::ONE) {
+                            berry.put_stretch([1.0, new.x, new.y, *shear]);
+                        }
+                    }
                 }
-                _ => {}
+                Grip::Slant { area, from, all } => {
+                    let high = if from.y.abs() < 0.01 { 0.01f32.copysign(from.y) } else { from.y };
+                    // Along the edge that is held, whatever the mouse does up and down.
+                    let p = Vec2::from_angle(-area.angle.to_radians()).rotate(point - area.middle);
+                    let by = (p.x - from.x) / high - area.shear;
+                    for (i, [whole, wide, high, shear]) in all.iter() {
+                        let new = (shear.to_radians().tan() + by).atan().to_degrees();
+                        let step = if shift { 15.0 } else { 1.0 };
+                        let new = ((new / step).round() * step).clamp(-MOST_SHEAR, MOST_SHEAR) + 0.0;
+                        if let Some(berry) = self.shown.get_mut(*i).filter(|_| by.abs() > 1e-4) {
+                            berry.put_stretch([*whole, *wide, *high, new]);
+                        }
+                    }
+                }
             }
         }
         self.hold = hold;
@@ -272,14 +336,46 @@ impl Editor {
                 self.apply(engine, "", &message, false, |d| new.iter().try_for_each(|(i, _, to)| d.own_value(*i, "angle", Some(*to))));
                 self.refresh();
             }
-            Grip::Size { kind, first, now, one, .. } if now != first => {
-                let name = self.program().kinds[kind].name.clone();
-                let text = if one { number_text(now.max_element()) } else { format!("{} {}", number_text(now.x), number_text(now.y)) };
-                let message = format!("Every {name} has the size {text} now");
-                self.apply(engine, "", &message, true, |d| d.put(Some(&name), "size", Some(&text)));
+            Grip::Size { ref all, .. } | Grip::Slant { ref all, .. } => {
+                let new: Vec<(usize, [f32; 4])> = all.iter().filter_map(|(i, _)| Some((*i, self.shown.get(*i)?.stretch))).collect();
+                if new == *all {
+                    return;
+                }
+                let message = match (&new[..], &grip) {
+                    ([(_, [.., shear])], Grip::Slant { .. }) => format!("shear = {}", number_text(*shear)),
+                    ([(_, [all, wide, high, _])], _) if wide == high => format!("scale = {}", number_text(all * wide)),
+                    ([(_, [all, wide, high, _])], _) => format!("scalex = {}, scaley = {}", number_text(all * wide), number_text(all * high)),
+                    (_, Grip::Slant { .. }) => format!("{} berries lean", new.len()),
+                    _ => format!("Changed how big {} berries are", new.len()),
+                };
+                self.write_stretch(engine, "", &message, &new);
             }
-            Grip::Size { .. } => {}
         }
+    }
+
+    /// A line with a full head at its end.
+    fn arrow(&mut self, from: Vec2, end: Vec2, color: Color) {
+        const LONG: usize = 10;
+        let way = (end - from).normalize_or_zero();
+        self.ui.line(from, end - way * LONG as f32, 2.0, color);
+        for n in 0..LONG {
+            let (at, side) = (end - way * (n as f32 + 0.5), way.perp() * (n as f32 + 1.0) * 0.45);
+            self.ui.line(at - side, at + side, 1.5, color);
+        }
+    }
+
+    /// A small square to hold, with a dark line around it.
+    fn knob(&mut self, at: Vec2, color: Color) {
+        self.ui.round(Rect { at: at - 5.0, size: Vec2::splat(10.0) }, INK, 2.5);
+        self.ui.round(Rect { at: at - 4.0, size: Vec2::splat(8.0) }, color, 1.5);
+    }
+
+    /// What a handle does, in numbers over the berry.
+    fn handle_text(&mut self, text: &str, middle: Vec2, up: f32) {
+        let size = Vec2::new(self.ui.width(text, SMALL) + 12.0, 17.0);
+        let r = Rect { at: Vec2::new(middle.x - size.x * 0.5, middle.y - up - size.y), size };
+        self.ui.framed(r, PANEL, LINE);
+        self.ui.text(text, r.middle().x, r.middle().y, SMALL, TEXT, Align::Center);
     }
 
     /// The handles of the tool, over the berry that was chosen last.
@@ -296,62 +392,103 @@ impl Editor {
             Tool::Choose => {}
             Tool::Move => {
                 let held = if let Hold::Berries { only, .. } = self.hold { Some(only) } else { None };
-                for (way, side, color) in [(Vec2::X, Vec2::Y, ruler::ACROSS), (-Vec2::Y, Vec2::X, ruler::UPWARDS)] {
-                    let only = way.abs();
-                    let color = if over == Some(Handle::Arrow(only)) || held == Some(only) { LEMON } else { color };
-                    let end = middle + way * ARROW;
-                    self.ui.line(middle + way * 6.0, end, 2.0, color);
-                    self.ui.line(end + way * 6.0, end - way * 1.0 + side * 4.0, 2.0, color);
-                    self.ui.line(end + way * 6.0, end - way * 1.0 - side * 4.0, 2.0, color);
+                let lit = |only: Vec2| over == Some(Handle::Arrow(only)) || held == Some(only);
+                for (way, color) in [(Vec2::X, ruler::ACROSS), (-Vec2::Y, ruler::UPWARDS)] {
+                    self.arrow(middle + way * 7.0, middle + way * (ARROW + 8.0), if lit(way.abs()) { LEMON } else { color });
                 }
-                self.ui.round(Rect { at: middle - 3.5, size: Vec2::splat(7.0) }, TEXT, 2.0);
+                self.knob(middle, if lit(Vec2::ONE) { LEMON } else { TEXT });
+                if let Some(only) = held {
+                    let at = self.shown[i].place();
+                    if only != Vec2::ONE {
+                        // The line that it stays on.
+                        let (way, color) = if only.x != 0.0 { (Vec2::X, ruler::ACROSS) } else { (Vec2::Y, ruler::UPWARDS) };
+                        let far = way * area.size.max_element();
+                        self.ui.line(middle - far, middle + far, 1.0, [color[0], color[1], color[2], 110]);
+                    }
+                    self.handle_text(&format!("{}, {}", number_text(at.x), number_text(at.y)), middle, ARROW + 16.0);
+                }
                 if let Some(Handle::Arrow(only)) = over {
-                    self.ui.pointer = if only == Vec2::X { Pointer::EwResize } else { Pointer::NsResize };
+                    self.ui.pointer = if only == Vec2::ONE { Pointer::Move } else if only == Vec2::X { Pointer::EwResize } else { Pointer::NsResize };
                 }
             }
             Tool::Turn => {
                 let far = self.ring_size(i);
-                let held = matches!(self.hold, Hold::Grip(_));
-                let color = if held || over.is_some() { LEMON } else { DIM };
-                let at = |n: usize| middle + Vec2::from_angle(n as f32 / 48.0 * std::f32::consts::TAU) * far;
-                for n in 0..48 {
-                    self.ui.line(at(n), at(n + 1), 1.5, color);
+                let held = if let Hold::Grip(Grip::Turn { angles, .. }) = &self.hold { angles.iter().find(|a| a.0 == i).map(|a| a.1) } else { None };
+                let color = if held.is_some() || over.is_some() { LEMON } else { AROUND };
+                let at = |n: usize| middle + Vec2::from_angle(n as f32 / 64.0 * std::f32::consts::TAU) * far;
+                for n in 0..64 {
+                    self.ui.line(at(n), at(n + 1), 2.0, color);
                 }
                 let angle = self.shown[i].values[ANGLE];
                 // Down is up in the window.
-                let dot = middle + Vec2::from_angle(-angle.to_radians()) * far;
-                self.ui.round(Rect { at: dot - 4.0, size: Vec2::splat(8.0) }, if held { LEMON } else { TEXT }, 4.0);
-                if held {
-                    self.ui.line(middle, dot, 1.0, LEMON);
-                    self.ui.text(&format!("{}°", number_text(angle)), middle.x, middle.y - far - 12.0, SMALL, TEXT, Align::Center);
+                let on = |angle: f32| middle + Vec2::from_angle(-angle.to_radians()) * far;
+                if let Some(first) = held {
+                    // From where it was to where it is, on the short way.
+                    let by = (angle - first + 180.0).rem_euclid(360.0) - 180.0;
+                    let count = (by.abs() * far / 90.0).ceil() as usize;
+                    for n in 0..=count {
+                        self.ui.line(middle, on(first + by * n as f32 / count.max(1) as f32), 2.0, [AROUND[0], AROUND[1], AROUND[2], 34]);
+                    }
+                    self.ui.line(middle, on(first), 1.0, DIM);
                 }
-                if over.is_some() || held {
+                self.ui.line(middle, on(angle), 1.5, color);
+                self.knob(on(angle), color);
+                if held.is_some() {
+                    self.handle_text(&format!("{}°", number_text(angle)), middle, far + 10.0);
+                }
+                if over.is_some() || held.is_some() {
                     self.ui.pointer = Pointer::Grab;
                 }
             }
             Tool::Size => {
-                for c in self.corners_of(i) {
-                    self.ui.round(Rect { at: c - 4.0, size: Vec2::splat(8.0) }, INK, 2.0);
-                    self.ui.round(Rect { at: c - 3.0, size: Vec2::splat(6.0) }, if over.is_some() { LEMON } else { TEXT }, 1.5);
+                let held = if let Hold::Grip(Grip::Size { way, .. }) = &self.hold { Some(*way) } else { None };
+                let lit = |way: Vec2| over == Some(Handle::Side(way)) || held == Some(way);
+                for (way, color) in [(Vec2::X, ruler::ACROSS), (Vec2::Y, ruler::UPWARDS)] {
+                    let color = if lit(way) { LEMON } else { color };
+                    let [a, b] = [-way, way].map(|p| self.on_berry(i, p));
+                    self.ui.line(a, b, 1.5, color);
+                    self.knob(a, color);
+                    self.knob(b, color);
                 }
-                if let Hold::Grip(Grip::Size { now, .. }) = &self.hold {
-                    let text = format!("{} x {}", number_text(now.x), number_text(now.y));
-                    self.ui.text(&text, middle.x, middle.y, SMALL, TEXT, Align::Center);
+                let color = if lit(Vec2::ONE) { LEMON } else { TEXT };
+                CORNERS.into_iter().for_each(|c| self.knob(self.on_berry(i, c), color));
+                if held.is_some() {
+                    let [x, y] = self.shown[i].scale().map(number_text);
+                    let top = CORNERS.map(|c| self.on_berry(i, c).y).into_iter().fold(f32::MAX, f32::min);
+                    self.handle_text(&if x == y { x } else { format!("{x} x {y}") }, middle, middle.y - top + 10.0);
                 }
-                if over.is_some() {
-                    self.ui.pointer = Pointer::NwseResize;
+                match over {
+                    Some(Handle::Side(way)) => {
+                        // The mouse shows the way that the handle goes, also when the berry is turned.
+                        let p = if way == Vec2::ONE { self.ui.mouse - middle } else { self.on_berry(i, way) - middle };
+                        self.ui.pointer = pointer_of(p);
+                    }
+                    _ => {}
+                }
+            }
+            Tool::Slant => {
+                let held = matches!(self.hold, Hold::Grip(Grip::Slant { .. }));
+                let corners = CORNERS.map(|c| self.on_berry(i, c));
+                for n in 0..4 {
+                    self.ui.line(corners[n], corners[(n + 1) % 4], 1.0, DIM);
+                }
+                for side in [1.0, -1.0] {
+                    let color = if over == Some(Handle::Edge(side)) || held { LEMON } else { ruler::ACROSS };
+                    let [a, b] = [-0.5, 0.5].map(|x| self.on_berry(i, Vec2::new(x, side)));
+                    let (middle, out) = ((a + b) * 0.5, (b - a).normalize_or_zero() * 22.0);
+                    self.arrow(middle, middle + out, color);
+                    self.arrow(middle, middle - out, color);
+                }
+                if held {
+                    let top = corners.iter().map(|c| c.y).fold(f32::MAX, f32::min);
+                    self.handle_text(&format!("{}°", number_text(self.shown[i].stretch[3])), middle, middle.y - top + 14.0);
+                }
+                if over.is_some() || held {
+                    self.ui.pointer = pointer_of(self.on_berry(i, Vec2::X) - middle);
                 }
             }
         }
         self.ui.free();
-    }
-
-    /// How much bigger berries of this kind are shown while a corner is dragged.
-    pub(super) fn size_now(&self, kind: usize) -> Vec2 {
-        match &self.hold {
-            Hold::Grip(Grip::Size { kind: k, first, now, .. }) if *k == kind => *now / first.max(Vec2::splat(0.01)),
-            _ => Vec2::ONE,
-        }
     }
 }
 
@@ -360,14 +497,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_corner_makes_it_as_big_as_the_mouse_is_far() {
-        let first = Vec2::new(40.0, 20.0);
-        assert_eq!(sized(first, Vec2::new(-30.0, 25.2), false), Vec2::new(60.0, 50.0));
-        // The shape stays, and it reaches the mouse.
-        assert_eq!(sized(first, Vec2::new(30.0, 10.0), true), Vec2::new(60.0, 30.0));
-        assert_eq!(sized(first, Vec2::new(5.0, 20.0), true), Vec2::new(80.0, 40.0));
-        assert_eq!(sized(first, Vec2::ZERO, false), Vec2::ONE);
-        assert!(sized(Vec2::ZERO, Vec2::ONE, true).is_finite());
+    fn handles_make_it_bigger_and_smaller() {
+        let from = Vec2::new(20.0, 10.0);
+        assert_eq!(scaled(from, Vec2::new(40.0, -30.0), Vec2::X), Vec2::new(2.0, 1.0));
+        assert_eq!(scaled(from, Vec2::new(40.0, -30.0), Vec2::Y), Vec2::new(1.0, -3.0));
+        assert!(scaled(from, from * 1.5, Vec2::ONE).distance(Vec2::splat(1.5)) < 1e-5);
+        assert_eq!(scaled(from, -from, Vec2::ONE), Vec2::splat(0.01));
+        assert!(scaled(Vec2::ZERO, Vec2::ONE, Vec2::X).is_finite());
+        assert_eq!([(1.234, false), (1.3, true), (0.001, false), (-0.1, true)].map(|(n, s)| tidy_scale(n, s)), [1.23, 1.25, 0.01, -0.25]);
     }
 
     #[test]

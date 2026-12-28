@@ -1,7 +1,8 @@
 //! The scene: the placed berries, and moving them with mouse and keys.
 
 use super::*;
-use boltberry_script::{Body, KindInfo, Placed};
+use boltberry::Stretch;
+use boltberry_script::{Body, KindInfo, Placed, STRETCH};
 
 /// A placed berry as it is shown.
 #[derive(Clone)]
@@ -11,6 +12,9 @@ pub struct Shown {
     row: usize,
     /// One for each column of its kind.
     pub values: Vec<f32>,
+    /// How big, wide, high and slanted it is, and where its kind has columns for that.
+    pub stretch: [f32; 4],
+    stretches: Option<usize>,
 }
 
 impl Shown {
@@ -20,6 +24,19 @@ impl Shown {
 
     fn put(&mut self, place: Vec2) {
         (self.values[X], self.values[Y]) = (place.x, place.y);
+    }
+
+    pub fn put_stretch(&mut self, new: [f32; 4]) {
+        self.stretch = new;
+        if let Some(first) = self.stretches {
+            self.values[first..first + STRETCH.len()].copy_from_slice(&new);
+        }
+    }
+
+    /// How big it is sideways and up, both together.
+    pub fn scale(&self) -> [f32; 2] {
+        let [all, wide, high, _] = self.stretch;
+        [all * wide, all * high]
     }
 }
 
@@ -42,24 +59,42 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
             }
         }
         rows[kind] += 1;
-        Some(Shown { kind, row: rows[kind] - 1, values })
+        let stretches = program.kinds[kind].stretch();
+        let stretch = std::array::from_fn(|i| stretches.map_or(STRETCH[i].1, |first| values[first + i]));
+        Some(Shown { kind, row: rows[kind] - 1, values, stretch, stretches })
     };
     // A kind that is missing is a mistake. Then all or nothing is shown, so numbers still fit.
     placed.iter().map(one).collect::<Option<_>>().unwrap_or_default()
 }
 
 /// The space a berry takes, for clicking on it and drawing a frame around it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
     pub middle: Vec2,
     pub half: Vec2,
     pub angle: f32,
+    /// How far it leans to the right for each unit up.
+    pub shear: f32,
 }
 
 impl Area {
+    pub fn flat(middle: Vec2, half: Vec2) -> Self {
+        Self { middle, half, angle: 0.0, shear: 0.0 }
+    }
+
+    /// Where a place of the world is, seen from the berry, as if it was not turned and not slanted.
+    pub fn inside(&self, point: Vec2) -> Vec2 {
+        let p = Vec2::from_angle(-self.angle.to_radians()).rotate(point - self.middle);
+        Vec2::new(p.x - p.y * self.shear, p.y)
+    }
+
+    /// The other way around.
+    pub fn outside(&self, p: Vec2) -> Vec2 {
+        self.middle + Vec2::from_angle(self.angle.to_radians()).rotate(Vec2::new(p.x + p.y * self.shear, p.y))
+    }
+
     fn has(&self, point: Vec2, grow: f32) -> bool {
-        let away = Vec2::from_angle(-self.angle.to_radians()).rotate(point - self.middle).abs();
-        away.cmple(self.half + grow).all()
+        self.inside(point).abs().cmple(self.half + grow).all()
     }
 }
 
@@ -104,6 +139,10 @@ fn sprite(engine: &mut Engine, table: KindId, middle: Vec2, size: Vec2, angle: f
 /// A frame around a berry. `line` is how thick it is in the world.
 fn frame(engine: &mut Engine, table: KindId, area: Area, color: Color, line: f32) {
     let half = area.half + line * 1.5;
+    if area.shear != 0.0 {
+        let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].map(|(x, y)| area.outside(half * Vec2::new(x, y)) - area.middle);
+        return ring(engine, table, area.middle, &corners, color, line);
+    }
     let turn = Vec2::from_angle(area.angle.to_radians());
     for (place, size) in [
         (Vec2::new(0.0, half.y), Vec2::new(half.x * 2.0 + line, line)),
@@ -115,17 +154,19 @@ fn frame(engine: &mut Engine, table: KindId, area: Area, color: Color, line: f32
     }
 }
 
-/// The corners of the shape that a kind touches with, around its middle.
-fn collider(info: &KindInfo) -> Vec<Vec2> {
-    let half = info.half.map_or(Vec2::splat(info.reach), Vec2::from).abs();
+/// The corners of the shape that a berry touches with, around its middle.
+fn collider(info: &KindInfo, stretch: Stretch, angle: f32) -> Vec<Vec2> {
+    let half = info.half.map_or(Vec2::splat(info.reach), Vec2::from).abs() * stretch.scale.abs();
+    let turn = Vec2::from_angle(if info.stands_turned() { angle.to_radians() } else { 0.0 });
+    let lean = |p: Vec2| turn.rotate(Vec2::new(p.x + p.y * stretch.shear, p.y));
     if info.half.is_some() && !info.capsule {
-        return [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].map(|(x, y)| half * Vec2::new(x, y)).into();
+        return [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].map(|(x, y)| lean(half * Vec2::new(x, y))).into();
     }
     // A circle is a capsule without a straight part.
     let radius = half.min_element();
     let around = |i: usize| {
         let way = Vec2::from_angle((i as f32 + 0.5) / 48.0 * std::f32::consts::TAU);
-        way * radius + way.signum() * (half - radius)
+        lean(way * radius + way.signum() * (half - radius))
     };
     (0..48).map(around).collect()
 }
@@ -185,18 +226,20 @@ impl Editor {
         let world = self.play.world.as_ref().unwrap();
         let info = &world.program().kinds[shown.kind];
         let angle = shown.values[ANGLE];
-        let (mut middle, mut half) = (shown.place(), Vec2::from(info.size) * 0.5 * self.size_now(shown.kind));
+        let stretch = Stretch::new(shown.stretch);
+        let (mut middle, mut half) = (shown.place(), Vec2::from(info.size) * 0.5 * stretch.scale.abs());
         if let Some(align) = info.text {
             let width = world.text_widths.iter().find(|t| (t.0, t.1) == (shown.kind, shown.row));
+            // The measured width is already the stretched one.
             half.x = width.map_or(half.x, |t| t.2 * 0.5);
             let side = match align {
                 boltberry_script::Align::Left => half.x,
                 boltberry_script::Align::Center => 0.0,
                 boltberry_script::Align::Right => -half.x,
             };
-            middle += Vec2::from_angle(angle.to_radians()) * side;
+            middle += Vec2::from_angle(angle.to_radians()) * side * stretch.scale.x.signum();
         }
-        Area { middle, half: half.abs(), angle }
+        Area { middle, half: half.abs(), angle, shear: stretch.shear }
     }
 
     /// The berry in front at this place.
@@ -449,7 +492,6 @@ impl Editor {
         engine.screen = engine.camera;
         engine.background = [0.0048, 0.0052, 0.0048];
         let squares = self.painter_squares(eye).zip(Some(self.painter_edge()));
-        let sizes: Vec<Vec2> = (0..self.program().kinds.len()).map(|k| self.size_now(k)).collect();
         let hidden: Vec<bool> = self.program().kinds.iter().map(|k| self.hidden.contains(&k.name)).collect();
         let world = self.play.world.as_mut().unwrap();
         for table in world.kinds() {
@@ -477,9 +519,13 @@ impl Editor {
             for berry in self.shown.iter().filter(|b| !hidden[b.kind]) {
                 let table = engine.berries.table_mut(world.kinds()[berry.kind]);
                 let row = table.add_values(&berry.values);
-                let bigger = sizes[berry.kind];
-                if bigger != Vec2::ONE {
-                    table.looks_mut()[row].size *= bigger;
+                if berry.stretches.is_none() && berry.stretch != STRETCH.map(|s| s.1) {
+                    // The first time, while a handle is dragged. Its kind has no columns for it yet.
+                    let stretch = Stretch::new(berry.stretch);
+                    let look = &mut table.looks_mut()[row];
+                    look.size *= stretch.scale;
+                    look.shear = stretch.shear;
+                    table.tried.push((row, stretch));
                 }
             }
             // A character that will be placed is drawn like the others. For the rest a picture is enough.
@@ -554,15 +600,15 @@ impl Editor {
                 }
             }
             if let Some((middle, half)) = edge {
-                frame(engine, marks, Area { middle, half, angle: 0.0 }, COLLIDER, line);
+                frame(engine, marks, Area::flat(middle, half), COLLIDER, line);
             }
             if let Some((middle, half)) = under {
-                frame(engine, marks, Area { middle, half, angle: 0.0 }, LEMON, line * 1.5);
+                frame(engine, marks, Area::flat(middle, half), LEMON, line * 1.5);
             }
         }
-        frame(engine, marks, Area { middle: Vec2::ZERO, half: game * 0.5, angle: 0.0 }, LINE, line);
+        frame(engine, marks, Area::flat(Vec2::ZERO, game * 0.5), LINE, line);
         if world_size.is_some() {
-            frame(engine, marks, Area { middle: Vec2::ZERO, half, angle: 0.0 }, FAINT, line);
+            frame(engine, marks, Area::flat(Vec2::ZERO, half), FAINT, line);
         }
         // What the chosen berries touch with, or without a chosen one all of the kind on the right.
         let about = self.about.as_ref().and_then(|n| program.kinds.iter().position(|k| k.name == *n));
@@ -574,7 +620,7 @@ impl Editor {
         for berry in chosen {
             let info = &program.kinds[berry.kind];
             if info.body != Body::None || info.box_given || info.reach_given {
-                ring(engine, marks, berry.place(), &collider(info), COLLIDER, line);
+                ring(engine, marks, berry.place(), &collider(info, Stretch::new(berry.stretch), berry.values[ANGLE]), COLLIDER, line);
             }
         }
         for i in &self.selected {
@@ -583,7 +629,7 @@ impl Editor {
         }
         let mouse = eye.world(self.ui.mouse * self.ui.scale);
         if let Hold::Box(from) = self.hold {
-            let area = Area { middle: (from + mouse) * 0.5, half: (from - mouse).abs() * 0.5, angle: 0.0 };
+            let area = Area::flat((from + mouse) * 0.5, (from - mouse).abs() * 0.5);
             sprite(engine, marks, area.middle, area.half * 2.0, 0.0, [196, 240, 66, 22]);
             frame(engine, marks, area, LEMON, line);
         }
@@ -625,8 +671,21 @@ mod tests {
     }
 
     #[test]
+    fn shows_how_big_each_berry_is() {
+        let text = "game\n  start\n    make A\n    make A\n      scaley = 3\n      shear = 20\n    make B\nberry A\n  scale = 2\nberry B\n";
+        let mut all = shown(&Scene::read(text).unwrap().unwrap().placed, &Program::new(&[text]).unwrap(), &[]);
+        assert_eq!([0, 1, 2].map(|i: usize| all[i].stretch), [[2.0, 1.0, 1.0, 0.0], [2.0, 1.0, 3.0, 20.0], [1.0, 1.0, 1.0, 0.0]]);
+        assert_eq!(all[1].scale(), [2.0, 6.0]);
+        all[0].put_stretch([1.0, 5.0, 1.0, 0.0]);
+        let first = all[0].stretches.unwrap();
+        assert_eq!(all[0].values[first..first + 4], [1.0, 5.0, 1.0, 0.0]);
+        all[2].put_stretch([4.0, 1.0, 1.0, 0.0]);
+        assert_eq!(all[2].scale(), [4.0, 4.0]);
+    }
+
+    #[test]
     fn colliders_are_drawn_as_big_as_they_are() {
-        let corners = |lines: &str| collider(&Program::new(&[format!("berry A\n  size 10\n{lines}")]).unwrap().kinds[0]);
+        let corners = |lines: &str| collider(&Program::new(&[format!("berry A\n  size 10\n{lines}")]).unwrap().kinds[0], Stretch::NONE, 0.0);
         let most = |c: &[Vec2]| c.iter().fold(Vec2::ZERO, |a, b| a.max(b.abs()));
         let boxed = corners("  box 40 60\n");
         assert_eq!((boxed.len(), most(&boxed)), (4, Vec2::new(20.0, 30.0)));
@@ -641,8 +700,12 @@ mod tests {
 
     #[test]
     fn clicks_hit_turned_berries() {
-        let area = Area { middle: Vec2::new(10.0, 0.0), half: Vec2::new(50.0, 5.0), angle: 90.0 };
+        let area = Area { middle: Vec2::new(10.0, 0.0), half: Vec2::new(50.0, 5.0), angle: 90.0, shear: 0.0 };
         assert!(area.has(Vec2::new(10.0, 40.0), 0.0));
         assert!(!area.has(Vec2::new(50.0, 0.0), 0.0));
+        // It leans to the right, so its top is there and its foot is not.
+        let area = Area { shear: 1.0, ..Area::flat(Vec2::ZERO, Vec2::new(10.0, 50.0)) };
+        assert!(area.has(Vec2::new(40.0, 40.0), 0.0) && area.has(Vec2::new(-40.0, -40.0), 0.0) && !area.has(Vec2::new(0.0, 40.0), 0.0));
+        assert!(area.inside(area.outside(Vec2::new(3.0, 7.0))).distance(Vec2::new(3.0, 7.0)) < 1e-4);
     }
 }

@@ -1,0 +1,175 @@
+//! Where the chosen berries are, how they are turned, how big they are and how much they lean.
+
+use super::*;
+
+/// How much a berry can lean, in degrees.
+pub(in crate::editor) const MOST_SHEAR: f32 = 80.0;
+
+/// Easy to read.
+pub(in crate::editor) fn tidy(n: f32) -> f32 {
+    (n * 100.0).round() / 100.0 + 0.0
+}
+
+/// What has to be written so that a berry gets this stretch, when `usual` is what all others of
+/// its kind have. None is a line that is not needed.
+fn lines(usual: [f32; 4], [all, wide, high, shear]: [f32; 4]) -> [Option<f32>; 4] {
+    let (x, y) = (tidy(all * wide), tidy(all * high));
+    let wanted = if [x, y] == [tidy(usual[0] * usual[1]), tidy(usual[0] * usual[2])] {
+        [usual[0], usual[1], usual[2], tidy(shear)]
+    } else if x == y {
+        // One line is enough.
+        [x, 1.0, 1.0, tidy(shear)]
+    } else {
+        [1.0, x, y, tidy(shear)]
+    };
+    std::array::from_fn(|i| (wanted[i] != usual[i]).then_some(wanted[i]))
+}
+
+impl Editor {
+    fn usual_stretch(&self, i: usize) -> [f32; 4] {
+        let kind = &self.program().kinds[self.shown[i].kind];
+        std::array::from_fn(|n| kind.stretch().map_or(STRETCH[n].1, |first| kind.columns[first + n].1))
+    }
+
+    /// Writes down how big and slanted these berries are now.
+    pub(in crate::editor) fn write_stretch(&mut self, engine: &mut Engine, group: &str, message: &str, all: &[(usize, [f32; 4])]) {
+        let mut new = Vec::new();
+        for (i, stretch) in all {
+            for ((name, _), to) in STRETCH.iter().zip(lines(self.usual_stretch(*i), *stretch)) {
+                let now = self.scene.placed[*i].values.iter().find(|v| v.0 == *name).map(|v| v.1);
+                if now != to {
+                    new.push((*i, *name, to));
+                }
+            }
+        }
+        // The first one of its kind makes room for these values.
+        let first = all.iter().any(|(i, _)| self.program().kinds[self.shown[*i].kind].stretch().is_none());
+        self.apply(engine, group, message, first, |d| new.iter().try_for_each(|(i, name, to)| d.own_value(*i, name, *to)));
+        self.refresh();
+    }
+
+    /// Two fields next to each other, red for sideways and green for up.
+    fn red_and_green(&mut self, id: &str, r: Rect, now: [f32; 2], step: f32, dim: bool) -> Option<(usize, f32)> {
+        let mut new = None;
+        for (half, color) in [ruler::ACROSS, ruler::UPWARDS].into_iter().enumerate() {
+            let r = r.column(half, 2);
+            if let Some(to) = self.ui.number(&format!("{id} {half}"), r, now[half], step, dim) {
+                new = Some((half, to));
+            }
+            self.ui.round(Rect::new(r.at.x + 1.0, r.at.y + 4.0, 2.0, r.size.y - 8.0), color, 1.0);
+        }
+        new
+    }
+
+    /// The same for all chosen berries. The fields show the one that was chosen last.
+    pub(super) fn transform_part(&mut self, f: &mut Flow, kind: &KindInfo) {
+        let all = self.selected.clone();
+        let Some(last) = all.last().copied() else { return };
+        let berry = self.shown[last].clone();
+        let [x, y] = berry.scale();
+        let state = format!("{}, {}", number_text(berry.values[X]), number_text(berry.values[Y]));
+        if !self.section(f, Sign::Move, "Transform", true, &state) {
+            return;
+        }
+        let what = if all.len() == 1 { kind.name.clone() } else { format!("{} berries", all.len()) };
+        let given = |e: &Self, names: &[&str]| all.iter().any(|i| e.scene.placed[*i].values.iter().any(|v| names.contains(&v.0.as_str())));
+
+        let r = f.named(&mut self.ui, "Position");
+        if self.ui.over(r) {
+            self.hint = "x is sideways, y is up. The middle of the world is 0, 0".into();
+        }
+        if let Some((half, to)) = self.red_and_green("this position", r, [berry.values[X], berry.values[Y]], 1.0, false) {
+            let mut places: Vec<_> = all.iter().map(|i| (*i, self.shown[*i].values[X], self.shown[*i].values[Y])).collect();
+            places.iter_mut().for_each(|p| *(if half == 0 { &mut p.1 } else { &mut p.2 }) = to);
+            let message = format!("{what}: {} = {}", ["x", "y"][half], number_text(to));
+            self.later(move |e, g| {
+                e.apply(g, "place", &message, false, |d| d.shift(&places));
+            });
+        }
+
+        let own = given(self, &["angle"]);
+        let (r, back) = f.with_cross(&mut self.ui, "Rotation", own);
+        if self.ui.over(r) {
+            self.hint = "In degrees, to the left. In the script: angle".into();
+        }
+        let to = self.ui.number("this angle", r, berry.values[ANGLE], 5.0, !own);
+        if back || to.is_some() {
+            let (all, message) = (all.clone(), if back { format!("{what}: not turned") } else { format!("{what}: angle = {}", number_text(to.unwrap_or(0.0))) });
+            self.later(move |e, g| {
+                e.apply(g, "this angle", &message, false, |d| all.iter().try_for_each(|i| d.own_value(*i, "angle", to)));
+            });
+        }
+
+        let own = given(self, &["scale", "scalex", "scaley"]);
+        let (r, back) = f.with_cross(&mut self.ui, "Scale", own);
+        let (r, chain) = with_button(r, 19.0);
+        if self.ui.over(r) {
+            self.hint = "How big it is, sideways and up. 2 is twice as big, -1 is a mirror. In the script: scale, scalex and scaley".into();
+        }
+        if self.ui.over(chain) {
+            self.hint = if self.scale_free { "Each side alone. Click to change both together" } else { "Both sides together. Click to change each side alone" }.into();
+        }
+        if self.ui.sign_button(chain, Some(Sign::Chain), "", if self.scale_free { Style::Ghost } else { Style::On }) {
+            self.scale_free = !self.scale_free;
+        }
+        let new = self.red_and_green("this scale", r, [x, y], 0.1, !own);
+        if back {
+            let new = all.iter().map(|i| {
+                let [all, wide, high, _] = self.usual_stretch(*i);
+                (*i, [all, wide, high, self.shown[*i].stretch[3]])
+            });
+            let new: Vec<_> = new.collect();
+            let message = format!("{what}: as big as all others");
+            self.later(move |e, g| e.write_stretch(g, "", &message, &new));
+        } else if let Some((half, to)) = new {
+            let free = self.scale_free;
+            let new = all.iter().map(|i| {
+                let mut now = self.shown[*i].scale();
+                let before = now[half];
+                now[half] = to;
+                if !free {
+                    // The shape stays as it is.
+                    now[1 - half] = if before == 0.0 { to } else { now[1 - half] * to / before };
+                }
+                (*i, [1.0, now[0], now[1], self.shown[*i].stretch[3]])
+            });
+            let new: Vec<_> = new.collect();
+            let message = format!("{what}: {} = {}", if free { ["scalex", "scaley"][half] } else { "scale" }, number_text(to));
+            self.later(move |e, g| e.write_stretch(g, "this scale", &message, &new));
+        }
+
+        let own = given(self, &["shear"]);
+        let (r, back) = f.with_cross(&mut self.ui, "Shear", own);
+        if self.ui.over(r) {
+            self.hint = "How much it leans to the right, in degrees. In the script: shear".into();
+        }
+        let to = self.ui.number("this shear", r, berry.stretch[3], 5.0, !own);
+        if back || to.is_some() {
+            let new = all.iter().map(|i| {
+                let [all, wide, high, _] = self.shown[*i].stretch;
+                (*i, [all, wide, high, to.map_or(self.usual_stretch(*i)[3], |to| to.clamp(-MOST_SHEAR, MOST_SHEAR))])
+            });
+            let new: Vec<_> = new.collect();
+            let message = format!("{what}: shear = {}", number_text(new[0].1[3]));
+            self.later(move |e, g| e.write_stretch(g, "this shear", &message, &new));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_lines_that_are_needed_are_written() {
+        let usual = [1.0, 1.0, 1.0, 0.0];
+        assert_eq!(lines(usual, [1.0, 2.0, 2.0, 0.0]), [Some(2.0), None, None, None]);
+        assert_eq!(lines(usual, [2.0, 1.0, 1.5, 10.004]), [None, Some(2.0), Some(3.0), Some(10.0)]);
+        assert_eq!(lines(usual, [0.5, 2.0, 2.0, 0.0]), [None; 4]);
+        // All others of its kind are already bigger.
+        let usual = [3.0, 1.0, 1.0, 5.0];
+        assert_eq!(lines(usual, [1.0, 3.0, 3.0, 5.0]), [None; 4]);
+        assert_eq!(lines(usual, [1.0, 1.0, 1.0, 0.0]), [Some(1.0), None, None, Some(0.0)]);
+        assert_eq!(lines(usual, [1.0, 1.0, 2.0, 5.0]), [Some(1.0), None, Some(2.0), None]);
+    }
+}

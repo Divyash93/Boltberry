@@ -86,6 +86,10 @@ pub enum Sign {
     /// Berries line up.
     Magnet,
     Gear,
+    /// A box that leans to the right.
+    Slant,
+    /// Two parts of a chain: what belongs together.
+    Chain,
 }
 
 /// All of them, in the same order.
@@ -99,7 +103,7 @@ pub const ALL: &[Sign] = {
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
         Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Machine, Hidden,
-        Pointer, Move, Size, Front, Sides, Import, Magnet, Gear,
+        Pointer, Move, Size, Front, Sides, Import, Magnet, Gear, Slant, Chain,
     ]
 };
 pub const COUNT: usize = ALL.len();
@@ -356,6 +360,12 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
             Line(&[(1.5, 6.5), (1.5, 11.5), (6.5, 11.5), (6.5, 6.5), (1.5, 6.5)]),
             Line(&[(7.5, 5.5), (11.5, 1.5)]),
             Line(&[(7.5, 1.5), (11.5, 1.5), (11.5, 5.5)]),
+        ],
+        Sign::Slant => vec![Line(&[(4.5, 2.5), (12.0, 2.5), (8.5, 10.5), (1.0, 10.5), (4.5, 2.5)])],
+        Sign::Chain => vec![
+            Line(&[(5.5, 4.0), (3.5, 4.0), (1.5, 5.2), (1.5, 7.8), (3.5, 9.0), (5.5, 9.0)]),
+            Line(&[(7.5, 4.0), (9.5, 4.0), (11.5, 5.2), (11.5, 7.8), (9.5, 9.0), (7.5, 9.0)]),
+            Line(&[(4.5, 6.5), (8.5, 6.5)]),
         ],
         Sign::Front => vec![
             Full(&[(1.5, 1.5), (8.0, 1.5), (8.0, 8.0), (1.5, 8.0)]),

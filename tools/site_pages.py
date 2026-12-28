@@ -196,13 +196,15 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 {h2(side[3])}
 {picture("editor", "The editor with the game Catch")}
 <ul>
-<li><strong>Left:</strong> Project settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
-<li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
-<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
+<li><strong>Left:</strong> Project settings, levels, and all berries. A level is what other engines call a scene. The eye hides a berry while you build. The folder next to "Berries" makes your own group, and you drag berries into it.</li>
+<li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, scale, shear, tiles and the grid.</li>
+<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, scale and shear. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
 <li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
+<p>Your own groups, Transform with scale and shear, and the tool for shear are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
@@ -290,7 +292,7 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
+    from_readme = ["Scale, rotation and shear", "Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
                    "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)

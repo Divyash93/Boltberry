@@ -24,6 +24,8 @@ pub enum About {
     Placed,
     /// A kind of berry in the list.
     Kind(String),
+    /// A group of berries in the list.
+    Group(String),
     /// An empty place of the scene.
     Place(Vec2),
 }
@@ -336,9 +338,12 @@ impl Editor {
         for (sign, name, key, words, act) in [
             (Sign::Play, "Play", "F5", "run start test", Box::new(|e: &mut Editor, g: &mut Engine| e.start_playing(g)) as Act),
             (Sign::Pointer, "Choose", "Q", "select tool", Box::new(|e, _| e.take_tool(Tool::Choose))),
-            (Sign::Move, "Move", "W", "tool", Box::new(|e, _| e.take_tool(Tool::Move))),
-            (Sign::Turn, "Turn", "E", "rotate angle tool", Box::new(|e, _| e.take_tool(Tool::Turn))),
-            (Sign::Size, "Change the size", "R", "scale tool", Box::new(|e, _| e.take_tool(Tool::Size))),
+            (Sign::Move, "Move", "W", "position tool gizmo", Box::new(|e, _| e.take_tool(Tool::Move))),
+            (Sign::Turn, "Turn", "E", "rotate rotation angle tool gizmo", Box::new(|e, _| e.take_tool(Tool::Turn))),
+            (Sign::Size, "Scale", "R", "change the size bigger smaller wider stretch tool gizmo", Box::new(|e, _| e.take_tool(Tool::Size))),
+            (Sign::Slant, "Shear", "Y", "slant skew lean tool gizmo", Box::new(|e, _| e.take_tool(Tool::Slant))),
+            (Sign::Move, "Transform", "", "position place rotation scale shear skew size", Box::new(|e, _| e.jump_to("Transform", "Transform", false))),
+            (Sign::Folder, "New group in the list", "", "folder sort organize berries outliner", Box::new(|e, _| e.group_of_chosen())),
             (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap tiled tmx", Box::new(|e, _| {
                 e.page = Page::Scene;
                 e.show_painter(true);
@@ -465,53 +470,73 @@ impl Editor {
         let Some(menu) = &self.menu else { return };
         let (at, about) = (menu.at, menu.about.clone());
         // None is a line between two parts.
-        let mut all: Vec<Option<(Sign, &str, &str, Act)>> = Vec::new();
+        let mut all: Vec<Option<(Sign, std::borrow::Cow<str>, &str, Act)>> = Vec::new();
         let kind = match &about {
             About::Placed => self.selected.last().map(|i| self.program().kinds[self.shown[*i].kind].name.clone()),
             About::Kind(name) => Some(name.clone()),
-            About::Place(_) => None,
+            About::Group(_) | About::Place(_) => None,
         };
         if let Some(name) = kind {
             let hidden = self.hidden.contains(&name);
             let n = || name.clone();
             let (a, b, c, d, h) = (n(), n(), n(), n(), n());
-            all.push(Some((Sign::Code, "Open its script", "", Box::new(move |e, _| e.open_part(&a)))));
+            all.push(Some((Sign::Code, "Open its script".into(), "", Box::new(move |e, _| e.open_part(&a)))));
             if self.can_be_drawn(&name) {
-                all.push(Some((Sign::Brush, "Draw its picture", "", Box::new(move |e, _| e.open_drawing(b)))));
+                all.push(Some((Sign::Brush, "Draw its picture".into(), "", Box::new(move |e, _| e.open_drawing(b)))));
             }
             all.push(None);
-            all.push(Some((Sign::Front, "Bring to front", "", Box::new(move |e, _| e.to_front(&c, true)))));
-            all.push(Some((Sign::Down, "Send to back", "", Box::new(move |e, _| e.to_front(&d, false)))));
-            all.push(Some((if hidden { Sign::Eye } else { Sign::Hidden }, if hidden { "Show it" } else { "Hide it here" }, "", Box::new(move |e, _| e.hide(h)))));
+            all.push(Some((Sign::Front, "Bring to front".into(), "", Box::new(move |e, _| e.to_front(&c, true)))));
+            all.push(Some((Sign::Down, "Send to back".into(), "", Box::new(move |e, _| e.to_front(&d, false)))));
+            all.push(Some((if hidden { Sign::Eye } else { Sign::Hidden }, if hidden { "Show it" } else { "Hide it here" }.into(), "", Box::new(move |e, _| e.hide(h)))));
             if let About::Placed = about {
-                all.push(Some((Sign::Search, "Look at it", "F", Box::new(|e, _| e.look_at_chosen()))));
+                all.push(Some((Sign::Search, "Look at it".into(), "F", Box::new(|e, _| e.look_at_chosen()))));
             }
             all.push(None);
             if let About::Placed = about {
-                all.push(Some((Sign::Copy, "Copy", "Ctrl+D", Box::new(|e, g| e.copy_selected(g)))));
-                all.push(Some((Sign::Trash, "Remove", "Del", Box::new(|e, g| e.remove_selected(g)))));
+                all.push(Some((Sign::Copy, "Copy".into(), "Ctrl+D", Box::new(|e, g| e.copy_selected(g)))));
+                all.push(Some((Sign::Trash, "Remove".into(), "Del", Box::new(|e, g| e.remove_selected(g)))));
             } else {
-                let (c, d) = (n(), n());
-                all.push(Some((Sign::Copy, "Copy this kind", "", Box::new(move |e, g| e.copy_kind(g, &c)))));
-                all.push(Some((Sign::Trash, "Delete this kind", "", Box::new(move |e, g| e.delete_kind(g, &d, false)))));
+                let mine = self.group_name(&name);
+                let (c, d, a, b) = (n(), n(), n(), n());
+                all.push(Some((Sign::Folder, "New group with it".into(), "", Box::new(move |e, _| e.new_group(a)))));
+                for group in self.group_names().into_iter().filter(|g| Some(g) != mine.as_ref()).take(8) {
+                    let kind = n();
+                    all.push(Some((Sign::Drop, format!("Put into {group}").into(), "", Box::new(move |e, _| e.put_into(kind, Some(group))))));
+                }
+                if mine.is_some() {
+                    all.push(Some((Sign::Cross, "Out of its group".into(), "", Box::new(move |e, _| e.put_into(b, None)))));
+                }
+                all.push(None);
+                all.push(Some((Sign::Copy, "Copy this kind".into(), "", Box::new(move |e, g| e.copy_kind(g, &c)))));
+                all.push(Some((Sign::Trash, "Delete this kind".into(), "", Box::new(move |e, g| e.delete_kind(g, &d, false)))));
             }
+        } else if let About::Group(name) = about {
+            let kinds = self.kinds_in(&name);
+            let hidden = kinds.iter().all(|k| self.hidden.contains(k));
+            let (a, b, c) = (name.clone(), kinds.clone(), kinds);
+            all.push(Some((Sign::Brush, "Rename".into(), "", Box::new(move |e, _| e.name_group(a)))));
+            all.push(Some((if hidden { Sign::Eye } else { Sign::Hidden }, if hidden { "Show all of it" } else { "Hide all of it here" }.into(), "", Box::new(move |e, _| e.hide_all(&b, !hidden)))));
+            all.push(None);
+            all.push(Some((Sign::Cross, "Remove the group only".into(), "", Box::new(move |e, _| {
+                e.change("", format!("The group {name} is gone. Its berries are still there"), move |d| d.group(&c, None));
+            }))));
         } else if let About::Place(p) = about {
-            all.push(Some((Sign::Plus, "New berry here", "", Box::new(move |e, g| {
+            all.push(Some((Sign::Plus, "New berry here".into(), "", Box::new(move |e, g| {
                 e.add_plain_berry(g);
                 if let Some(name) = e.brush.take() {
                     e.place_new(g, &name, p.round());
                 }
             }))));
             if let Some(name) = self.about.clone().filter(|n| self.program().kinds.iter().any(|k| k.name == *n)) {
-                all.push(Some((Sign::Drop, "Place the chosen one here", "", Box::new(move |e, g| e.place_new(g, &name, p.round())))));
+                all.push(Some((Sign::Drop, "Place the chosen one here".into(), "", Box::new(move |e, g| e.place_new(g, &name, p.round())))));
             }
             all.push(None);
-            all.push(Some((Sign::Area, "Choose all", "Ctrl+A", Box::new(|e, _| e.choose_all()))));
+            all.push(Some((Sign::Area, "Choose all".into(), "Ctrl+A", Box::new(|e, _| e.choose_all()))));
             if !self.hidden.is_empty() {
-                all.push(Some((Sign::Eye, "Show all hidden", "", Box::new(|e, _| e.hidden.clear()))));
+                all.push(Some((Sign::Eye, "Show all hidden".into(), "", Box::new(|e, _| e.hidden.clear()))));
             }
-            all.push(Some((Sign::Scene, "See everything", "Home", Box::new(|e, _| e.see_everything()))));
-            all.push(Some((Sign::Settings, "Project settings", "", Box::new(|e, _| e.show_game()))));
+            all.push(Some((Sign::Scene, "See everything".into(), "Home", Box::new(|e, _| e.see_everything()))));
+            all.push(Some((Sign::Settings, "Project settings".into(), "", Box::new(|e, _| e.show_game()))));
         }
         const HIGH: f32 = 21.0;
         const GAP: f32 = 7.0;
@@ -535,7 +560,8 @@ impl Editor {
                 self.ui.round(line, LIT, ROUND);
             }
             self.ui.sign(sign, line.at.x + 13.0, line.middle().y, false, if over { TEXT } else { DIM });
-            self.ui.text(name, line.at.x + 28.0, line.middle().y, SMALL, TEXT, Align::Left);
+            let name = self.ui.fit(&name, SMALL, line.size.x - 40.0);
+            self.ui.text(&name, line.at.x + 28.0, line.middle().y, SMALL, TEXT, Align::Left);
             self.ui.text(key, line.end().x - 8.0, line.middle().y, SMALL, FAINT, Align::Right);
             if self.ui.take_pressed(line) {
                 self.acts.push(act);

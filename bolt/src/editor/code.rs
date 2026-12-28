@@ -61,6 +61,7 @@ const KNOWN: &[&str] = &[
     "turns", "spin", "shape", "ignore", "ray", "tie", "untie", "rope", "rod", "hinge", "strength", "last",
     "shadow", "relief", "water", "above", "waves", "reflect", "flow", "trail", "thick", "stands", "font", "corners", "keys", "phone", "arrows", "press", "held", "ask", "reset", "rumble",
     "slider", "switch", "bar", "field", "step", "most", "round", "wide", "letters", "shown", "ready", "typing", "entered", "length",
+    "scale", "scalex", "scaley", "shear", "group",
     "any", "after", "end", "list", "add", "from", "sort", "shuffle", "for", "each", "item", "has", "find", "sum", "highest", "lowest", "pick", "dialog", "say", "by", "choose", "talk", "talking",
 ];
 

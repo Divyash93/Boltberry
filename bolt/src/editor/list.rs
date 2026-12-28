@@ -33,7 +33,7 @@ pub(super) fn fits(name: &str, wanted: &str) -> bool {
 
 impl Editor {
     /// The first line of a group. A click folds it.
-    fn list_head(&mut self, r: Rect, name: &str, count: usize, plus: Option<&str>) -> (bool, bool) {
+    fn list_head(&mut self, r: Rect, name: &str, count: usize, plus: Option<(Sign, &str)>) -> (bool, bool) {
         let key = format!("list {name}");
         let open = self.desk.folds.get(&key).copied().unwrap_or(true) || !self.find.is_empty();
         let over = self.ui.over(r);
@@ -41,12 +41,12 @@ impl Editor {
         self.ui.sign(if open { Sign::Opened } else { Sign::Folded }, r.at.x + 7.0, y, true, if over { TEXT } else { FAINT });
         self.ui.strong(name, r.at.x + 16.0, y, SMALL, if over { TEXT } else { DIM }, Align::Left);
         let mut added = false;
-        if let Some(help) = plus {
+        if let Some((sign, help)) = plus {
             let button = Rect::new(r.end().x - 20.0, r.at.y + 1.0, 20.0, r.size.y - 2.0);
             if self.ui.over(button) {
                 self.hint = help.into();
             }
-            added = self.ui.sign_button(button, Some(Sign::Plus), "", Style::Ghost);
+            added = self.ui.sign_button(button, Some(sign), "", Style::Ghost);
         } else if !open {
             self.ui.text(&count.to_string(), r.end().x - 7.0, y, SMALL, FAINT, Align::Right);
         }
@@ -99,7 +99,7 @@ impl Editor {
         let find = self.find.clone();
 
         let levels: Vec<String> = self.program().levels.clone();
-        let (open, new) = self.list_head(next(HIGH), "Levels", levels.len(), Some("A new level. It has its own berries. All others go away when it begins"));
+        let (open, new) = self.list_head(next(HIGH), "Levels", levels.len(), Some((Sign::Plus, "A new level. It has its own berries. All others go away when it begins")));
         if new {
             self.new_level();
         }
@@ -129,20 +129,60 @@ impl Editor {
         self.shown.iter().for_each(|b| counts[b.kind] += 1);
         let groups: Vec<Vec<usize>> = GROUPS.iter().map(|g| (0..kinds.len()).filter(|i| !kinds[*i].built_in && group_of(&kinds[*i]) == g.0 && fits(&kinds[*i].name, &find)).collect()).collect();
         let one = groups.iter().filter(|g| !g.is_empty()).count() < 2;
+        let of_group: Vec<Option<String>> = kinds.iter().map(|k| self.group_name(&k.name)).collect();
+        // The group under the mouse. The inner None is a place without a group.
+        let mut over_group: Option<Option<String>> = None;
         for ((_, name), all) in GROUPS.iter().zip(groups) {
             if all.is_empty() {
                 continue;
             }
-            let (open, _) = self.list_head(next(HIGH), if one { "Berries" } else { name }, all.len(), None);
-            for i in all.into_iter().filter(|_| open) {
+            let r = next(HIGH);
+            let folder = Some((Sign::Folder, "A new group with the chosen berry. Drag more berries into it"));
+            let (open, new) = self.list_head(r, if one { "Berries" } else { name }, all.len(), folder);
+            if new {
+                self.group_of_chosen();
+            }
+            if self.ui.over(r) {
+                over_group = Some(None);
+            }
+            if !open {
+                continue;
+            }
+            let (mut rows, alone): (Vec<usize>, Vec<usize>) = all.into_iter().partition(|i| of_group[*i].is_some());
+            // The groups by their names, and then the berries without one.
+            rows.sort_by_key(|i| of_group[*i].as_ref().map(|g| g.to_lowercase()));
+            let mut before = None;
+            let mut shows = true;
+            for i in rows.into_iter().chain(alone) {
+                let group = &of_group[i];
+                if group.is_some() && before != Some(group) {
+                    let r = next(HIGH);
+                    shows = self.group_head(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), group.as_ref().unwrap(), &kinds);
+                    if self.ui.over(r) {
+                        over_group = Some(group.clone());
+                    }
+                }
+                before = Some(group);
+                if group.is_some() && !shows {
+                    continue;
+                }
                 let r = next(HIGH);
-                self.berry_row(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), i, &kinds[i], counts[i]);
+                if self.ui.over(r) {
+                    over_group = Some(group.clone());
+                }
+                let deep = if group.is_some() { 12.0 } else { 0.0 };
+                if group.is_some() {
+                    self.ui.rect(Rect::new(r.at.x + 7.0, r.at.y, 1.0, HIGH), LINE);
+                }
+                self.berry_row(Rect::new(r.at.x + deep, r.at.y, r.size.x - deep, HIGH - 2.0), i, &kinds[i], counts[i]);
             }
         }
 
+        self.carry_into(over_group);
+
         // Pieces stand under the berries. They can not be placed.
         let pieces: Vec<String> = self.pieces.iter().map(|p| p.name.clone()).filter(|n| fits(n, &find)).collect();
-        let (open, new) = self.list_head(next(HIGH), "Pieces", pieces.len(), Some("A new piece: something that many berries share"));
+        let (open, new) = self.list_head(next(HIGH), "Pieces", pieces.len(), Some((Sign::Plus, "A new piece: something that many berries share")));
         if new {
             self.later(|e, g| e.new_piece(g));
         }
@@ -160,7 +200,7 @@ impl Editor {
             }
         }
         let dialogs: Vec<String> = self.program().dialogs.iter().filter(|n| fits(n, &find)).cloned().collect();
-        let (open, new) = self.list_head(next(HIGH), "Dialogs", dialogs.len(), Some("A new dialog: characters that talk, and answers for the player"));
+        let (open, new) = self.list_head(next(HIGH), "Dialogs", dialogs.len(), Some((Sign::Plus, "A new dialog: characters that talk, and answers for the player")));
         if new {
             self.new_dialog();
         }
@@ -215,11 +255,12 @@ impl Editor {
             self.ui.text(&count.to_string(), row.end().x - 8.0, middle, SMALL, FAINT, Align::Right);
         }
         if over {
-            self.list_over = Some(kind.name.clone());
+            self.list_over = Some(finder::About::Kind(kind.name.clone()));
         }
         if self.ui.take_pressed(row) {
             let name = kind.name.clone();
             self.ui.leave_field();
+            self.carried_from = self.ui.mouse;
             self.later(move |e, _| {
                 e.message.clear();
                 // Clicking the chosen one again puts it back.
@@ -234,6 +275,139 @@ impl Editor {
                 }
                 e.painter.on = false;
             });
+        }
+    }
+
+    // ---- groups
+
+    /// The group that a berry is in.
+    pub(super) fn group_name(&self, berry: &str) -> Option<String> {
+        let part = self.outline.iter().find(|p| p.1.name.as_deref() == Some(berry) && !p.1.level && !p.1.effect && !p.1.piece)?;
+        let name = part.1.setting("group")?.trim_matches('"').trim();
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
+    pub(super) fn kinds_in(&self, group: &str) -> Vec<String> {
+        let kinds = self.program().kinds.iter().map(|k| k.name.clone());
+        kinds.filter(|k| self.group_name(k).as_deref() == Some(group)).collect()
+    }
+
+    pub(super) fn group_names(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.program().kinds.iter().filter_map(|k| self.group_name(&k.name)).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    pub(super) fn put_into(&mut self, berry: String, group: Option<String>) {
+        let message = group.as_ref().map_or(format!("{berry} is in no group now"), |g| format!("{berry} is in the group {g} now"));
+        self.change("", message, move |d| d.group(&[berry], group.as_deref()));
+    }
+
+    /// A new group with this berry in it. Its name can be written at once.
+    pub(super) fn new_group(&mut self, berry: String) {
+        let all = self.group_names();
+        let name = (1..).map(|n| if n == 1 { "Group".into() } else { format!("Group {n}") }).find(|n| !all.contains(n)).unwrap();
+        self.put_into(berry, Some(name.clone()));
+        self.name_group(name);
+    }
+
+    pub(super) fn group_of_chosen(&mut self) {
+        self.page = Page::Scene;
+        match self.about.clone().filter(|n| self.program().kinds.iter().any(|k| k.name == *n)) {
+            Some(berry) => self.new_group(berry),
+            None => self.message = "Choose a berry in the list first. Then this makes a group with it".into(),
+        }
+    }
+
+    /// The name can be written now.
+    pub(super) fn name_group(&mut self, name: String) {
+        self.later(move |e, _| {
+            e.brush = None;
+            e.ui.enter_field(&format!("group {name}"), &name);
+            e.naming = Some(name);
+        });
+    }
+
+    pub(super) fn hide_all(&mut self, kinds: &[String], away: bool) {
+        for name in kinds {
+            if self.hidden.contains(name) != away {
+                self.hide(name.clone());
+            }
+        }
+        self.message = if away { "They are hidden here. In the game they are still there" } else { "They are shown again" }.into();
+    }
+
+    /// The line of a group. The answer is true if it is open.
+    fn group_head(&mut self, row: Rect, name: &str, kinds: &[KindInfo]) -> bool {
+        let key = format!("group {name}");
+        let open = self.desk.folds.get(&key).copied().unwrap_or(true) || !self.find.is_empty();
+        if self.naming.as_deref() == Some(name) {
+            let field = Rect::new(row.at.x + 20.0, row.at.y, row.size.x - 20.0, row.size.y);
+            self.ui.sign(Sign::Folder, row.at.x + 10.0, row.middle().y, false, LEMON);
+            let typed = self.ui.field(&key, field, name, false);
+            if self.ui.focus.as_deref() != Some(&key) {
+                self.naming = None;
+            }
+            if let Some(typed) = typed.filter(|t| t.done) {
+                self.naming = None;
+                let new = typed.text.replace('"', "").trim().to_string();
+                if !new.is_empty() && new != name {
+                    let mine = self.kinds_in(name);
+                    self.change("", format!("The group {name} is called {new} now"), move |d| d.group(&mine, Some(&new)));
+                }
+            }
+            return open;
+        }
+        let (over, y) = (self.ui.over(row), row.middle().y);
+        if over {
+            self.ui.round(row, BUTTON, ROUND);
+            self.hint = "Click folds it. Drag berries into it, or out of it. The right button has more".into();
+            self.list_over = Some(finder::About::Group(name.into()));
+        }
+        let mine: Vec<String> = kinds.iter().map(|k| k.name.clone()).filter(|k| self.group_name(k).as_deref() == Some(name)).collect();
+        let hidden = mine.iter().all(|k| self.hidden.contains(k));
+        self.ui.sign(if open { Sign::Opened } else { Sign::Folded }, row.at.x + 7.0, y, true, if over { TEXT } else { FAINT });
+        self.ui.sign(Sign::Folder, row.at.x + 20.0, y, false, if hidden { FAINT } else { DIM });
+        let text = self.ui.fit(name, SMALL, row.size.x - 54.0);
+        self.ui.text(&text, row.at.x + 31.0, y, SMALL, if hidden { FAINT } else { TEXT }, Align::Left);
+        if over || hidden {
+            let eye = Rect::new(row.end().x - 21.0, row.at.y, 20.0, row.size.y);
+            if self.ui.over(eye) {
+                self.hint = if hidden { "Show all of this group again" } else { "Hide all of this group while you build" }.into();
+            }
+            if self.ui.sign_button(eye, Some(if hidden { Sign::Hidden } else { Sign::Eye }), "", Style::Ghost) {
+                self.later(move |e, _| e.hide_all(&mine, !hidden));
+            }
+        } else {
+            self.ui.text(&mine.len().to_string(), row.end().x - 8.0, y, SMALL, FAINT, Align::Right);
+        }
+        if self.ui.take_pressed(row) {
+            self.desk.folds.insert(key, !open);
+            self.desk.save();
+        }
+        open
+    }
+
+    /// A berry that is dragged inside of the list goes into the group under the mouse.
+    fn carry_into(&mut self, over: Option<Option<String>>) {
+        let (Hold::New, Some(berry), Some(to)) = (&self.hold, self.brush.clone(), over) else { return };
+        if self.ui.mouse.distance(self.carried_from) < 8.0 || self.group_name(&berry) == to {
+            return;
+        }
+        if self.ui.down {
+            self.hint = match &to {
+                Some(to) => format!("Let go: {berry} goes into {to}"),
+                None => format!("Let go: {berry} goes out of its group"),
+            };
+            let words = to.map_or("No group".into(), |to| format!("Into {to}"));
+            let at = self.ui.mouse + Vec2::new(14.0, 4.0);
+            let wide = self.ui.width(&words, SMALL) + 12.0;
+            self.ui.framed(Rect::new(at.x, at.y, wide, 17.0), LEMON_DEEP, LEMON_SOFT);
+            self.ui.text(&words, at.x + 6.0, at.y + 8.5, SMALL, TEXT, Align::Left);
+        } else {
+            self.brush = None;
+            self.put_into(berry, to);
         }
     }
 

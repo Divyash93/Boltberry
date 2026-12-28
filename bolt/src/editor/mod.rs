@@ -136,7 +136,12 @@ pub struct Editor {
     /// What is looked for on the left side, how high that is, and berries that the scene hides.
     find: String,
     list_high: f32,
-    list_over: Option<String>,
+    list_over: Option<finder::About>,
+    /// Where a berry was taken in the list, and the group whose name is being written.
+    carried_from: Vec2,
+    naming: Option<String>,
+    /// Both sides of the scale change alone.
+    scale_free: bool,
     hidden: HashSet<String>,
     selected: Vec<usize>,
     /// The berry that the right side shows. None is the game itself.
@@ -272,6 +277,9 @@ impl Editor {
             find: String::new(),
             list_high: 0.0,
             list_over: None,
+            carried_from: Vec2::ZERO,
+            naming: None,
+            scale_free: false,
             hidden: HashSet::new(),
             selected: Vec::new(),
             about: None,
@@ -1221,8 +1229,8 @@ impl Game for Editor {
                     // The right side first: clicking anywhere else finishes its fields.
                     self.panel();
                     self.berry_list();
-                    if let Some(name) = self.list_over.take().filter(|_| self.broken.is_none()) {
-                        self.right_click(engine, |_| Some(finder::About::Kind(name)));
+                    if let Some(about) = self.list_over.take().filter(|_| self.broken.is_none()) {
+                        self.right_click(engine, |_| Some(about));
                     }
                     self.drawer(engine);
                     self.rulers();

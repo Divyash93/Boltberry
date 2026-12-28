@@ -160,6 +160,12 @@ impl Draft {
         })
     }
 
+    /// Puts these berries into a group of the list, or out of all groups.
+    pub fn group(&mut self, berries: &[String], to: Option<&str>) -> Done {
+        let to = to.map(|t| format!("\"{t}\""));
+        berries.iter().try_for_each(|b| self.setting(Some(b), "group", to.as_deref()))
+    }
+
     /// The keys for something that the player does, like `jump` and `space w`. None takes the line out.
     pub fn keys(&mut self, name: &str, to: Option<&str>) -> Done {
         let (path, part) = self.part(None)?;
@@ -778,6 +784,21 @@ mod tests {
         d.water("A").unwrap();
         d.text("A", "Hi").unwrap();
         good(&d);
+    }
+
+    #[test]
+    fn berries_go_into_groups_and_out_again() {
+        let mut t = Test::new("groups");
+        let before = t.d.texts.clone();
+        let name = t.d.texts.values().flat_map(|text| parts(text).unwrap()).find(|p| !p.level && !p.piece && !p.effect && p.name.is_some()).unwrap().name;
+        let all = [name.unwrap()];
+        t.d.group(&all, Some("Bad ones")).unwrap();
+        t.check();
+        assert_eq!(t.d.part(Some(&all[0])).unwrap().1.setting("group"), Some("\"Bad ones\""));
+        t.d.group(&all, Some("Others")).unwrap();
+        assert_eq!(t.d.part(Some(&all[0])).unwrap().1.setting("group"), Some("\"Others\""));
+        t.d.group(&all, None).unwrap();
+        assert_eq!(t.d.texts, before);
     }
 
     #[test]
