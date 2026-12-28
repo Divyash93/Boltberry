@@ -1,5 +1,6 @@
 use crate::berries::{OWN, Table};
 use crate::crowd::{Crowd, Run};
+use crate::near::Near;
 use crate::camera::Camera;
 use crate::eye::{Drawer, Sight, Kit};
 use crate::mesh::{MeshBuffers, MeshPipelines};
@@ -176,6 +177,10 @@ struct BatchBuffers {
     /// x, y, z and angle.
     places: [Stream; OWN],
     looks: Option<wgpu::Buffer>,
+    /// How many berries are in there, when those outside of the picture were left out.
+    near: Option<u32>,
+    /// How far the biggest berry reaches.
+    far: f32,
     /// Only for kinds that are drawn as a mesh.
     mesh: Option<MeshBuffers>,
 }
@@ -202,6 +207,7 @@ pub(crate) struct Gpu {
     cutout: wgpu::RenderPipeline,
     batches: Vec<BatchBuffers>,
     crowd: Crowd,
+    near: Near,
     layout: wgpu::PipelineLayout,
     meshes: Option<MeshPipelines>,
     videos: Option<VideoPainter>,
@@ -379,6 +385,7 @@ impl Gpu {
             cutout,
             batches: Vec::new(),
             crowd: Crowd::default(),
+            near: Near::default(),
             layout,
             meshes: None,
             videos: None,
@@ -568,6 +575,8 @@ impl Gpu {
         self.batches.resize_with(tables.len(), || BatchBuffers {
             places: std::array::from_fn(|_| Stream::new()),
             looks: None,
+            near: None,
+            far: 0.0,
             mesh: None,
         });
 
@@ -580,7 +589,8 @@ impl Gpu {
         // Those that stand are drawn one after the other, from the back to the front.
         let stands: Vec<bool> = tables.iter().zip(&over).map(|(t, over)| t.stands.is_some() && t.far.is_none() && !over).collect();
 
-        for ((table, buffers), stands) in tables.iter_mut().zip(&mut self.batches).zip(&stands) {
+        let shows = cameras.map(Camera::shows);
+        for (number, ((table, buffers), stands)) in tables.iter_mut().zip(&mut self.batches).zip(&stands).enumerate() {
             if table.is_empty() || !table.kind.visible {
                 continue;
             }
@@ -594,14 +604,27 @@ impl Gpu {
             if *stands {
                 continue;
             }
+            // Shaders have more values for each berry, and what is far away is drawn more than once.
+            let plain = table.far.is_none() && !eye.shaded.iter().any(|s| s.kind.0 as usize == number);
+            let near = plain && self.near.gather(table, shows[table.kind.fixed as usize], &mut buffers.far);
+            let was = buffers.near.is_some();
+            buffers.near = near.then_some(self.near.looks.len() as u32);
+            if buffers.near == Some(0) {
+                continue;
+            }
+            if near || was {
+                // The rows are other ones than before.
+                (table.moved, table.looks_changed) = ([true; OWN], true);
+            }
             for (column, stream) in buffers.places.iter_mut().enumerate() {
                 if std::mem::take(&mut table.moved[column]) {
-                    stream.write(&self.device, &self.queue, &mut encoder, cast_slice(table.column(column)), direct);
+                    let values = if near { &self.near.places[column] } else { table.column(column) };
+                    stream.write(&self.device, &self.queue, &mut encoder, cast_slice(values), direct);
                 }
             }
             if table.looks_changed {
                 table.looks_changed = false;
-                let looks: &[u8] = cast_slice(table.looks());
+                let looks: &[u8] = cast_slice(if near { &self.near.looks } else { table.looks() });
                 let needed = looks.len() as u64;
                 if buffers.looks.as_ref().is_none_or(|b| b.size() < needed) {
                     buffers.looks = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -658,7 +681,7 @@ impl Gpu {
                 pass.set_pipeline(sprites);
                 for (place, &i) in order.iter().enumerate().filter(|(_, i)| !over[**i]) {
                     let (table, buffers) = (&tables[i], &self.batches[i]);
-                    if table.kind.blend != wanted || table.is_empty() || !table.kind.visible {
+                    if table.kind.blend != wanted || table.is_empty() || !table.kind.visible || buffers.near == Some(0) {
                         continue;
                     }
                     if wanted == Blend::Soft && drawer.between(&mut pass, &mut done, place, eye, &self.cameras, &self.textures) {
@@ -694,7 +717,7 @@ impl Gpu {
                     pass.set_vertex_buffer(OWN as u32, buffers.looks.as_ref().unwrap().slice(..));
                     for camera in cameras {
                         pass.set_bind_group(0, &camera.1, &[]);
-                        pass.draw(0..4, 0..table.len() as u32);
+                        pass.draw(0..4, 0..buffers.near.unwrap_or(table.len() as u32));
                     }
                     if own {
                         pass.set_pipeline(sprites);
@@ -787,7 +810,7 @@ impl Gpu {
         pass.set_pipeline(&self.soft);
         for i in order {
             let (table, buffers) = (&tables[i], &self.batches[i]);
-            let Some(looks) = buffers.looks.as_ref().filter(|_| !table.is_empty() && table.kind.visible) else { continue };
+            let Some(looks) = buffers.looks.as_ref().filter(|_| !table.is_empty() && table.kind.visible && buffers.near != Some(0)) else { continue };
             pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
             for (column, stream) in buffers.places.iter().enumerate() {
                 pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
@@ -795,7 +818,7 @@ impl Gpu {
             pass.set_vertex_buffer(OWN as u32, looks.slice(..));
             for camera in self.cameras_of(i, table) {
                 pass.set_bind_group(0, &camera.1, &[]);
-                pass.draw(0..4, 0..table.len() as u32);
+                pass.draw(0..4, 0..buffers.near.unwrap_or(table.len() as u32));
             }
         }
     }

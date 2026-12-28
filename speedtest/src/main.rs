@@ -3,7 +3,8 @@
 //!   cargo run --release -p speedtest              the full test, 10,000 up to 1,000,000
 //!   cargo run --release -p speedtest -- 50000     just watch 50,000 sprites
 //!
-//! Extra words, in any order: `size=8` for smaller sprites, `cutout` for hard edges.
+//! Extra words, in any order: `size=8` for smaller sprites, `cutout` for hard edges, `world=5` for a world
+//! that is 5 screens wide and high, so most of it is outside of the picture.
 use boltberry::*;
 
 const LEVELS: [usize; 6] = [10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
@@ -17,6 +18,8 @@ const VZ: usize = OWN + 2;
 const TURN: usize = OWN + 3;
 
 struct SpeedTest {
+    /// How many screens wide and high the world is.
+    world: f32,
     /// Some(n) when the user only wants to watch n sprites.
     watch: Option<usize>,
     size: f32,
@@ -41,7 +44,7 @@ impl SpeedTest {
     }
 
     fn fill(&mut self, engine: &mut Engine, count: usize) {
-        let half = engine.size() * 0.5;
+        let half = engine.size() * 0.5 * self.world;
         let table = engine.berries.table_mut(self.kind.unwrap());
         self.count = count;
         while table.len() < count {
@@ -111,7 +114,7 @@ impl Game for SpeedTest {
     }
 
     fn update(&mut self, engine: &mut Engine, dt: f32) {
-        let half = engine.size() * 0.5;
+        let half = engine.size() * 0.5 * self.world;
         let table = engine.berries.table_mut(self.kind.unwrap());
         let [x, y, z, angle, vx, vy, vz, turn] =
             table.columns_mut([X, Y, Z, ANGLE, VX, VY, VZ, TURN]);
@@ -179,12 +182,14 @@ fn berry() -> (u32, u32, Vec<u8>) {
 }
 
 fn main() -> Result<(), String> {
-    let (mut watch, mut size, mut blend) = (None, 16.0, Blend::Soft);
+    let (mut watch, mut size, mut blend, mut world) = (None, 16.0, Blend::Soft, 1.0);
     for word in std::env::args().skip(1) {
         if word == "cutout" {
             blend = Blend::Cutout;
         } else if let Some(Ok(n)) = word.strip_prefix("size=").map(str::parse) {
             size = n;
+        } else if let Some(Ok(n)) = word.strip_prefix("world=").map(str::parse) {
+            world = n;
         } else if let Ok(n) = word.replace(['_', ','], "").parse() {
             watch = Some(n);
         } else {
@@ -194,6 +199,7 @@ fn main() -> Result<(), String> {
         }
     }
     let game = SpeedTest {
+        world,
         watch,
         size,
         blend,
