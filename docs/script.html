@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html" aria-current=page>Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#lists">Lists</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#state-machines">State machines</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#lists">Lists</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#buttons-and-a-stick-for-phones">Buttons and a stick for phones</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#state-machines">State machines</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a></nav></aside><main>
 <h1>Script commands</h1>
 <p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
 belong together start further to the right.</p>
@@ -480,6 +480,30 @@ belong together start further to the right.</p>
 <tr><td><code>rumble</code>, <code>rumble 0.8 for 0.3 seconds</code></td><td>The gamepad shakes: how strongly, from 0 to 1, and how long. Nothing happens without a gamepad that can do it</td></tr>
 </tbody></table></div>
 <p>What the player chose is kept when the game is closed.</p>
+<h2 id="buttons-and-a-stick-for-phones">Buttons and a stick for phones</h2><p>Somebody with a phone has no keys. One line puts them on the screen, and the game needs no other change:</p>
+<pre><code><span class="k">game</span>
+  keys jump space w padA
+  phone stick jump</code></pre>
+<p>Only people with a touch screen see it. More than one finger works, so the player can run and jump at the same time. <code>games/hills</code> has it too. To try it with the mouse, switch on Try it here under On a phone in Project settings, or write <code>phone</code> behind the command:</p>
+<pre><code>cargo run --release -p bolt -- games/hills phone</code></pre>
+<p>A berry can be such a button too, with your own picture:</p>
+<pre><code><span class="k">berry</span> <span class="n">Fire</span>
+  <span class="k">picture</span> ball
+  <span class="k">size</span> <span class="d">80</span>
+  <span class="k">fixed</span> bottom <span class="k">right</span>
+  press x
+
+  <span class="k">every</span> <span class="k">frame</span>
+    y = <span class="d">-200</span> - held * <span class="d">6</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>phone stick</code></td><td>A stick at the lower left. It is <code>stick.x</code> and <code>stick.y</code>, and also the arrow keys</td></tr>
+<tr><td><code>phone arrows</code></td><td>Two buttons there instead, for the keys left and right</td></tr>
+<tr><td><code>phone stick jump x</code></td><td>Up to 6 round buttons at the lower right, each for a key or for a name from <code>keys</code>. They go away in a pause and while somebody talks</td></tr>
+<tr><td><code>press jump</code></td><td>For a berry: while a finger or the mouse is on it, this key is down. People without a phone see it too. If they should not, make it with: <code>if phone = 1</code></td></tr>
+<tr><td><code>held</code></td><td>1 while a finger is on this berry, or 0</td></tr>
+<tr><td><code>phone</code></td><td>1 if the player uses a touch screen, or 0</td></tr>
+</tbody></table></div>
+<p>A finger that is on none of them is the mouse with its left button.</p>
 <h2 id="smooth-moves-animations-and-states">Smooth moves, animations and states</h2><div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>glide y to 100 in 0.5</code></td><td>Moves a value of this berry there in half a second. At the end, write <code>straight</code>, <code>bounce</code> or <code>spring</code> for another way. It works with every value, also <code>angle</code></td></tr>
 <tr><td><code>clip "run" 4 to 9 speed 12</code></td><td>An animation out of the frames 4 to 9, counted from 0 through all lines of the picture. <code>4 4 5</code> shows frame 4 longer</td></tr>

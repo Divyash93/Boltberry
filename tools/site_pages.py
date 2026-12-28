@@ -118,7 +118,8 @@ class, no bracket and nothing to import.</p>
 <a href="features.html#speed">All measurements</a></p>
 
 {h2("Where it runs")}
-<p>The editor runs on Windows. Games run on Windows and in a browser: play <a href="play/catch.html">Catch</a>, or watch
+<p>The editor runs on Windows. Games run on Windows and in a browser: play <a href="play/catch.html">Catch</a> or
+<a href="play/hills.html">Hills</a>, also on a phone, or watch
 <a href="play/storm.html">50,000 berries bounce</a>. Apps for phones, Mac and Linux are not there yet. See
 <a href="future.html">what comes next</a>.</p>
 """
@@ -232,8 +233,11 @@ plays it, and <strong>Try it</strong> next to the button opens it. To give your 
 <li><strong>itch.io:</strong> make a new project of the kind HTML, upload the file, and tick "This file will be played in the browser".</li>
 <li><strong>GitHub Pages:</strong> put the file into your repository and switch on Pages in its settings.</li>
 </ul>
-<p>Sound begins with the first click, key or touch, and videos stay black in a browser. The first finger on a phone is the left mouse
-button, so a game that only knows keys can not be played there. <a href="play/catch.html">Try Catch in your browser</a>.
+<p>Sound begins with the first click, key or touch, and videos stay black in a browser. On a phone, a finger is the left mouse
+button. For a game with keys, open <strong>On a phone</strong> in Project settings: choose a stick or two arrows, and write which
+buttons you need, like <code>jump</code>. Only people with a touch screen see them. <strong>Try it here</strong> shows them when you press
+Play, and the mouse is the finger. <a href="script.html#buttons-and-a-stick-for-phones">More about it</a>.
+Try <a href="play/catch.html">Catch</a> or <a href="play/hills.html">Hills</a> in your browser, or on your phone.
 This is newer than version 0.2.0, the download.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
@@ -278,7 +282,7 @@ belong together start further to the right.</p>
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
     from_readme = ["Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
-                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
+                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)
         text = part(title)
@@ -569,7 +573,7 @@ def future():
 {h2("In more places")}
 <ul>
 <li>Games for several players over the internet.</li>
-<li>Buttons on the screen for phones, more than one finger, and apps for phones, Mac and Linux.</li>
+<li>Apps for phones, Mac and Linux, and gestures with two fingers like a pinch.</li>
 <li>Videos and all CPU cores in the browser.</li>
 </ul>
 
