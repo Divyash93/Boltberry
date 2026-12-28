@@ -32,6 +32,7 @@ belong together start further to the right.</p>
 <tr><td><code>pixels sharp</code></td><td>Under <code>game</code>: keeps pixel art sharp instead of smooth</td></tr>
 <tr><td><code>window full</code></td><td>Under <code>game</code>: how it begins. <code>full</code> is the whole screen, <code>big</code> a window as big as possible, <code>fixed</code> one that stays as big as the game, and <code>normal</code> one that the player can change. F11 always switches the whole screen</td></tr>
 <tr><td><code>pointer off</code></td><td>Under <code>game</code>: hides the mouse over the game</td></tr>
+<tr><td><code>pace 60</code></td><td>Under <code>game</code>: at most 60 pictures each second, to save battery. Without it there are as many as the screen shows. Always use <code>dt</code> for moving, then the game is equally fast on every screen</td></tr>
 <tr><td><code>icon "logo.png"</code>, <code>version "1.0"</code>, <code>author "Ada"</code></td><td>Under <code>game</code>: the picture of the finished game, and what Windows shows in its properties. Without <code>icon</code>, a file called <code>icon.png</code> is taken</td></tr>
 <tr><td><code>text "Score {score}"</code></td><td>A berry that is a text instead of a picture. <code>{ }</code> always shows the newest value. <code>size 32</code> is its height, and <code>align left</code> or <code>align right</code> choose which end is at <code>x</code></td></tr>
 <tr><td><code>font "round.ttf"</code></td><td>The letters of this text, from a .ttf or .otf file in the game folder. Under <code>game</code> it is for all texts. If a letter is missing in it, the built in font helps out</td></tr>
@@ -73,6 +74,8 @@ belong together start further to the right.</p>
 <tr><td><code>play "my.wav"</code></td><td>Plays your own sound file from the game folder: .wav, .mp3 or .ogg</td></tr>
 <tr><td><code>play music "song.mp3" volume 0.5</code>, <code>stop music</code></td><td>Music, again and again until you stop it or start another song</td></tr>
 <tr><td><code>play coin volume 0.5 pitch 1.2</code></td><td>Quieter and higher</td></tr>
+<tr><td><code>music.volume 0.5</code>, <code>sound.volume 0.8</code></td><td>Under <code>game</code>: how loud all music and all sounds are. 0 is silent, 1 is normal. In scripts you change it like a value: <code>music.volume = 0</code>, <code>glide sound.volume to 0 in 1</code>. <code>slider music.volume 0 to 1</code> lets the player choose, and <code>save music.volume</code> keeps that</td></tr>
+<tr><td><code>voices.volume 1</code>, <code>play "hello.wav" in voices</code></td><td>Your own group of sounds with its own volume. Choose any name</td></tr>
 <tr><td><code>show "Score {score}"</code></td><td>Shows text in the window title</td></tr>
 </tbody></table></div>
 <h2 id="scale-rotation-and-shear">Scale, rotation and shear</h2><p>Every berry can be bigger, turned or slanted on its own. Its picture, its text and the shape that it touches with all change together:</p>
@@ -466,10 +469,10 @@ belong together start further to the right.</p>
 <tr><td><code>fixed top left</code></td><td>Like <code>fixed</code>, but it keeps its distance to this corner or edge when the window has another shape. x and y are still counted from the middle</td></tr>
 </tbody></table></div>
 <h2 id="sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</h2><pre><code><span class="k">game</span>
-  volume = <span class="d">0.7</span>
+  <span class="k">volume</span> = <span class="d">0.7</span>
   <span class="k">music</span> = <span class="d">1</span>
   name = <span class="s">""</span>
-  <span class="k">save</span> volume <span class="k">music</span> name
+  <span class="k">save</span> <span class="k">volume</span> <span class="k">music</span> name
 
   <span class="k">start</span>
     <span class="k">make</span> <span class="n">Volume</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">100</span>
@@ -478,7 +481,7 @@ belong together start further to the right.</p>
     <span class="k">make</span> <span class="n">Hello</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">-60</span>
 
 <span class="k">berry</span> <span class="n">Volume</span>
-  slider volume <span class="d">0</span> <span class="k">to</span> <span class="d">1</span>
+  slider <span class="k">volume</span> <span class="d">0</span> <span class="k">to</span> <span class="d">1</span>
 
 <span class="k">berry</span> <span class="n">Music</span>
   switch <span class="k">music</span>

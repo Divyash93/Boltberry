@@ -121,14 +121,14 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 <figure><a href="pics/script.webp"><img src="pics/script.webp" width="1600" height="841" alt="The Script page with colored words and ready lines on the right" loading=lazy></a><figcaption>The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.</figcaption></figure>
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, and the tool for shear are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, and the list of what takes the time are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
 <p><strong>Project settings</strong>, at the top of the left side, belong to one game: title, size, camera, keys, screen effects, music, and how
 the finished game looks in Windows. <strong>Settings</strong>, the gear at the top right, belong to the editor and count for every game: how big
-everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and a list of all keys.</p>
+everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and all keys. Click a key there and press another one to change it.</p>
 <figure><a href="pics/settings.webp"><img src="pics/settings.webp" width="1600" height="841" alt="The settings of the editor" loading=lazy></a></figure>
 <p>The grid button at the top left of the scene, or <kbd>G</kbd>, hides the thin lines. Only the two lines through the middle stay. The magnet next to it
 makes berries line up in steps.</p>
@@ -143,7 +143,7 @@ makes berries line up in steps.</p>
 <h2 id="shortcuts">Shortcuts</h2>
 <div class="scroll"><table class="cmd"><thead><tr><th>Do this</th><th>And this happens</th></tr></thead><tbody>
 <tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G)</td></tr>
-<tr><td>Q, W, E, R</td><td>Choose, move, turn, size</td></tr>
+<tr><td>Q, W, E, R, Y</td><td>Choose, move, turn, scale, shear. All these keys can be changed in the settings</td></tr>
 <tr><td>T, G, F</td><td>Paint tiles, show or hide the grid, look at the chosen berry</td></tr>
 <tr><td>Ctrl+K</td><td>Search everything</td></tr>
 <tr><td>Tab</td><td>Hide both sides, or show them</td></tr>
@@ -154,7 +154,7 @@ makes berries line up in steps.</p>
 <tr><td>Ctrl+Z, Ctrl+Y</td><td>Undo, and do it again. Works for everything</td></tr>
 <tr><td>Mouse wheel, right drag, Home</td><td>Closer, look around, back to normal</td></tr>
 <tr><td>F5, Esc</td><td>Play, back to the editor</td></tr>
-<tr><td>F3</td><td>While playing: how fast the game is and all its values, live. Point at a berry to see its values</td></tr>
+<tr><td>F3</td><td>While playing: how fast the game is, what takes the time, and all its values, live. Point at a berry to see its values</td></tr>
 <tr><td>F6</td><td>While playing: stops the time, to go back and to change the script. Once more goes on</td></tr>
 <tr><td>F7, arrow keys</td><td>While the time stands still: go on by one picture, or back and forth. With Shift by 10</td></tr>
 </tbody></table></div>
@@ -165,6 +165,8 @@ makes berries line up in steps.</p>
 <li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the top to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A berry does something strange:</strong> <kbd>F6</kbd>, then click it. You see which line changed it. More under <a href="features.html#why-did-that-happen">Why did that happen?</a></li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
+<li><strong>The game is slow:</strong> <kbd>F3</kbd> also lists what takes the most time.</li>
+<li><strong>You want yesterday's game back:</strong> Older versions, at the end of the Project settings.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):<pre><code>cargo run --release -p bolt -- games/catch check</code></pre></li>
 </ul>

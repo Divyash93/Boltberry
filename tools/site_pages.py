@@ -203,14 +203,14 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, and the tool for shear are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, and the list of what takes the time are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
 <p><strong>Project settings</strong>, at the top of the left side, belong to one game: title, size, camera, keys, screen effects, music, and how
 the finished game looks in Windows. <strong>Settings</strong>, the gear at the top right, belong to the editor and count for every game: how big
-everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and a list of all keys.</p>
+everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and all keys. Click a key there and press another one to change it.</p>
 {picture("settings", "The settings of the editor")}
 <p>The grid button at the top left of the scene, or <kbd>G</kbd>, hides the thin lines. Only the two lines through the middle stay. The magnet next to it
 makes berries line up in steps.</p>
@@ -231,6 +231,8 @@ makes berries line up in steps.</p>
 <li><strong>Something happened too fast:</strong> <kbd>F6</kbd> stops the time. Drag the bar at the top to go back and see it again. More under <a href="features.html#go-back-in-time">Go back in time</a>.</li>
 <li><strong>A berry does something strange:</strong> <kbd>F6</kbd>, then click it. You see which line changed it. More under <a href="features.html#why-did-that-happen">Why did that happen?</a></li>
 <li><strong>A value is not what you think:</strong> <kbd>F3</kbd> shows all values live. Point at a berry to see its values.</li>
+<li><strong>The game is slow:</strong> <kbd>F3</kbd> also lists what takes the most time.</li>
+<li><strong>You want yesterday's game back:</strong> Older versions, at the end of the Project settings.</li>
 <li><strong>Something was changed by mistake:</strong> <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li><strong>Check a game without playing it</strong> (if you built Boltberry yourself):{plain("cargo run --release -p bolt -- games/catch check")}</li>
 </ul>
@@ -257,11 +259,11 @@ To read them, start the game with the word <code>licences</code>, or click Licen
 
 # The first table of the README is long, so it is shown in groups. Every row must have a place.
 GROUPS = [
-    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", "`window full`", "`pointer off`", '`icon "logo.png"`', '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
+    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", "`window full`", "`pointer off`", "`pace 60`", '`icon "logo.png"`', '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
     ("When things happen", ["`start`", "`every frame`", "`touch Coin`", "`if`", "`make Coin", "`remove me`"]),
     ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`random(", "`ray(", "`# words`"]),
     ("Keys and gamepad", ["`key left`", "`stick.x`"]),
-    ("Sounds and messages", ["`play coin`", '`play "my.wav"`', "`play music", "`play coin volume", "`show "]),
+    ("Sounds and messages", ["`play coin`", '`play "my.wav"`', "`play music", "`play coin volume", "`music.volume", "`voices.volume", "`show "]),
 ]
 
 

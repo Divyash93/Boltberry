@@ -56,7 +56,12 @@ Run the full speed test, about 30 seconds (keep the window visible and do not us
     cargo run --release -p speedtest
 
 The first run takes a few minutes because everything is being built. After that it is quick.
-Extra words: `size=8` makes smaller sprites, `cutout` gives them hard edges.
+Extra words: `size=8` makes smaller sprites, `cutout` gives them hard edges, and `world=5` spreads them over
+a world that is 5 screens wide and high.
+
+Moving berries outside of the picture are not sent to the graphics card. With 1,000,000 of them in such a
+world, one picture took 18.1 ms before and 8.5 ms now, on the laptop of the tests below. When all of them can be seen it
+makes no difference.
 
 ## Speed so far
 
@@ -196,9 +201,15 @@ Good to know:
   sideways, green goes up. The small row at its top left has the tools and the zoom.
 - **The grid**: its button (G) hides the thin lines, and only the two lines through the middle stay. The
   magnet next to it (Shift+G) makes berries line up in steps of 10, 20 or 50, also without the lines.
+- **Suggestions**: while you write a script, a list shows the words that fit, and what they do. Tab writes the first
+  one, the arrow keys choose another one, and Ctrl+Space asks for the list. It also knows the names in your game.
+- **Older versions**: the editor keeps the scripts of a game while you work. "Older versions" at the end of the
+  Project settings shows them, and one click goes back. Pictures and sounds are not kept.
 - **Settings of the editor**: the gear at the top right, or Ctrl+comma. How big everything is, how big the
   letters of the scripts are, if it starts with your last game, where your games are kept, the grid and the
-  rulers, and a list of all keys. They count for every game.
+  rulers, and all keys. They count for every game.
+- **Your own keys**: in the settings under Keys, click a key and press the new one. If two things have the same
+  key, it says so. "All as usual" brings the first ones back.
 - **Tools**: Choose (Q), Move (W), Turn (E), Scale (R) and Shear (Y). Red handles go sideways, green ones go
   up and down, and the blue ring turns. The red arrows over and under a berry slant it. They change only the berries that you chose. With Shift they go
   in steps. Move, Turn, Scale and Shear work with many chosen berries at once.
@@ -249,7 +260,8 @@ Good to know:
   right side. Then click it in every berry that should use it.
 - **Project settings**: at the top of the left side. Everything about this one game: its title, size and
   colors, the camera, keys, screen effects and music. Under "Window and game file" you choose if it begins
-  as a window or on the whole screen, if the mouse can be seen, and the icon, version and author of the
+  as a window or on the whole screen, if the mouse can be seen, how many pictures it shows each second at most,
+  and the icon, version and author of the
   finished .exe. F11 switches the whole screen on and off.
 - **Keys and fonts**: in "Project settings" you give keys a name, like jump, and choose the font of all texts.
   Drop a .ttf or .otf file into the window first.
@@ -266,11 +278,15 @@ Good to know:
   the line of the script, or the physics, and how long ago. Click the line to open it, or the time to go
   there. Without a berry you see which ones were removed just now, and by which line.
 - **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Project settings".
+- **Volume**: also in "Project settings", for music, for all sounds, and for your own groups, like voices.
+- **What takes the time?** F3 while you play lists the slowest things of your game: which berry's script, physics, animations
+  or texts, and how many milliseconds each one takes.
+- **If it ever crashes**: your scripts are saved safely, and a report is in the settings under About. It stays on your computer.
 
 | Do this | And this happens |
 |---|---|
 | Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G) |
-| Q, W, E, R | Choose, move, turn, size |
+| Q, W, E, R, Y | Choose, move, turn, scale, shear. All these keys can be changed in the settings |
 | T, G, F | Paint tiles, show or hide the grid, look at the chosen berry |
 | Ctrl+K | Search everything |
 | Tab | Hide both sides, or show them |
@@ -281,7 +297,7 @@ Good to know:
 | Ctrl+Z, Ctrl+Y | Undo, and do it again. Works for everything |
 | Mouse wheel, right drag, Home | Closer, look around, back to normal |
 | F5, Esc | Play, back to the editor |
-| F3 | While playing: how fast the game is and all its values, live. Point at a berry to see its values |
+| F3 | While playing: how fast the game is, what takes the time, and all its values, live. Point at a berry to see its values |
 | F6 | While playing: stops the time, to go back and to change the script. Once more goes on |
 | F7, arrow keys | While the time stands still: go on by one picture, or back and forth. With Shift by 10 |
 
@@ -320,6 +336,7 @@ x 0, y 0, and y goes up. Lines that belong together start further to the right.
 | `pixels sharp` | Under `game`: keeps pixel art sharp instead of smooth |
 | `window full` | Under `game`: how it begins. `full` is the whole screen, `big` a window as big as possible, `fixed` one that stays as big as the game, and `normal` one that the player can change. F11 always switches the whole screen |
 | `pointer off` | Under `game`: hides the mouse over the game |
+| `pace 60` | Under `game`: at most 60 pictures each second, to save battery. Without it there are as many as the screen shows. Always use `dt` for moving, then the game is equally fast on every screen |
 | `icon "logo.png"`, `version "1.0"`, `author "Ada"` | Under `game`: the picture of the finished game, and what Windows shows in its properties. Without `icon`, a file called `icon.png` is taken |
 | `bones "hero.ost"` | A character that moves with bones, made in the editor (see "Characters with bones"), with [Osteon 2D](https://github.com/Divyash93/Osteon2D/releases/latest) (free) or exported as Spine JSON. `animate "walk"` plays an animation again and again, `animate "jump" once` plays it one time and then goes back. `busy` is 1 as long as that takes. `flip = 1` looks the other way, `animate = 2` is twice as fast, and `skin "red"` chooses the clothes |
 | `video "intro.mp4"` | A berry that shows a video, with its sound. `loop = 1` plays it again and again, `playing = 0` stops it for a while, `volume = 0.5` makes it quieter, and `ended` is 1 when it is over |
@@ -337,6 +354,8 @@ x 0, y 0, and y goes up. Lines that belong together start further to the right.
 | `play "my.wav"` | Plays your own sound file from the game folder: .wav, .mp3 or .ogg |
 | `play music "song.mp3" volume 0.5`, `stop music` | Music, again and again until you stop it or start another song |
 | `play coin volume 0.5 pitch 1.2` | Quieter and higher |
+| `music.volume 0.5`, `sound.volume 0.8` | Under `game`: how loud all music and all sounds are. 0 is silent, 1 is normal. In scripts you change it like a value: `music.volume = 0`, `glide sound.volume to 0 in 1`. `slider music.volume 0 to 1` lets the player choose, and `save music.volume` keeps that |
+| `voices.volume 1`, `play "hello.wav" in voices` | Your own group of sounds with its own volume. Choose any name |
 | `show "Score {score}"` | Shows text in the window title |
 | `Player.x` | Reads a value of the first Player |
 | `key left`, `pressed space` | Is the key down? Did it go down just now? `mouse` and `rightmouse` are the mouse buttons: `pressed mouse` |
