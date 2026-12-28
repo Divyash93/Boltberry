@@ -31,6 +31,7 @@ mod rig_page;
 mod ruler;
 mod scene;
 mod settings;
+mod shortcuts;
 mod shader_page;
 mod signs;
 mod starters;
@@ -53,6 +54,7 @@ pub use home::{own_folder, show_folder};
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
+use shortcuts::{Does, Shortcuts};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -200,6 +202,9 @@ pub struct Editor {
     menu: Option<finder::Menu>,
     /// The settings of the editor are open.
     settings: Option<settings::Tab>,
+    /// What gets a new key with the next press, and why the last one could not be taken.
+    asking_key: Option<Does>,
+    no_key: String,
     /// The window with older versions is open.
     versions: Option<Vec<kept::Line>>,
     /// The last thing that was said, for a crash report.
@@ -326,6 +331,8 @@ impl Editor {
             finder_mouse: Vec2::ZERO,
             menu: None,
             settings: None,
+            asking_key: None,
+            no_key: String::new(),
             versions: None,
             said: String::new(),
             covered: false,
@@ -942,7 +949,7 @@ impl Editor {
             self.ui.framed(r, DEEP, if over { LIT } else { LINE });
             self.ui.sign(Sign::Search, r.at.x + 11.0, r.middle().y, true, DIM);
             self.ui.text("Search", r.at.x + 20.0, r.middle().y, SMALL, DIM, Align::Left);
-            self.ui.text("Ctrl K", r.end().x - 7.0, r.middle().y, SMALL, FAINT, Align::Right);
+            self.ui.text(&self.desk.keys.word(Does::Find).replace('+', " "), r.end().x - 7.0, r.middle().y, SMALL, FAINT, Align::Right);
             if self.ui.take_pressed(r) {
                 self.later(|e, _| e.open_finder());
             }
@@ -995,6 +1002,10 @@ impl Editor {
             _ if self.painter.on => "B brush     E eraser     R rectangle     F fill     P pick     Wheel: zoom     Right drag: look around",
             _ => "Ctrl+click or drag a box: choose many     Wheel: zoom     Right drag: look around     F5: play, then F6: go back in time",
         };
+        // The painter has letters of its own.
+        let letters = self.page == Page::Scene && (!self.painter.on || hint.contains("grid") || hint.starts_with("Tiles"));
+        let hint = self.desk.keys.tell(&hint, letters);
+        let help = &*self.desk.keys.tell(help, false);
         let help_wide = self.ui.width(help, SMALL);
         let room = size.x - GAP - from;
         let hint = self.ui.fit(&hint, SMALL, room);
@@ -1114,28 +1125,34 @@ impl Editor {
         self.try_in = Some(TRY);
     }
 
+    /// Undo, or do it again? With Shift it is the other way round.
+    fn asks_undo(&self, engine: &Engine) -> (bool, bool) {
+        let keys = &self.desk.keys;
+        let asked = |held, what| keys.asked(engine, held, what);
+        let held = self.ui.held;
+        let other = held.shift && keys.of_none(engine, held) && asked(cursor::Held { shift: false, ..held }, Does::Undo);
+        (asked(held, Does::Undo), other || asked(held, Does::Redo))
+    }
+
     /// Keys that work on every page.
     fn use_keys(&mut self, engine: &mut Engine) {
-        let ctrl = self.ui.held.ctrl && !self.ui.held.alt;
-        let shift = self.ui.held.shift;
-        let letters: Vec<char> = engine.presses().iter().filter(|_| ctrl).filter_map(|p| p.letter).collect();
-        let pressed = |letter| letters.contains(&letter);
         if self.covered {
             return;
         }
+        let held = self.ui.held;
         // While something is being moved, the script must stay as it is.
         if self.page != Page::Home && !self.hold.moves() {
-            let (z, y) = (pressed('z'), pressed('y'));
+            let (z, y) = self.asks_undo(engine);
             if z || y {
                 self.ui.presses.clear();
-                self.undo(engine, z && !shift);
+                self.undo(engine, z);
             }
             // Tab shows only the middle.
-            let tab = engine.key_pressed(Key::Tab) && self.ui.focus.is_none() && !ctrl && !self.ui.held.alt;
+            let tab = self.desk.keys.asked(engine, held, Does::Sides) && self.ui.focus.is_none();
             if tab && self.page != Page::Script {
                 self.alone = !self.alone;
             }
-            if pressed('s') {
+            if self.desk.keys.asked(engine, held, Does::Save) {
                 self.save_rig();
                 self.save();
                 self.message = "Saved. The editor also saves by itself".into();
@@ -1149,6 +1166,16 @@ impl Editor {
         } else if engine.key_pressed(Key::Escape) && self.page == Page::Bones && self.ui.focus.is_none() {
             self.rig_escape();
         }
+    }
+}
+
+/// What is held right now, also before the editor looked at the keys.
+fn held_now(engine: &Engine) -> cursor::Held {
+    let key = |a, b| engine.key(a) || engine.key(b);
+    cursor::Held {
+        ctrl: key(Key::ControlLeft, Key::ControlRight),
+        shift: key(Key::ShiftLeft, Key::ShiftRight),
+        alt: key(Key::AltLeft, Key::AltRight),
     }
 }
 
@@ -1169,13 +1196,13 @@ impl Game for Editor {
     }
 
     fn update(&mut self, engine: &mut Engine, dt: f32) {
-        if engine.key_pressed(Key::F11) {
+        if self.asking_key.is_none() && self.desk.keys.asked(engine, held_now(engine), Does::Full) {
             engine.set_full(!engine.is_full());
         }
         if self.playing {
             engine.show_pointer(self.pill || !self.play.hides_pointer());
             let writes = self.play.holds() && self.held.writes;
-            if engine.key_pressed(Key::Escape) && !writes || engine.key_pressed(Key::F5) {
+            if engine.key_pressed(Key::Escape) && !writes || self.desk.keys.asked(engine, held_now(engine), Does::Play) {
                 self.stop_playing(engine);
             } else if let Some(problem) = self.play.frame(engine, dt) {
                 self.stop_playing(engine);
@@ -1193,7 +1220,7 @@ impl Game for Editor {
                 }
                 return;
             }
-        } else if engine.key_pressed(Key::F5) && self.page != Page::Home {
+        } else if self.asking_key.is_none() && self.desk.keys.asked(engine, held_now(engine), Does::Play) && self.page != Page::Home {
             self.start_playing(engine);
         }
 

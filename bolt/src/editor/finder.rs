@@ -142,12 +142,17 @@ impl Editor {
 
     /// Takes mouse and keys away from the page, if something is in front of it.
     pub(super) fn keep_input(&mut self, engine: &Engine) -> Option<Kept> {
-        if self.page != Page::Home && self.ui.held.ctrl && !self.ui.held.alt && engine.presses().iter().any(|p| p.letter == Some('k')) {
+        if self.settings != Some(settings::Tab::Keys) {
+            (self.asking_key, self.no_key) = (None, String::new());
+        }
+        if self.asking_key.is_some() {
+            // The next key is the new one, whatever it does now.
+        } else if self.page != Page::Home && self.desk.keys.asked(engine, self.ui.held, Does::Find) {
             if self.finder.open { self.finder.open = false } else { self.open_finder() }
             self.ui.presses.clear();
         }
         self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some() || self.versions.is_some();
-        if self.ui.held.ctrl && !self.ui.held.alt && engine.presses().iter().any(|p| p.letter == Some(',')) {
+        if self.asking_key.is_none() && self.desk.keys.asked(engine, self.ui.held, Does::Settings) {
             if self.settings.is_some() { self.settings = None } else { self.open_settings(Default::default()) }
             self.ui.presses.clear();
             self.covered = self.settings.is_some();
@@ -164,7 +169,7 @@ impl Editor {
     pub(super) fn show_front(&mut self, engine: &Engine, kept: Kept) {
         (self.ui.mouse, self.ui.press, self.ui.wheel, self.ui.presses) = (kept.mouse, kept.press, kept.wheel, kept.presses);
         self.ui.pointer = Pointer::Default;
-        if engine.key_pressed(Key::Escape) {
+        if engine.key_pressed(Key::Escape) && self.asking_key.take().is_none() {
             (self.finder.open, self.menu, self.settings, self.versions) = (false, None, None, None);
             self.ui.leave_field();
         }
@@ -229,7 +234,7 @@ impl Editor {
             self.ui.sign(entry.sign, line.at.x + 13.0, y, false, if on { LEMON } else { DIM });
             let name = self.ui.fit(&entry.name, SMALL, wide * 0.55);
             self.ui.text(&name, line.at.x + 28.0, y, SMALL, if on { LEMON } else { TEXT }, Align::Left);
-            let what = self.ui.fit(&entry.what, SMALL, wide * 0.36);
+            let what = self.ui.fit(&self.desk.keys.tell(&entry.what, true), SMALL, wide * 0.36);
             self.ui.text(&what, line.end().x - 8.0, y, SMALL, FAINT, Align::Right);
             if self.ui.take_pressed(line) {
                 pressed = Some(i);
@@ -579,7 +584,7 @@ impl Editor {
             self.ui.sign(sign, line.at.x + 13.0, line.middle().y, false, if over { TEXT } else { DIM });
             let name = self.ui.fit(&name, SMALL, line.size.x - 40.0);
             self.ui.text(&name, line.at.x + 28.0, line.middle().y, SMALL, TEXT, Align::Left);
-            self.ui.text(key, line.end().x - 8.0, line.middle().y, SMALL, FAINT, Align::Right);
+            self.ui.text(&self.desk.keys.tell(key, true), line.end().x - 8.0, line.middle().y, SMALL, FAINT, Align::Right);
             if self.ui.take_pressed(line) {
                 self.acts.push(act);
                 self.menu = None;

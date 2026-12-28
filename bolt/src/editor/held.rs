@@ -203,12 +203,10 @@ impl Editor {
     }
 
     fn held_keys(&mut self, engine: &mut Engine) {
-        let ctrl = self.ui.held.ctrl && !self.ui.held.alt;
-        let letters: Vec<char> = engine.presses().iter().filter(|_| ctrl).filter_map(|p| p.letter).collect();
-        let (z, y) = (letters.contains(&'z'), letters.contains(&'y'));
+        let (z, y) = self.asks_undo(engine);
         if z || y {
             self.ui.presses.clear();
-            let path = self.book.go(z && !self.ui.held.shift);
+            let path = self.book.go(z);
             if let Some((path, at)) = path {
                 if let Some(text) = self.book.texts.get(&path) {
                     self.code.path = Some(path);
@@ -217,7 +215,7 @@ impl Editor {
                 self.try_in = Some(0.0);
             }
         }
-        if letters.contains(&'s') {
+        if self.desk.keys.asked(engine, self.ui.held, Does::Save) {
             self.save();
         }
         if self.ui.press.is_some() {

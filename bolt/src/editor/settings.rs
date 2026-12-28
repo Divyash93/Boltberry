@@ -2,6 +2,7 @@
 //! `editor.txt` of [`desk::Desk`]. What belongs to one game is in its project settings.
 
 use super::desk::Desk;
+use super::shortcuts::ALL_KEYS;
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,38 +41,26 @@ pub const ALL: [(&str, Tab, &str); 10] = [
     ("Rulers", Tab::Scene, "hide show viewport"),
     ("Letters", Tab::Script, "code font size text bigger"),
     ("Crash reports", Tab::About, "error log stopped problem report bug"),
-    ("All keys", Tab::Keys, "shortcuts hotkeys keyboard help"),
+    ("All keys", Tab::Keys, "shortcuts hotkeys keyboard help change own keybindings rebind"),
 ];
 
+/// Keys that are always the same.
 const KEYS: [(&str, &[(&str, &str)]); 5] = [
-    ("Everywhere", &[
-        ("Ctrl+K", "Search everything"),
-        ("F5", "Play, and stop"),
-        ("Ctrl+Z   Ctrl+Y", "Undo, do it again"),
-        ("Ctrl+S", "Save now. It also saves by itself"),
-        ("Ctrl+,", "These settings"),
-        ("Tab", "Hide or show the sides"),
-        ("F11", "The whole screen"),
+    ("Always the same", &[
         ("Esc", "Back"),
-    ]),
-    ("Scene", &[
-        ("Q  W  E  R  Y", "Choose, move, turn, size, shear"),
-        ("T", "Paint tiles"),
-        ("G", "Show or hide the grid"),
-        ("Shift+G", "Line up: off, 10, 20 or 50"),
-        ("F   Home", "Look at the chosen one, see everything"),
+        ("Del", "Remove"),
+        ("Home", "See everything"),
         ("Arrow keys", "Move by 1, with Shift by 10"),
-        ("Ctrl+D   Del", "Copy, remove"),
-        ("Ctrl+A", "Choose all"),
         ("Wheel", "Closer or farther away"),
         ("Right drag", "Look around"),
+        ("Ctrl+Shift+Z", "Also do it again"),
     ]),
     ("Script", &[
         ("Ctrl+Space", "What can stand here"),
         ("Tab", "Write the chosen word"),
     ]),
     ("While you play", &[
-        ("F3", "Speed, and all values live"),
+        ("F3", "Speed, what takes the time, and all values live"),
         ("F6", "Stop the time, and go back"),
         ("F7", "One picture further"),
     ]),
@@ -79,8 +68,14 @@ const KEYS: [(&str, &[(&str, &str)]); 5] = [
         ("B  E  R  F  P", "Brush, eraser, rectangle, fill, pick"),
         ("Shift", "Erases"),
     ]),
+    ("Picture", &[
+        ("Ctrl+C   Ctrl+V", "Copy, put in"),
+        ("Space", "Play the clip"),
+    ]),
 ];
 
+/// Something that should be looked at, but is no mistake.
+const WARN: Color = [236, 164, 92, 255];
 const WIDE: f32 = 580.0;
 const HIGH: f32 = 372.0;
 const LEFT: f32 = 128.0;
@@ -118,6 +113,81 @@ impl Editor {
         Rect::new(line.end().x - RIGHT, line.at.y + 9.0, RIGHT, 22.0)
     }
 
+    /// All keys. A click on one, and then the next press is the new one.
+    fn keys_settings(&mut self, r: Rect) {
+        if let Some(what) = self.asking_key {
+            for press in std::mem::take(&mut self.ui.presses) {
+                match Shortcuts::choose(what, &press, self.ui.held) {
+                    Some(Ok(key)) => {
+                        self.desk.keys.set(what, Some(key));
+                        (self.asking_key, self.no_key) = (None, String::new());
+                    }
+                    Some(Err(why)) => self.no_key = why,
+                    None => continue,
+                }
+                break;
+            }
+        }
+        // The line at the top stays.
+        let top = Rect::new(r.at.x, r.at.y, r.size.x, 22.0);
+        let doubles = ALL_KEYS.iter().filter(|k| self.desk.keys.same(k.0).is_some()).count();
+        let (words, color) = match self.asking_key {
+            _ if !self.no_key.is_empty() => (self.no_key.clone(), WARN),
+            Some(_) => ("Press the new key now. Esc leaves it as it was".into(), LEMON),
+            None if doubles > 0 => (format!("{doubles} have the same key as another one"), WARN),
+            None => ("Click a key to choose another one".into(), DIM),
+        };
+        let room = if self.desk.keys.any_own() { 96.0 } else { 0.0 };
+        let words = self.ui.fit(&words, SMALL, r.size.x - room);
+        self.ui.text(&words, top.at.x, top.middle().y, SMALL, color, Align::Left);
+        if room > 0.0 && self.ui.button(Rect::new(r.end().x - 90.0, top.at.y, 90.0, 20.0), "All as usual", Style::Plain) {
+            self.desk.keys.all_usual();
+            (self.asking_key, self.no_key) = (None, String::new());
+        }
+        let r = Rect::new(r.at.x, r.at.y + 28.0, r.size.x, r.size.y - 28.0);
+        let mine = ALL_KEYS.len() as f32 * 23.0 + 60.0;
+        let high = mine + KEYS.iter().map(|k| 30.0 + k.1.len() as f32 * 18.0).sum::<f32>();
+        let mut y = r.at.y - self.ui.scroll("all keys", r, high);
+        self.ui.only_in(r);
+        let inside = r.has(self.ui.mouse);
+        for everywhere in [true, false] {
+            self.ui.strong(if everywhere { "Everywhere" } else { "Scene" }, r.at.x, y + 9.0, SMALL, LEMON, Align::Left);
+            y += 20.0;
+            for (what, _, _, name, _) in ALL_KEYS.into_iter().filter(|k| k.4 == everywhere) {
+                self.ui.text(name, r.at.x, y + 10.0, SMALL, TEXT, Align::Left);
+                let key = Rect::new(r.end().x - 104.0, y, 92.0, 20.0);
+                let asks = self.asking_key == Some(what);
+                let word = if asks { "Press a key".into() } else { self.desk.keys.word(what).to_string() };
+                if let Some(other) = self.desk.keys.same(what) {
+                    let other = self.ui.fit(&format!("Also: {other}"), TINY, 150.0);
+                    self.ui.text(&other, key.at.x - 8.0, y + 10.0, TINY, WARN, Align::Right);
+                } else if self.desk.keys.is_own(what) && !asks {
+                    let back = Rect::new(key.at.x - 24.0, y, 20.0, 20.0);
+                    if self.ui.sign_button(back, Some(Sign::Undo), "", Style::Ghost) && inside {
+                        self.desk.keys.set(what, None);
+                    }
+                }
+                if self.ui.button(key, &word, if asks { Style::On } else { Style::Plain }) && inside {
+                    self.asking_key = (!asks).then_some(what);
+                    self.no_key.clear();
+                }
+                y += 23.0;
+            }
+            y += 10.0;
+        }
+        for (part, keys) in KEYS {
+            self.ui.strong(part, r.at.x, y + 9.0, SMALL, LEMON, Align::Left);
+            y += 20.0;
+            for (key, what) in keys {
+                self.ui.text(what, r.at.x, y + 9.0, SMALL, TEXT, Align::Left);
+                self.ui.text(key, r.end().x - 12.0, y + 9.0, SMALL, DIM, Align::Right);
+                y += 18.0;
+            }
+            y += 10.0;
+        }
+        self.ui.free();
+    }
+
     /// One out of a few numbers.
     fn number_choice(&mut self, r: Rect, all: &[u32], now: u32, word: impl Fn(u32) -> String) -> Option<u32> {
         let words: Vec<String> = all.iter().map(|n| word(*n)).collect();
@@ -141,6 +211,7 @@ impl Editor {
         for (i, (which, sign, name)) in TABS.into_iter().enumerate() {
             let r = Rect::new(left.at.x + 6.0, left.at.y + 36.0 + i as f32 * 25.0, LEFT - 12.0, 22.0);
             if self.ui.row(r, Some(sign), name, tab == which) {
+                (self.asking_key, self.no_key) = (None, String::new());
                 self.settings = Some(which);
             }
         }
@@ -193,23 +264,7 @@ impl Editor {
                     self.ui.code(rest, x, y, line, TEXT);
                 }
             }
-            Tab::Keys => {
-                let high = KEYS.iter().map(|k| 30.0 + k.1.len() as f32 * 18.0).sum::<f32>();
-                let down = self.ui.scroll("all keys", r, high);
-                self.ui.only_in(r);
-                y -= down;
-                for (part, keys) in KEYS {
-                    self.ui.strong(part, r.at.x, y + 9.0, SMALL, LEMON, Align::Left);
-                    y += 20.0;
-                    for (key, what) in keys {
-                        self.ui.text(key, r.at.x, y + 9.0, SMALL, TEXT, Align::Left);
-                        self.ui.text(what, r.at.x + 124.0, y + 9.0, SMALL, DIM, Align::Left);
-                        y += 18.0;
-                    }
-                    y += 10.0;
-                }
-                self.ui.free();
-            }
+            Tab::Keys => self.keys_settings(r),
             Tab::About => {
                 let first = self.ui.width("Bolt", 17.0) * 1.07;
                 self.ui.strong("Bolt", r.at.x, y + 12.0, 17.0, LEMON, Align::Left);

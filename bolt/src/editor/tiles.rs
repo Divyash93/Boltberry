@@ -383,8 +383,8 @@ impl Editor {
                 && let Some(tool) = TOOLS.iter().find(|t| Some(t.2) == press.letter)
             {
                 self.painter.tool = tool.0;
-            } else if !self.ui.held.ctrl && matches!(press.letter, Some('t' | 'g')) {
-                self.tool_key(press.letter);
+            } else if let Some(what @ (Does::Paint | Does::Grid | Does::Snap)) = self.desk.keys.of(&press, self.ui.held) {
+                self.tool_key(what);
             }
         }
     }

@@ -31,12 +31,13 @@ pub struct Desk {
     pub last: bool,
     /// Where games are kept, if it is not the usual place.
     pub games: Option<PathBuf>,
+    pub keys: Shortcuts,
 }
 
 impl Default for Desk {
     fn default() -> Self {
         Self { side: 150.0, wide: 236.0, low: 124.0, tab: Some(Tab::Files), folds: HashMap::new(),
-            size: 100, letters: 12, lines: true, rulers: true, snap: 0, last: false, games: None }
+            size: 100, letters: 12, lines: true, rulers: true, snap: 0, last: false, games: None, keys: Shortcuts::default() }
     }
 }
 
@@ -61,6 +62,7 @@ impl Desk {
                 "grid" => desk.lines = rest != "off",
                 "rulers" => desk.rulers = rest != "off",
                 "start" => desk.last = rest == "last game",
+                "key" => desk.keys.read(rest),
                 "games" => desk.games = Some(rest.into()),
                 _ => {}
             }
@@ -77,7 +79,7 @@ impl Desk {
         text += &format!("size {}\nletters {}\nsnap {}\n", self.size, self.letters, self.snap);
         text += &format!("grid {}\nrulers {}\nstart {}\n", on(self.lines), on(self.rulers), if self.last { "last game" } else { "home page" });
         text += &self.games.as_ref().map_or(String::new(), |g| format!("games {}\n", g.display()));
-        text + &folds.concat()
+        text + &self.keys.text() + &folds.concat()
     }
 
     fn file() -> Option<PathBuf> {

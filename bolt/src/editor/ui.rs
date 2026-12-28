@@ -440,12 +440,7 @@ impl Ui {
             // A third click starts from the beginning.
             self.last_press = (if self.double { -9.0 } else { self.time }, p);
         }
-        let key = |a, b| engine.key(a) || engine.key(b);
-        self.held = Held {
-            ctrl: key(Key::ControlLeft, Key::ControlRight),
-            shift: key(Key::ShiftLeft, Key::ShiftRight),
-            alt: key(Key::AltLeft, Key::AltRight),
-        };
+        self.held = super::held_now(engine);
         self.presses = engine.presses().to_vec();
         self.shapes.clear();
         self.on_top = false;

@@ -625,20 +625,18 @@ impl Editor {
         if self.painter.on {
             return self.painter_keys();
         }
-        let plain = !self.ui.held.ctrl && !self.ui.held.alt;
-        let ctrl = self.ui.held.ctrl && !self.ui.held.alt;
         let mut step = Vec2::ZERO;
         for press in std::mem::take(&mut self.ui.presses) {
             let far = if self.ui.held.shift { 10.0 } else { 1.0 };
-            match (press.key, press.letter) {
-                (_, Some('a')) if ctrl => self.choose_all(),
-                (_, Some('d')) if ctrl => self.copy_selected(engine),
+            match (press.key, self.desk.keys.of(&press, self.ui.held)) {
+                (_, Some(Does::All)) => self.choose_all(),
+                (_, Some(Does::Copy)) => self.copy_selected(engine),
                 (Some(Key::Delete | Key::Backspace), _) => self.remove_selected(engine),
                 (Some(Key::ArrowLeft), _) => step.x -= far,
                 (Some(Key::ArrowRight), _) => step.x += far,
                 (Some(Key::ArrowUp), _) => step.y += far,
                 (Some(Key::ArrowDown), _) => step.y -= far,
-                (_, letter) if plain => drop(self.tool_key(letter.map(|l| l.to_ascii_lowercase()))),
+                (_, Some(what)) => self.tool_key(what),
                 _ => {}
             }
         }

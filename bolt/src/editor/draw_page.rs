@@ -629,8 +629,9 @@ impl Editor {
                 continue;
             }
             let far = if shift { 8 } else { 1 };
+            let does = self.desk.keys.of(&press, self.ui.held);
             match (press.key, press.letter) {
-                (_, Some('a')) if ctrl => {
+                _ if does == Some(Does::All) => {
                     self.draw.let_go();
                     (self.draw.tool, self.draw.chosen) = (Tool::Choose, Some(self.draw.canvas.all()));
                 }
@@ -640,7 +641,7 @@ impl Editor {
                     self.empty_part();
                 }
                 (_, Some('v')) if ctrl => self.paste_part(),
-                (_, Some('d')) if ctrl => self.copy_frame(engine),
+                _ if does == Some(Does::Copy) => self.copy_frame(engine),
                 (Some(Key::Delete | Key::Backspace), _) => {
                     if self.draw.time.active { self.remove_block() } else { self.empty_part() }
                 }

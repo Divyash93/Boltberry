@@ -14,12 +14,12 @@ pub enum Tool {
     Slant,
 }
 
-const TOOLS: [(Tool, Sign, char, &str); 5] = [
-    (Tool::Choose, Sign::Pointer, 'q', "Choose (Q): click a berry or drag a box. Berries can be dragged too"),
-    (Tool::Move, Sign::Move, 'w', "Move (W): drag the red arrow to move sideways, the green one to move up and down"),
-    (Tool::Turn, Sign::Turn, 'e', "Turn (E): drag the ring. Shift turns in steps of 15 degrees. Drag the dot in the middle to turn around another point"),
-    (Tool::Size, Sign::Size, 'r', "Scale (R): drag a corner for both sides, red for wider, green for higher. Shift goes in steps"),
-    (Tool::Slant, Sign::Slant, 'y', "Shear (Y): drag the red arrows over or under it, so it leans. Shift goes in steps of 15 degrees"),
+const TOOLS: [(Tool, Sign, Does, &str); 5] = [
+    (Tool::Choose, Sign::Pointer, Does::Choose, "Choose (Q): click a berry or drag a box. Berries can be dragged too"),
+    (Tool::Move, Sign::Move, Does::Move, "Move (W): drag the red arrow to move sideways, the green one to move up and down"),
+    (Tool::Turn, Sign::Turn, Does::Turn, "Turn (E): drag the ring. Shift turns in steps of 15 degrees. Drag the dot in the middle to turn around another point"),
+    (Tool::Size, Sign::Size, Does::Size, "Scale (R): drag a corner for both sides, red for wider, green for higher. Shift goes in steps"),
+    (Tool::Slant, Sign::Slant, Does::Slant, "Shear (Y): drag the red arrows over or under it, so it leans. Shift goes in steps of 15 degrees"),
 ];
 
 /// How long the arrows are, and from how far away the mouse finds a handle. In points.
@@ -185,20 +185,18 @@ impl Editor {
         self.message = if self.snap() > 0.0 { format!("Berries line up in steps of {}", self.snap()) } else { "Berries go anywhere, without steps".into() };
     }
 
-    /// The keys of the tools. True if it was one of them.
-    pub(super) fn tool_key(&mut self, letter: Option<char>) -> bool {
-        if let Some(tool) = TOOLS.iter().find(|t| Some(t.2) == letter) {
-            self.choose_tool_of_scene(tool.0);
-            return true;
+    /// The keys of the scene.
+    pub(super) fn tool_key(&mut self, what: Does) {
+        if let Some(tool) = TOOLS.iter().find(|t| t.2 == what) {
+            return self.choose_tool_of_scene(tool.0);
         }
-        match letter {
-            Some('t') => self.show_painter(!self.painter.on),
-            Some('g') if self.ui.held.shift => self.next_snap(),
-            Some('g') => self.toggle_grid(),
-            Some('f') => self.look_at_chosen(),
-            _ => return false,
+        match what {
+            Does::Paint => self.show_painter(!self.painter.on),
+            Does::Snap => self.next_snap(),
+            Does::Grid => self.toggle_grid(),
+            Does::Look => self.look_at_chosen(),
+            _ => {}
         }
-        true
     }
 
     /// Moves the view to what is chosen, and close enough to see it well.
