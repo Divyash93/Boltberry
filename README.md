@@ -157,11 +157,17 @@ Or open one game right away:
 
     cargo run --release -p bolt -- games/catch edit
 
-The first page is the home page. On the left are New game, Open folder and the folder with your games.
+The first page is the home page. On the left are New game, Open folder, Import project
+and the folder with your games.
 In the middle you choose how to begin: an empty game, or a small game that works already and that you
 can change. Below are your recent projects with a picture of each game. The search field finds one by
 its name. You can also drop a game's folder into the window. The × on a project only takes it off the
 list. It never deletes the game.
+
+**Open folder** works on a game where it is. **Import project** copies a game into your games folder, from
+a .zip file or from another folder, and the one it comes from stays as it is. You can also drop a .zip into
+the window. It never writes over a game that you have: a second one gets a 2 behind its name. Programs in a
+.zip are left out. Projects of other engines can not be opened, but their pictures and sounds can.
 
 You never have to leave the window. The pages are always at the top left, and Play is in the middle:
 

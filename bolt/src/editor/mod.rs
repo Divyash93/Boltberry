@@ -18,6 +18,7 @@ mod export;
 mod held;
 mod finder;
 mod home;
+mod import;
 mod list;
 mod lists_part;
 mod machine;
@@ -38,6 +39,7 @@ mod ui;
 mod why_part;
 
 use crate::files::{Files, Loaded};
+use crate::pack;
 use crate::play::{LOOK_AGAIN, Play};
 use book::Book;
 use boltberry::*;
@@ -676,6 +678,9 @@ impl Editor {
     /// Takes files that were dropped into the window into the game.
     fn take_file(&mut self, engine: &mut Engine, from: &Path) {
         if self.page == Page::Home {
+            if import::is_zip(from) {
+                return self.home.import(from.to_path_buf(), &self.base);
+            }
             // A folder, or a script of the game.
             let place = if from.is_dir() { Some(from) } else { from.parent().filter(|_| home::is_script(from)) };
             if let Some(place) = place.map(Path::to_path_buf) {

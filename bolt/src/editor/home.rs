@@ -86,13 +86,23 @@ struct Cover {
 
 type Painted = (PathBuf, Option<SystemTime>, Option<Picture>);
 
+/// What happens with the folder or file that is chosen in a window.
+#[derive(Clone, Copy)]
+enum Chosen {
+    Open,
+    Import,
+}
+
 #[derive(Default)]
 pub struct Home {
     projects: Vec<Project>,
     covers: HashMap<PathBuf, Cover>,
     painting: Option<Receiver<Painted>>,
     /// The window for choosing a folder is open.
-    choosing: Option<Receiver<Option<PathBuf>>>,
+    choosing: Option<(Receiver<Option<PathBuf>>, Chosen)>,
+    /// The two ways to import are shown.
+    ways: bool,
+    importing: Option<import::Importing>,
     search: String,
     starter: usize,
 }
@@ -124,6 +134,36 @@ impl Home {
                 }
             }
         });
+    }
+
+    /// Opens the window of the system for a folder, or for a .zip file.
+    fn choose(&mut self, base: &Path, title: &'static str, zip: bool, then: Chosen) {
+        if self.choosing.is_some() || self.importing.is_some() {
+            return;
+        }
+        let (give, take) = channel();
+        // Other projects are hardly ever where the own ones are, so Windows shows the last place then.
+        let from = matches!(then, Chosen::Open).then(|| whole(base));
+        self.choosing = Some((take, then));
+        // On the side, so the editor goes on while the window is open.
+        std::thread::spawn(move || {
+            let mut window = rfd::FileDialog::new().set_title(title);
+            if let Some(from) = from {
+                window = window.set_directory(from);
+            }
+            let _ = give.send(if zip { window.add_filter("Zip file", &["zip"]).pick_file() } else { window.pick_folder() });
+        });
+    }
+
+    /// Shows the two ways to import.
+    pub fn show_ways(&mut self) {
+        self.ways = true;
+    }
+
+    pub fn import(&mut self, from: PathBuf, base: &Path) {
+        if self.importing.is_none() {
+            self.importing = Some(import::Importing::start(from, base.into()));
+        }
     }
 
     /// Gives covers that are ready to the graphics card.
@@ -369,11 +409,41 @@ impl Editor {
         let y = self.new_game_area(x, 24.0, wide);
         self.projects_area(x, y, wide);
         // A folder was chosen, or the window for it was closed.
-        if let Some(chosen) = self.home.choosing.as_ref().and_then(|c| c.try_recv().ok()) {
+        if let Some((chosen, then)) = self.home.choosing.as_ref().and_then(|c| Some((c.0.try_recv().ok()?, c.1))) {
             self.home.choosing = None;
-            if let Some(place) = chosen {
-                self.later(move |e, g| e.open(g, place));
+            match (chosen, then) {
+                (Some(place), Chosen::Open) => self.later(move |e, g| e.open(g, place)),
+                (Some(place), Chosen::Import) => self.home.import(place, &self.base),
+                (None, _) => {}
             }
+        }
+        if let Some(importing) = &self.home.importing {
+            self.message = format!("Importing {}...", importing.name);
+            if let Some(done) = importing.ready() {
+                self.home.importing = None;
+                self.home.ways = false;
+                self.later(move |e, g| e.imported(g, done));
+            }
+        }
+    }
+
+    /// Shows what was imported: one project is opened, more of them are in the list now.
+    fn imported(&mut self, engine: &mut Engine, done: Result<Vec<PathBuf>, String>) {
+        match done {
+            Ok(places) => {
+                if let [place] = &places[..] {
+                    let name = place.file_name().unwrap_or_default().display();
+                    let message = format!("{name} is a copy in your games folder now. The project it comes from stays as it is");
+                    self.open(engine, place.clone());
+                    if self.message.is_empty() {
+                        self.message = message;
+                    }
+                } else {
+                    self.home.find(&self.base);
+                    self.message = format!("{} games are in your games folder now", places.len());
+                }
+            }
+            Err(e) => self.message = e,
         }
     }
 
@@ -389,17 +459,35 @@ impl Editor {
             let name = self.new_game.clone();
             self.ui.enter_field("new game", &name);
         }
-        if self.ui.sign_button(row(1.0), Some(Sign::Folder), "Open folder", Style::Plain) && self.home.choosing.is_none() {
-            let (give, take) = channel();
-            let from = whole(&self.base);
-            self.home.choosing = Some(take);
-            // On the side, so the editor goes on while the window is open.
-            std::thread::spawn(move || {
-                let window = rfd::FileDialog::new().set_title("Open a Boltberry game").set_directory(from);
-                let _ = give.send(window.pick_folder());
-            });
+        if self.ui.sign_button(row(1.0), Some(Sign::Folder), "Open folder", Style::Plain) {
+            self.home.choose(&self.base, "Open a Boltberry game", false, Chosen::Open);
         }
-        let top = 124.0;
+        if self.ui.over(row(1.0)) {
+            self.hint = "Works on a game where it is now".into();
+        }
+        let ways = self.home.ways;
+        if self.ui.sign_button(row(2.0), Some(Sign::Import), "Import project", if ways { Style::On } else { Style::Plain }) {
+            self.home.ways = !ways;
+        }
+        if self.ui.over(row(2.0)) {
+            self.hint = "Copies a game from somewhere else into your games folder".into();
+        }
+        let mut top = 152.0;
+        if ways {
+            for (sign, text, title, help, zip) in [
+                (Sign::File, "From a .zip file", "Import a Boltberry game from a .zip file", "For games that you downloaded or got from a friend", true),
+                (Sign::Folder, "From a folder", "Import the folder of a Boltberry game", "Copies the folder. The one it comes from stays as it is", false),
+            ] {
+                let r = Rect::new(20.0, top - 14.0, MENU - 33.0, 22.0);
+                if self.ui.over(r) {
+                    self.hint = help.into();
+                }
+                if self.ui.row(r, Some(sign), text, false) {
+                    self.home.choose(&self.base, title, zip, Chosen::Import);
+                }
+                top += 23.0;
+            }
+        }
         self.ui.row(Rect::new(8.0, top, MENU - 17.0, 22.0), Some(Sign::Home), "Home", true);
         if self.ui.row(Rect::new(8.0, top + 25.0, MENU - 17.0, 22.0), Some(Sign::Folder), "Games folder", false) {
             show_folder(&self.base);
@@ -410,7 +498,7 @@ impl Editor {
             self.message = e;
         }
         let end = size.y - 28.0;
-        self.ui.lines("You can also drop the folder of a game into this window.", 16.0, end - 26.0, TINY, MENU - 32.0, FAINT);
+        self.ui.lines("You can also drop the folder or the .zip of a game into this window.", 16.0, end - 26.0, TINY, MENU - 32.0, FAINT);
     }
 
     /// The starters and the name of a new game. Gives back where the rest begins.

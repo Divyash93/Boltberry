@@ -81,6 +81,8 @@ pub enum Sign {
     Front,
     /// The sides of the window.
     Sides,
+    /// An arrow into a box.
+    Import,
 }
 
 /// All of them, in the same order.
@@ -94,7 +96,7 @@ pub const ALL: &[Sign] = {
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
         Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Machine, Hidden,
-        Pointer, Move, Size, Front, Sides,
+        Pointer, Move, Size, Front, Sides, Import,
     ]
 };
 pub const COUNT: usize = ALL.len();
@@ -355,6 +357,11 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
         Sign::Front => vec![
             Full(&[(1.5, 1.5), (8.0, 1.5), (8.0, 8.0), (1.5, 8.0)]),
             Line(&[(10.0, 5.0), (11.5, 5.0), (11.5, 11.5), (5.0, 11.5), (5.0, 10.0)]),
+        ],
+        Sign::Import => vec![
+            Line(&[(1.5, 7.5), (1.5, 11.5), (11.5, 11.5), (11.5, 7.5)]),
+            Line(&[(6.5, 1.5), (6.5, 8.5)]),
+            Line(&[(3.5, 5.5), (6.5, 8.5), (9.5, 5.5)]),
         ],
         Sign::Sides => vec![FRAME, Line(&[(4.8, 1.5), (4.8, 11.5)]), Line(&[(8.2, 1.5), (8.2, 11.5)])],
         Sign::Back => vec![Line(&[(5.5, 2.5), (1.5, 6.5), (5.5, 10.5)]), Line(&[(1.5, 6.5), (11.5, 6.5)])],

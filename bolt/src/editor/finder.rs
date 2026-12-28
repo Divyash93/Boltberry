@@ -341,6 +341,10 @@ impl Editor {
             })),
             (Sign::Sides, "Hide or show the sides", "Tab", "panels full", Box::new(|e, _| e.alone = !e.alone)),
             (Sign::Folder, "Open folder", "Command", "files explorer", Box::new(|e, _| e.open_folder())),
+            (Sign::Import, "Import project", "Command", "zip folder game copy bring in", Box::new(|e, g| {
+                e.go_home(g);
+                e.home.show_ways();
+            })),
             (Sign::Home, "All games", "Command", "home projects close", Box::new(|e, g| e.go_home(g))),
         ] {
             add(sign, name, key, words, act);
