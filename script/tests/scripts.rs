@@ -231,6 +231,11 @@ fn mistakes_are_explained() {
         (format!("{a}    play music"), 4, "Which song?"),
         (format!("{a}    stop music now"), 4, "found \"now\""),
         ("game\n  pixels big".into(), 2, "pixels sharp"),
+        ("game\n  window huge".into(), 2, "window full"),
+        ("game\n  pointer away".into(), 2, "pointer off"),
+        ("game\n  icon logo".into(), 2, "icon \"icon.png\""),
+        ("game\n  version 1".into(), 2, "version \"1.0\""),
+        ("game\n  author Me".into(), 2, "author \"My name\""),
         ("berry A\n  text hello".into(), 2, "Write text like this"),
         ("berry A\n  text \"a\"\n  align top".into(), 3, "align left"),
         ("berry A\n  align left".into(), 1, "only for berries with text"),
@@ -510,4 +515,20 @@ fn mistakes_with_shapes_ties_and_rays_are_explained() {
 
 fn ok(script: &str) {
     Program::new(&[script]).unwrap_or_else(|e| panic!("{} (line {})", e.message, e.at.line));
+}
+
+#[test]
+fn a_game_says_how_its_window_and_its_file_are() {
+    let game = |lines: &str| Program::new(&[format!("game\n{lines}")]).unwrap().game;
+    let usual = game("  title \"A\"\n");
+    assert_eq!((usual.window, usual.no_pointer, usual.icon, usual.version.as_str()), (boltberry_script::Window::Normal, false, None, ""));
+    for (word, window) in boltberry_script::WINDOWS {
+        assert_eq!(game(&format!("  window {word}\n")).window, window);
+    }
+    let all = game("  pointer off\n  icon \"a/logo.png\"\n  version \"1.2\"\n  author \"Ada\"\n");
+    assert!(all.no_pointer && all.icon.is_some_and(|i| i.1 == "a/logo.png" && i.0.line == 3));
+    assert_eq!((all.version.as_str(), all.author.as_str()), ("1.2", "Ada"));
+    // They can still be the names of values.
+    let program = Program::new(&["game\n  window = 3\n  version = 2\n  start\n    version = window\n".to_string()]).unwrap();
+    assert_eq!(program.shared.len(), 2);
 }

@@ -42,6 +42,8 @@ Without Git, open <a href="https://github.com/Divyash93/Boltberry">the GitHub pa
 <p>Under New game you choose how to begin. Empty has nothing in it. Player, Jump and run, Space shooter, Pop the
 balls and Toy box are small games that work already, and you can change everything in them. Give it a name and
 press Create.</p>
+<p><strong>Open folder</strong> works on a game where it is. <strong>Import project</strong> copies a game into your games folder,
+from a .zip file or another folder. The one it comes from stays as it is. You can also drop a .zip into the window.</p>
 <p>Your recent projects are below. The × only takes a project off this list. It never deletes the game.</p>
 
 <h2 id="your-first-game">Your first game</h2>
@@ -112,7 +114,7 @@ press Create.</p>
 <h2 id="the-editor-window">The editor window</h2>
 <figure><a href="pics/editor.webp"><img src="pics/editor.webp" width="1600" height="841" alt="The editor with the game Catch" loading=lazy></a></figure>
 <ul>
-<li><strong>Left:</strong> Game settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
+<li><strong>Left:</strong> Project settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
 <li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
 <li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
@@ -121,19 +123,28 @@ press Create.</p>
 <figure><a href="pics/script.webp"><img src="pics/script.webp" width="1600" height="841" alt="The Script page with colored words and ready lines on the right" loading=lazy></a><figcaption>The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.</figcaption></figure>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
+<h3>Two kinds of settings</h3>
+<p><strong>Project settings</strong>, at the top of the left side, belong to one game: title, size, camera, keys, screen effects, music, and how
+the finished game looks in Windows. <strong>Settings</strong>, the gear at the top right, belong to the editor and count for every game: how big
+everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and a list of all keys.</p>
+<figure><a href="pics/settings.webp"><img src="pics/settings.webp" width="1600" height="841" alt="The settings of the editor" loading=lazy></a></figure>
+<p>The grid button at the top left of the scene, or <kbd>G</kbd>, hides the thin lines. Only the two lines through the middle stay. The magnet next to it
+makes berries line up in steps.</p>
+<p class="note">Import project, both kinds of new settings and the grid button are newer than version 0.2.0, the download. Until the next version, build Boltberry yourself to get them.</p>
+
 <h2 id="bring-in-pictures-and-music">Bring in pictures and music</h2>
 <ul>
 <li>Drop a .png file into the window: it becomes a new berry.</li>
-<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Game settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
+<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Project settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
 <li>Put a video in the game's folder and write <code>video "intro.mp4"</code> in a berry.</li>
 <li>No picture yet? Press <strong>Draw</strong> and make one.</li>
 </ul>
 
 <h2 id="shortcuts">Shortcuts</h2>
 <div class="scroll"><table class="cmd"><thead><tr><th>Do this</th><th>And this happens</th></tr></thead><tbody>
-<tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the grid (G)</td></tr>
+<tr><td>Drag a berry</td><td>Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G)</td></tr>
 <tr><td>Q, W, E, R</td><td>Choose, move, turn, size</td></tr>
-<tr><td>T, G, F</td><td>Paint tiles, the grid, look at the chosen berry</td></tr>
+<tr><td>T, G, F</td><td>Paint tiles, show or hide the grid, look at the chosen berry</td></tr>
 <tr><td>Ctrl+K</td><td>Search everything</td></tr>
 <tr><td>Tab</td><td>Hide both sides, or show them</td></tr>
 <tr><td>Right click</td><td>A menu for this berry or place</td></tr>
@@ -159,8 +170,9 @@ press Create.</p>
 </ul>
 
 <h2 id="give-your-game-to-friends">Give your game to friends</h2>
-<p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
-Windows and nothing else. A picture called <code>icon.png</code> in the game's folder becomes its icon.</p>
+<p>In Project settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
+Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
+and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 </main></div>

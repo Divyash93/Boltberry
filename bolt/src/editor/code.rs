@@ -46,7 +46,7 @@ impl Word {
 const KNOWN: &[&str] = &[
     "game", "berry", "let", "if", "else", "repeat", "make", "remove", "all", "show", "play", "stop", "music", "me", "other",
     "and", "or", "not", "key", "pressed", "every", "frame", "seconds", "start", "touch", "true", "false", "dt", "time",
-    "width", "height", "at", "volume", "pitch", "title", "size", "background", "pixels", "picture", "bones", "skin", "video", "animate", "once", "chase", "frames", "text",
+    "width", "height", "at", "volume", "pitch", "title", "window", "pointer", "icon", "version", "author", "size", "background", "pixels", "picture", "bones", "skin", "video", "animate", "once", "chase", "frames", "text",
     "align", "color", "layer", "reach", "random", "min", "max", "clamp", "distance", "count", "abs", "sign", "sqrt",
     "floor", "ceil", "round", "sin", "cos", "solid", "platform", "physics", "fixed", "box", "capsule", "bounce",
     "friction", "weight", "gravity", "camera", "parallax", "endless", "clear", "ahead", "offset", "fit", "screens", "room", "world", "save", "level", "go", "to", "next", "restart", "mouse",

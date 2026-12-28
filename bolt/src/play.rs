@@ -11,7 +11,7 @@ use crate::editor::cursor::{Board, Clipboard};
 use crate::world::widgets::disc;
 use crate::world::{Pictures, Sheet, Typed, World};
 use boltberry::*;
-use boltberry_script::{Happens, KEYS, KindInfo, Program};
+use boltberry_script::{Happens, KEYS, KindInfo, Program, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -42,7 +42,7 @@ pub struct Version {
 
 impl From<Loaded> for Version {
     fn from(l: Loaded) -> Self {
-        let Loaded { program, paths, clips, songs, pictures, rigs, films, shaders, fonts } = l;
+        let Loaded { program, paths, clips, songs, pictures, rigs, films, shaders, fonts, icon: _ } = l;
         Self { program: program.into(), paths, clips, songs, pictures, rigs, films, shaders, fonts }
     }
 }
@@ -52,6 +52,21 @@ impl From<Loaded> for Version {
 pub fn version(program: Rc<Program>) -> Rc<Version> {
     let (clips, songs, pictures, rigs, films, shaders, fonts) = Default::default();
     Rc::new(Version { program, paths: Vec::new(), clips, songs, pictures, rigs, films, shaders, fonts })
+}
+
+/// The window that a game wants.
+pub fn window_of(loaded: &Loaded) -> Config {
+    let game = &loaded.program.game;
+    Config {
+        title: game.title.clone(),
+        width: game.size[0] as u32,
+        height: game.size[1] as u32,
+        maximized: game.window == Window::Big,
+        full: game.window == Window::Full,
+        fixed: game.window == Window::Fixed,
+        icon: loaded.icon.as_ref().map(|i| crate::editor::smaller(&i.picture)),
+        ..Config::default()
+    }
 }
 
 pub struct Play {
@@ -423,6 +438,11 @@ fn hero(program: &Program) -> Option<String> {
 /// Going back in time.
 impl Play {
     /// True while the game is held and its time can be moved.
+    /// The game does not want to see the mouse. While its time stands still, the mouse is needed.
+    pub fn hides_pointer(&self) -> bool {
+        !self.monitor.held && self.world.as_ref().is_some_and(|w| w.program().game.no_pointer)
+    }
+
     pub fn holds(&self) -> bool {
         self.monitor.held && self.tape.is_some()
     }
@@ -782,6 +802,10 @@ impl Game for Play {
     }
 
     fn update(&mut self, engine: &mut Engine, dt: f32) {
+        if engine.key_pressed(Key::F11) {
+            engine.set_full(!engine.is_full());
+        }
+        engine.show_pointer(!self.hides_pointer());
         if let Some(problem) = self.frame(engine, dt) {
             match &self.finished {
                 Some((_, place)) => *place.lock().unwrap() = Some(problem),

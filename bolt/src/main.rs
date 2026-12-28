@@ -121,14 +121,7 @@ fn main() {
             report(program, &files);
             return Ok(());
         }
-        let game = &program.game;
-        let config = Config {
-            title: game.title.clone(),
-            width: game.size[0] as u32,
-            height: game.size[1] as u32,
-            ..Default::default()
-        };
-        run(config, Play::new(place.clone(), files, loaded, album))
+        run(play::window_of(&loaded), Play::new(place.clone(), files, loaded, album))
     });
     if let Err(e) = done {
         println!("\n{e}\n");

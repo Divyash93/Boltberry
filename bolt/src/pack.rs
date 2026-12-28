@@ -6,9 +6,10 @@
 //! Behind the program comes: all files, how long that is, a number that proves that nothing was
 //! changed, and [`MARK`].
 
-use crate::files::{Album, Files};
+use crate::files::{Album, Files, ICON};
 use crate::play::Play;
-use boltberry::{Config, Picture, run};
+use boltberry::{Picture, run};
+use boltberry_script::GameInfo;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -105,7 +106,7 @@ impl Pack {
     }
 
     /// Everything that the scripts in this place use. A game with a mistake is not packed.
-    pub fn collect(place: &Path) -> Result<(Self, String), String> {
+    pub fn collect(place: &Path) -> Result<(Self, GameInfo), String> {
         let mut files = Files::read(place)?;
         let program = files.load(&mut Album::default()).map_err(|e| files.explain(&e))?.program;
         let folder = Files::folder(place);
@@ -122,7 +123,7 @@ impl Pack {
         for (path, text) in files.paths.iter().zip(files.texts) {
             pack.scripts.insert(path.strip_prefix(folder).unwrap_or(path).into(), text);
         }
-        Ok((pack, program.game.title.clone()))
+        Ok((pack, program.game))
     }
 }
 
@@ -158,8 +159,8 @@ fn window_place(program: &[u8]) -> Option<usize> {
 /// Makes one .exe out of a game. Without `to` it is put into the game's folder. Gives back where
 /// it is.
 pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
-    let (pack, title) = Pack::collect(place)?;
-    let mut to = to.unwrap_or_else(|| Files::folder(place).join(safe_name(&title) + ".exe"));
+    let (pack, game) = Pack::collect(place)?;
+    let mut to = to.unwrap_or_else(|| Files::folder(place).join(safe_name(&game.title) + ".exe"));
     if to.extension().is_none_or(|e| !e.eq_ignore_ascii_case("exe")) {
         to.as_mut_os_string().push(".exe");
     }
@@ -170,11 +171,13 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     if own.ends_with(EDITOR) {
         own.truncate(own.len() - EDITOR.len());
     }
-    let icon = std::fs::read(Files::folder(place).join("icon.png")).ok();
-    let icon = icon.map(|bytes| Picture::from_png(&bytes).map_err(|e| format!("I can not use icon.png: {e}"))).transpose()?;
+    let icon = game.icon.as_ref().map_or(ICON, |i| &i.1);
+    let bytes = std::fs::read(Files::folder(place).join(icon)).ok();
+    let icon = bytes.map(|bytes| Picture::from_file(&bytes).map_err(|e| format!("I can not use {icon}: {e}"))).transpose()?;
+    let about = About { title: &game.title, version: &game.version, author: &game.author };
     // First into another file, so a finished game is never half written.
     let new = to.with_extension("exe.new");
-    let done = write_game(own, &pack, icon.as_ref(), &new).and_then(|_| {
+    let done = write_game(own, &pack, icon.as_ref(), &about, &new).and_then(|_| {
         std::fs::rename(&new, &to).map_err(|e| format!("I can not write {}. Is the game still running? ({e})", to.display()))
     });
     if done.is_err() {
@@ -183,24 +186,21 @@ pub fn export(place: &Path, to: Option<PathBuf>) -> Result<PathBuf, String> {
     done.map(|_| to)
 }
 
-fn write_game(program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, to: &Path) -> Result<(), String> {
-    let mut program = with_window(program, icon, to)?;
+fn write_game(program: Vec<u8>, pack: &Pack, icon: Option<&Picture>, about: &About, to: &Path) -> Result<(), String> {
+    let mut program = with_window(program, icon, about, to)?;
     program.extend(pack.bytes());
     std::fs::write(to, program).map_err(|e| format!("I can not write {}: {e}", to.display()))
 }
 
-/// The same program without a black window, and with this icon. Uses the file `to` on the way.
-fn with_window(mut program: Vec<u8>, icon: Option<&Picture>, to: &Path) -> Result<Vec<u8>, String> {
+/// The same program without a black window, and with this icon and these words in its properties. Uses the file `to` on the way.
+fn with_window(mut program: Vec<u8>, icon: Option<&Picture>, about: &About, to: &Path) -> Result<Vec<u8>, String> {
     let wrong = |e: std::io::Error| format!("I can not write {}: {e}", to.display());
     let window = window_place(&program).ok_or("This is not a Windows program")?;
     program[window] = WINDOW;
-    if let Some(icon) = icon {
-        // Windows puts it in, and it only works with files.
-        std::fs::write(to, &program).map_err(wrong)?;
-        icon::put_into(to, icon).map_err(wrong)?;
-        program = std::fs::read(to).map_err(wrong)?;
-    }
-    Ok(program)
+    // Windows puts them in, and it only works with files.
+    std::fs::write(to, &program).map_err(wrong)?;
+    icon::put_into(to, icon, about).map_err(wrong)?;
+    std::fs::read(to).map_err(wrong)
 }
 
 /// The licence texts of everything in this program. They must be in every copy of it, so they are
@@ -221,7 +221,8 @@ pub fn release(to: &Path, icon: &Path) -> Result<(), String> {
     let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("I can not read myself: {e}"))?;
     let icon = std::fs::read(icon).map_err(|e| format!("I can not read {}: {e}", icon.display()))?;
     let icon = Picture::from_png(&icon).map_err(|e| e.to_string())?;
-    let mut program = with_window(own, Some(&icon), to)?;
+    let about = About { title: "Boltberry", version: env!("CARGO_PKG_VERSION"), author: "" };
+    let mut program = with_window(own, Some(&icon), &about, to)?;
     program.extend(EDITOR);
     std::fs::write(to, program).map_err(|e| format!("I can not write {}: {e}", to.display()))
 }
@@ -269,7 +270,7 @@ fn play(pack: Pack) -> Result<(), String> {
     let mut album = Album::packed(pack.media);
     let loaded = files.load(&mut album).map_err(|e| files.explain(&e))?;
     let game = loaded.program.game.clone();
-    let config = Config { title: game.title.clone(), width: game.size[0] as u32, height: game.size[1] as u32, ..Default::default() };
+    let config = crate::play::window_of(&loaded);
     let problem = Arc::new(Mutex::new(None));
     let mut play = Play::new(PathBuf::new(), files, loaded, album);
     play.finished = Some((keep_file(&game.title), problem.clone()));
@@ -278,7 +279,48 @@ fn play(pack: Pack) -> Result<(), String> {
     problem.map_or(Ok(()), Err)
 }
 
-/// The picture that Windows shows for a program.
+/// What Windows shows in the properties of a program.
+struct About<'a> {
+    title: &'a str,
+    version: &'a str,
+    author: &'a str,
+}
+
+impl About<'_> {
+    /// The way Windows wants it: parts in parts, each with its length in front.
+    fn bytes(&self) -> Vec<u8> {
+        let wide = |text: &str| -> Vec<u8> { text.encode_utf16().take(250).chain([0]).flat_map(u16::to_le_bytes).collect() };
+        let even = |all: &mut Vec<u8>| all.resize(all.len().next_multiple_of(4), 0);
+        let part = |name: &str, words: bool, value: &[u8], inside: &[Vec<u8>]| {
+            let mut all = vec![0; 6];
+            all.extend(wide(name));
+            even(&mut all);
+            all.extend(value);
+            for one in inside {
+                even(&mut all);
+                all.extend(one);
+            }
+            let long = if words { value.len() / 2 } else { value.len() };
+            for (i, n) in [all.len(), long, words as usize].into_iter().enumerate() {
+                all[i * 2..i * 2 + 2].copy_from_slice(&(n as u16).to_le_bytes());
+            }
+            all
+        };
+        // 1.2.3 is written as four numbers.
+        let mut numbers = self.version.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u16>().ok());
+        let [a, b, c, d] = std::array::from_fn(|_| numbers.next().unwrap_or(0) as u32);
+        let number = [a << 16 | b, c << 16 | d];
+        let head = [0xFEEF_04BD, 0x1_0000, number[0], number[1], number[0], number[1], 0x3F, 0, 0x4_0004, 1, 0, 0, 0];
+        let head: Vec<u8> = head.into_iter().flat_map(u32::to_le_bytes).collect();
+        let lines = [("FileDescription", self.title), ("ProductName", self.title), ("CompanyName", self.author), ("FileVersion", self.version), ("ProductVersion", self.version)];
+        let lines: Vec<Vec<u8>> = lines.into_iter().filter(|l| !l.1.is_empty()).map(|(name, text)| part(name, true, &wide(text), &[])).collect();
+        let lines = part("StringFileInfo", true, &[], &[part("040904B0", true, &[], &lines)]);
+        let language = part("VarFileInfo", true, &[], &[part("Translation", false, &[9, 4, 0xB0, 4], &[])]);
+        part("VS_VERSION_INFO", false, &head, &[lines, language])
+    }
+}
+
+/// The picture that Windows shows for a program, and its properties.
 mod icon {
     use super::*;
     use std::ffi::{OsStr, c_void};
@@ -288,6 +330,7 @@ mod icon {
     /// Numbers for what is put in: one picture, and the list of all.
     const ICON: usize = 3;
     const LIST: usize = 14;
+    const ABOUT: usize = 16;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -333,10 +376,10 @@ mod icon {
         all
     }
 
-    pub fn put_into(program: &Path, picture: &Picture) -> std::io::Result<()> {
-        let mut parts = Vec::new();
+    pub fn put_into(program: &Path, picture: Option<&Picture>, about: &About) -> std::io::Result<()> {
+        let mut parts = vec![(ABOUT, 1, about.bytes())];
         let mut list: Vec<u8> = [0u16, 1, SIZES.len() as u16].iter().flat_map(|n| n.to_le_bytes()).collect();
-        for (i, size) in SIZES.into_iter().enumerate() {
+        for (i, (size, picture)) in SIZES.into_iter().zip(picture.into_iter().cycle()).enumerate() {
             let data = square(picture, size);
             // 0 means 256.
             list.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
@@ -344,7 +387,9 @@ mod icon {
             list.extend((i as u16 + 1).to_le_bytes());
             parts.push((ICON, i + 1, data));
         }
-        parts.push((LIST, 1, list));
+        if picture.is_some() {
+            parts.push((LIST, 1, list));
+        }
         let path: Vec<u16> = OsStr::new(program).encode_wide().chain([0]).collect();
         let checked = |ok: bool| if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) };
         // Safe: the name ends with 0, and all data lives until the end of this function.
@@ -486,12 +531,12 @@ mod tests {
         write("more/c.png", png);
         write("secret.txt", b"not for friends");
         write("icon.png", png);
-        let (pack, title) = Pack::collect(&folder).unwrap();
-        assert_eq!(title, "A: B");
+        let (pack, game) = Pack::collect(&folder).unwrap();
+        assert_eq!(game.title, "A: B");
         assert_eq!(pack.scripts.len(), 2);
         let mut names: Vec<_> = pack.media.keys().collect();
         names.sort();
-        assert_eq!(names, [Path::new("more/c.png"), Path::new("wave.wgsl")]);
+        assert_eq!(names, [Path::new("icon.png"), Path::new("more/c.png"), Path::new("wave.wgsl")]);
         // It can be played without the folder.
         let mut files = Files::new(Path::new(""), &pack.scripts);
         let loaded = files.load(&mut Album::packed(pack.media)).unwrap_or_else(|e| panic!("{}", files.explain(&e)));
@@ -519,6 +564,23 @@ mod tests {
         assert!(answer.unwrap_err().contains("not in the game's folder"));
         assert!(!folder.join("A_ B.exe.new").exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn windows_gets_the_words_about_a_game() {
+        let bytes = About { title: "Höhle 🍓", version: "1.2 beta 3", author: "" }.bytes();
+        let has = |text: &str| {
+            let wide: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+            bytes.windows(wide.len()).any(|w| w == wide)
+        };
+        assert!(has("FileDescription") && has("Höhle 🍓") && has("1.2 beta 3") && !has("CompanyName"));
+        assert_eq!(u16::from_le_bytes([bytes[0], bytes[1]]) as usize, bytes.len());
+        // The fixed part comes after the name, and has the version as numbers.
+        assert_eq!(bytes[40..44], 0xFEEF_04BDu32.to_le_bytes());
+        assert_eq!(bytes[48..56], [2, 0, 1, 0, 0, 0, 3, 0]);
+        // A very long title is cut, and does not break it.
+        let long = "x".repeat(100_000);
+        assert!(About { title: &long, version: "", author: &long }.bytes().len() < 3000);
     }
 
     #[test]

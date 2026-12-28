@@ -1622,6 +1622,18 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                         all.game.sharp = w[0] == "sharp";
                     }
                     ("pixels", _) => return fail(*at, "Write: pixels sharp, or: pixels smooth"),
+                    ("window", Setting::Words(w)) if w.len() == 1 && crate::WINDOWS.iter().any(|k| k.0 == w[0]) => {
+                        all.game.window = crate::WINDOWS.iter().find(|k| k.0 == w[0]).unwrap().1;
+                    }
+                    ("window", _) => return fail(*at, "Write how the window begins: window normal, window fixed, window big or window full"),
+                    ("pointer", Setting::Words(w)) if matches!(w[..], [ref w] if w == "on" || w == "off") => all.game.no_pointer = w[0] == "off",
+                    ("pointer", _) => return fail(*at, "Write: pointer off, to hide the mouse over the game. Or: pointer on"),
+                    ("icon", Setting::Text(file)) => all.game.icon = Some((*at, file.clone())),
+                    ("icon", _) => return fail(*at, "Write which picture the finished game gets, like: icon \"icon.png\""),
+                    ("version", Setting::Text(t)) => all.game.version = t.clone(),
+                    ("version", _) => return fail(*at, "Write version like this: version \"1.0\""),
+                    ("author", Setting::Text(t)) => all.game.author = t.clone(),
+                    ("author", _) => return fail(*at, "Write author like this: author \"My name\""),
                     ("background", _) => all.game.background = color(*at, name, setting)?,
                     ("gravity", _) => [all.game.gravity] = numbers(*at, name, setting, "gravity 900")?,
                     ("camera", Setting::Words(w)) => camera = w.iter().map(|w| (*at, w.clone())).collect(),
@@ -1644,7 +1656,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                     ("keys", _) => return fail(*at, "Write a name, and the keys for it, like: keys jump space w padA"),
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "window", "pointer", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }

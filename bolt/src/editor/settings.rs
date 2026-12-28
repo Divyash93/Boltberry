@@ -50,6 +50,7 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("Ctrl+S", "Save now. It also saves by itself"),
         ("Ctrl+,", "These settings"),
         ("Tab", "Hide or show the sides"),
+        ("F11", "The whole screen"),
         ("Esc", "Back"),
     ]),
     ("Scene", &[
@@ -138,7 +139,17 @@ impl Editor {
                 self.settings = Some(which);
             }
         }
-        self.ui.lines("They count for every game. What belongs to one game is in its Project settings.", left.at.x + 14.0, left.end().y - 62.0, TINY, LEFT - 24.0, FAINT);
+        let end = left.end().y;
+        if self.page == Page::Home {
+            self.ui.lines("They count for every game.", left.at.x + 14.0, end - 34.0, TINY, LEFT - 24.0, FAINT);
+        } else {
+            self.ui.lines("They count for every game. For this one:", left.at.x + 14.0, end - 62.0, TINY, LEFT - 24.0, FAINT);
+            if self.ui.row(Rect::new(left.at.x + 6.0, end - 30.0, LEFT - 12.0, 22.0), Some(Sign::Settings), "Project settings", false) {
+                self.settings = None;
+                self.open_project();
+                return;
+            }
+        }
         let r = Rect::new(left.end().x + 20.0, all.at.y + 34.0, all.end().x - left.end().x - 36.0, high - 46.0);
         let name = TABS.iter().find(|t| t.0 == tab).map_or("", |t| t.2);
         self.ui.strong(name, r.at.x, all.at.y + 20.0, 13.0, TEXT, Align::Left);

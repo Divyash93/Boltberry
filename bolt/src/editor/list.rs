@@ -67,7 +67,7 @@ impl Editor {
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(wide - 1.0, TOP, 1.0, r.size.y), LINE);
         let line = |y: f32, high: f32| Rect::new(7.0, y, wide - 15.0, high);
-        if self.ui.row(line(TOP + 7.0, HIGH - 1.0), Some(Sign::Settings), "Game settings", self.about.is_none() && !self.painter.on) {
+        if self.ui.row(line(TOP + 7.0, HIGH - 1.0), Some(Sign::Settings), "Project settings", self.about.is_none() && !self.painter.on) {
             self.later(|e, _| e.show_game());
         }
         // What is looked for.

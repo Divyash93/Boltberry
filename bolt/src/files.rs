@@ -218,7 +218,12 @@ pub struct Loaded {
     /// The text of every shader.
     pub shaders: Vec<String>,
     pub fonts: Vec<FontFile>,
+    /// The picture of the program.
+    pub icon: Option<Arc<Frames>>,
 }
+
+/// The icon of a game that does not say which one.
+pub const ICON: &str = "icon.png";
 
 fn saved(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -469,7 +474,28 @@ impl Files {
             let made = take(&mut album.fonts, &album.packed, path.clone(), &path, |bytes| FontFile::new(&bytes));
             fonts.push(made.map_err(|e| Error { at: *at, message: format!("I can not use the font {name}: {e}") })?);
         }
-        Ok(Loaded { program, paths: self.paths.clone(), clips, songs, pictures, rigs, films, shaders, fonts })
+        let named = program.game.icon.as_ref().map(|i| (Some(i.0), i.1.as_str()));
+        let there = match &album.packed {
+            Some(files) => files.contains_key(Path::new(ICON)),
+            None => folder.join(ICON).is_file(),
+        };
+        let mut icon = None;
+        if let Some((at, name)) = named.or(there.then_some((None, ICON))) {
+            let path = folder.join(name);
+            self.used.push(path.clone());
+            let made = take(&mut album.pictures, &album.packed, (path.clone(), [1, 1]), &path, |bytes| {
+                let picture = Picture::from_file(&bytes)?;
+                let size = [picture.width, picture.height];
+                Ok(Arc::new(Frames { picture, parts: vec![[0, 0, u16::MAX, u16::MAX]], size }))
+            });
+            icon = match (made, at) {
+                (Ok(made), _) => Some(made),
+                (Err(e), Some(at)) => return Err(Error { at, message: format!("I can not use this icon: {e}") }),
+                // Nobody asked for it, so the game goes on. Making the finished game says what is wrong.
+                (Err(_), None) => None,
+            };
+        }
+        Ok(Loaded { icon, program, paths: self.paths.clone(), clips, songs, pictures, rigs, films, shaders, fonts })
     }
 
     pub fn explain(&self, e: &Error) -> String {

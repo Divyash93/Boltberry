@@ -54,7 +54,12 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 17] = [
+const GAME: [(&str, &str, &str); 22] = [
+    ("Begins as", "Window and game file", "window full screen fullscreen maximized resizable size"),
+    ("Mouse", "Window and game file", "pointer cursor hide show"),
+    ("Icon", "Window and game file", "logo picture exe program"),
+    ("Version", "Window and game file", "number release"),
+    ("Author", "Window and game file", "name company studio publisher"),
     ("List", "Values for everyone", "array table inventory bag items high scores many collection"),
     ("Title", "", "name of the game"),
     ("Screen", "", "size window resolution width height"),
@@ -297,7 +302,7 @@ impl Editor {
             }
         }
         for (label, section, words) in GAME {
-            add(Sign::Settings, label, "Setting of the game", words, Box::new(move |e, _| {
+            add(Sign::Settings, label, "Setting of the project", words, Box::new(move |e, _| {
                 e.show_game();
                 if matches!(label, "Ahead" | "Offset" | "Free room" | "Fit all" | "Speed") {
                     e.panel_of = None;
@@ -307,7 +312,7 @@ impl Editor {
             }));
         }
         let music = if self.level.is_some() { "Music of this level" } else { "Music at the start" };
-        add(Sign::Music, music, "Setting of the game", "sound song", Box::new(move |e, _| {
+        add(Sign::Music, music, "Setting of the project", "sound song", Box::new(move |e, _| {
             e.show_game();
             e.jump_to(music, music, false);
         }));
@@ -341,6 +346,7 @@ impl Editor {
                 e.toggle_grid();
             })),
             (Sign::Magnet, "Line up", "Shift+G", "snap grid step", Box::new(|e, _| e.next_snap())),
+            (Sign::Settings, "Project settings", "Command", "game settings options", Box::new(|e, _| e.open_project())),
             (Sign::Gear, "Settings of the editor", "Ctrl+,", "preferences options", Box::new(|e, _| e.open_settings(Default::default()))),
             (Sign::Undo, "Undo", "Ctrl+Z", "back", Box::new(|e, g| e.undo(g, true))),
             (Sign::Redo, "Do it again", "Ctrl+Y", "redo", Box::new(|e, g| e.undo(g, false))),
@@ -406,6 +412,14 @@ impl Editor {
 
     pub(super) fn add_plain_berry(&mut self, engine: &mut Engine) {
         self.add_berry(engine, "Berry", "  picture ball\n  color 120 200 255\n  size 40\n");
+    }
+
+    /// Shows everything about the game on the right side, wherever one is.
+    pub(super) fn open_project(&mut self) {
+        self.show_game();
+        self.close_rig();
+        (self.page, self.alone) = (Page::Scene, false);
+        self.ui.light_up("Project settings");
     }
 
     /// Shows a setting on the right side and lights it up. `adds` is for something that the berry
@@ -493,7 +507,7 @@ impl Editor {
                 all.push(Some((Sign::Eye, "Show all hidden", "", Box::new(|e, _| e.hidden.clear()))));
             }
             all.push(Some((Sign::Scene, "See everything", "Home", Box::new(|e, _| e.see_everything()))));
-            all.push(Some((Sign::Settings, "Game settings", "", Box::new(|e, _| e.show_game()))));
+            all.push(Some((Sign::Settings, "Project settings", "", Box::new(|e, _| e.show_game()))));
         }
         const HIGH: f32 = 21.0;
         const GAP: f32 = 7.0;

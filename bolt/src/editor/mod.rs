@@ -47,7 +47,7 @@ use boltberry::*;
 use boltberry_script::{Part, Program, Scene, parts};
 use code::Code;
 use draft::Draft;
-pub use home::show_folder;
+pub use home::{show_folder, smaller};
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
@@ -635,6 +635,7 @@ impl Editor {
 
     fn stop_playing(&mut self, engine: &mut Engine) {
         self.playing = false;
+        engine.show_pointer(true);
         self.tables = None;
         engine.eye.over.clear();
         self.play.keep_values();
@@ -1126,7 +1127,11 @@ impl Game for Editor {
     }
 
     fn update(&mut self, engine: &mut Engine, dt: f32) {
+        if engine.key_pressed(Key::F11) {
+            engine.set_full(!engine.is_full());
+        }
         if self.playing {
+            engine.show_pointer(self.pill || !self.play.hides_pointer());
             let writes = self.play.holds() && self.held.writes;
             if engine.key_pressed(Key::Escape) && !writes || engine.key_pressed(Key::F5) {
                 self.stop_playing(engine);

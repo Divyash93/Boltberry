@@ -211,7 +211,7 @@ Good to know:
 - **Physics**: on the right side you choose if a berry is solid, a platform or falls, and its shape:
   round, box or capsule.
 - **Levels**: they are at the top of the list on the left. Choose which one you see, or press + for a
-  new one. Its name and its place are in "Game settings".
+  new one. Its name and its place are in "Project settings".
 - **Characters with bones**: choose a berry, then "+ Add something" and "Walking person" for a ready person
   that can stand, walk and jump, or "Own bones" to draw your own. "Animate" at the top opens the
   page for it. Under **Build** you drag new bones (+ Bone) and put pictures on them. Under **Move** you
@@ -228,11 +228,15 @@ Good to know:
   brush, a rectangle or fill. One stroke is one step for Ctrl+Z.
 - **Pieces**: what many berries share. Make one at the bottom left, or make one out of a berry on the
   right side. Then click it in every berry that should use it.
-- **Keys and fonts**: in "Game settings" you give keys a name, like jump, and choose the font of all texts.
+- **Project settings**: at the top of the left side. Everything about this one game: its title, size and
+  colors, the camera, keys, screen effects and music. Under "Window and game file" you choose if it begins
+  as a window or on the whole screen, if the mouse can be seen, and the icon, version and author of the
+  finished .exe. F11 switches the whole screen on and off.
+- **Keys and fonts**: in "Project settings" you give keys a name, like jump, and choose the font of all texts.
   Drop a .ttf or .otf file into the window first.
 - **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
-  shader. Your own particles are in "Game settings".
-- **Screen effects**: in "Game settings", in groups that open: Light, Bloom, Color, Details, Vignette, Round
+  shader. Your own particles are in "Project settings".
+- **Screen effects**: in "Project settings", in groups that open: Light, Bloom, Color, Details, Vignette, Round
   blur and Old screen. Drag a slider and the scene shows it at once. The small cross puts one number back,
   "Reset" a whole group. "Show them in the scene" can be switched off, so the scene stays plain while you build.
 - **Go back in time**: press F6 while you play. The game stands still, and a bar at the top shows the last minute.
@@ -242,13 +246,13 @@ Good to know:
 - **Why?**: click a berry in a held game. Below the script you see what changed each of its values last:
   the line of the script, or the physics, and how long ago. Click the line to open it, or the time to go
   there. Without a berry you see which ones were removed just now, and by which line.
-- **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Game settings".
+- **Music**: drop an .mp3, .ogg or .wav file into the window, then choose it in "Project settings".
 
 | Do this | And this happens |
 |---|---|
-| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the grid (G) |
+| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G) |
 | Q, W, E, R | Choose, move, turn, size |
-| T, G, F | Paint tiles, the grid, look at the chosen berry |
+| T, G, F | Paint tiles, show or hide the grid, look at the chosen berry |
 | Ctrl+K | Search everything |
 | Tab | Hide both sides, or show them |
 | Right click | A menu for this berry or place |
@@ -295,6 +299,9 @@ x 0, y 0, and y goes up. Lines that belong together start further to the right.
 | `corners 12` | For boxes and buttons: the corners of the picture keep their size, and only the middle is stretched. `corners 4 to 12` shows 4 pixels of the picture 12 big, and `corners 12 20` is for corners that are not square |
 | `frames 6` | An animation: the picture has 6 frames side by side. `frames 6 4` has 4 lines of them. Then you can also change `animate = 10` (frames per second), `frame`, `row` (which line) and `flip = 1` (look the other way) |
 | `pixels sharp` | Under `game`: keeps pixel art sharp instead of smooth |
+| `window full` | Under `game`: how it begins. `full` is the whole screen, `big` a window as big as possible, `fixed` one that stays as big as the game, and `normal` one that the player can change. F11 always switches the whole screen |
+| `pointer off` | Under `game`: hides the mouse over the game |
+| `icon "logo.png"`, `version "1.0"`, `author "Ada"` | Under `game`: the picture of the finished game, and what Windows shows in its properties. Without `icon`, a file called `icon.png` is taken |
 | `bones "hero.ost"` | A character that moves with bones, made in the editor (see "Characters with bones"), with [Osteon 2D](https://github.com/Divyash93/Osteon2D/releases/latest) (free) or exported as Spine JSON. `animate "walk"` plays an animation again and again, `animate "jump" once` plays it one time and then goes back. `busy` is 1 as long as that takes. `flip = 1` looks the other way, `animate = 2` is twice as fast, and `skin "red"` chooses the clothes |
 | `video "intro.mp4"` | A berry that shows a video, with its sound. `loop = 1` plays it again and again, `playing = 0` stops it for a while, `volume = 0.5` makes it quieter, and `ended` is 1 when it is over |
 | `text "Score {score}"` | A berry that is a text instead of a picture. `{ }` always shows the newest value. `size 32` is its height, and `align left` or `align right` choose which end is at `x` |

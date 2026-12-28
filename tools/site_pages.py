@@ -157,6 +157,8 @@ Without Git, open <a href="{REPO}">the GitHub page</a>, choose Code, then Downlo
 <p>Under New game you choose how to begin. Empty has nothing in it. Player, Jump and run, Space shooter, Pop the
 balls and Toy box are small games that work already, and you can change everything in them. Give it a name and
 press Create.</p>
+<p><strong>Open folder</strong> works on a game where it is. <strong>Import project</strong> copies a game into your games folder,
+from a .zip file or another folder. The one it comes from stays as it is. You can also drop a .zip into the window.</p>
 <p>Your recent projects are below. The × only takes a project off this list. It never deletes the game.</p>
 
 {h2(side[2])}
@@ -180,7 +182,7 @@ press Create.</p>
 {h2(side[3])}
 {picture("editor", "The editor with the game Catch")}
 <ul>
-<li><strong>Left:</strong> Game settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
+<li><strong>Left:</strong> Project settings, levels, and all berries in groups. The eye hides a berry while you build.</li>
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, size, tiles and the grid.</li>
 <li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
 <li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
@@ -189,10 +191,19 @@ press Create.</p>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
+<h3>Two kinds of settings</h3>
+<p><strong>Project settings</strong>, at the top of the left side, belong to one game: title, size, camera, keys, screen effects, music, and how
+the finished game looks in Windows. <strong>Settings</strong>, the gear at the top right, belong to the editor and count for every game: how big
+everything is, how big the scripts are written, if it starts with your last game, where your games are kept, and a list of all keys.</p>
+{picture("settings", "The settings of the editor")}
+<p>The grid button at the top left of the scene, or <kbd>G</kbd>, hides the thin lines. Only the two lines through the middle stay. The magnet next to it
+makes berries line up in steps.</p>
+<p class="note">Import project, both kinds of new settings and the grid button are newer than version 0.2.0, the download. Until the next version, build Boltberry yourself to get them.</p>
+
 {h2(side[4])}
 <ul>
 <li>Drop a .png file into the window: it becomes a new berry.</li>
-<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Game settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
+<li>Drop an .mp3, .ogg or .wav file into the window, then choose it in Project settings as music, or play it in a script: <code>play "my.wav"</code>.</li>
 <li>Put a video in the game's folder and write <code>video "intro.mp4"</code> in a berry.</li>
 <li>No picture yet? Press <strong>Draw</strong> and make one.</li>
 </ul>
@@ -211,8 +222,9 @@ press Create.</p>
 </ul>
 
 {h2(side[7])}
-<p>In Game settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
-Windows and nothing else. A picture called <code>icon.png</code> in the game's folder becomes its icon.</p>
+<p>In Project settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
+Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
+and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 """
@@ -220,7 +232,7 @@ To read them, start the game with the word <code>licences</code>, or click Licen
 
 # The first table of the README is long, so it is shown in groups. Every row must have a place.
 GROUPS = [
-    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
+    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", "`window full`", "`pointer off`", '`icon "logo.png"`', '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
     ("When things happen", ["`start`", "`every frame`", "`touch Coin`", "`if`", "`make Coin", "`remove me`"]),
     ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`random(", "`ray(", "`# words`"]),
     ("Keys and gamepad", ["`key left`", "`stick.x`"]),
@@ -327,9 +339,9 @@ Nothing is written down while you play, so your game does not get slower. The la
 <ul>
 <li><strong>Stands</strong>: a player can be behind one tree and in front of another. Choose it under "Add something" for the player and for the trees.</li>
 <li><strong>Corners</strong>: a small picture becomes a box or button of any size, and its corners stay clean.</li>
-<li><strong>Font</strong>: drop a .ttf or .otf file into the window. Then choose it for one text, or in Game settings for all.</li>
+<li><strong>Font</strong>: drop a .ttf or .otf file into the window. Then choose it for one text, or in Project settings for all.</li>
 <li><strong>Shader</strong>: texts can have one too, for outlines, rainbow colours or waves.</li>
-<li><strong>Keys</strong>: give them a name in Game settings. With <code>ask key jump</code> the player chooses another one, and it is still there next time.
+<li><strong>Keys</strong>: give them a name in Project settings. With <code>ask key jump</code> the player chooses another one, and it is still there next time.
 <code>rumble</code> shakes the gamepad.</li>
 </ul>
 <p class="note">Rumble has not been tried with a real gamepad yet.</p>
@@ -427,7 +439,7 @@ and ends is chosen by itself.</p>
 {h2(side[3])}
 {picture("shader", "The example Water as connected blocks, with a preview on the right", "The example Water, on the berry from above.")}
 <ol>
-<li>Choose a berry and press <strong>Shader creator</strong> under Light and effects. For the whole screen, do it in Game settings.</li>
+<li>Choose a berry and press <strong>Shader creator</strong> under Light and effects. For the whole screen, do it in Project settings.</li>
 <li>Click an example: Wave, Hit flash, Dissolve, Outline, Rainbow or Water.</li>
 <li>Click a block on the left to add it. Drag from dot to dot to connect.</li>
 <li>Change numbers and colours. The small picture on the right shows the result at once.</li>
@@ -467,7 +479,7 @@ berry Hook
 {picture("cave", "A dark cave with torches and glowing coins")}
 <p>Under Light and effects a berry can shine or leave fire, smoke and sparks behind. You can make your own particles too.</p>
 {picture("effects", "The screen effects in the editor, with bloom open")}
-<p>In Game settings you change the whole picture, and the scene shows it while you drag:</p>
+<p>In Project settings you change the whole picture, and the scene shows it while you drag:</p>
 <ul>
 <li><strong>Light:</strong> exposure, brightness, contrast, shadows, highlights, and night.</li>
 <li><strong>Bloom:</strong> amount, threshold, softness, size and color.</li>
@@ -484,7 +496,7 @@ berry Hook
 <ol>
 <li>Choose the berry of the background. On the right, press <strong>+ Add something</strong>, then <strong>Parallax</strong>, and write a number: 0.3 looks far away, 1 moves like the world, and more than 1 is in front.</li>
 <li>Press <strong>Without an end</strong>, and it is there to the left and right as far as the player walks.</li>
-<li>Open Game settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
+<li>Open Project settings. Under World, <strong>Camera</strong> chooses which berries it follows. Below that are how fast, how far it looks ahead, free room, offset,
 fitting all of them in, and going from screen to screen.</li>
 </ol>
 <p>In a script the camera can also turn, and glide closer: <code>glide camera.zoom to 2 in 0.5</code>. With <strong>Always clear</strong>, the screen effects

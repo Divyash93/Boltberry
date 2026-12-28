@@ -92,7 +92,32 @@ pub struct GameInfo {
     pub shader: Option<Shading>,
     /// The letters of all texts that do not have their own. Place in [`Program::fonts`].
     pub font: Option<usize>,
+    pub window: Window,
+    /// The mouse can not be seen over the game.
+    pub no_pointer: bool,
+    /// The picture of the program, and where it is written.
+    pub icon: Option<(At, String)>,
+    /// What Windows shows in the properties of the finished game.
+    pub version: String,
+    pub author: String,
 }
+
+/// How the window of a game begins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Window {
+    /// As big as the game. The player can change it.
+    #[default]
+    Normal,
+    /// As big as the game, and it stays like that.
+    Fixed,
+    /// As big as possible, with its title.
+    Big,
+    /// The whole screen, and nothing else.
+    Full,
+}
+
+/// How they are written, in the same order.
+pub const WINDOWS: [(&str, Window); 4] = [("normal", Window::Normal), ("fixed", Window::Fixed), ("big", Window::Big), ("full", Window::Full)];
 
 /// How the camera goes after its berries.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,7 +143,7 @@ impl Default for Follow {
 
 impl Default for GameInfo {
     fn default() -> Self {
-        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None }
+        Self { title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None, window: Window::Normal, no_pointer: false, icon: None, version: String::new(), author: String::new() }
     }
 }
 

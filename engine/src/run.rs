@@ -7,7 +7,7 @@ use winit::{
     event::{ElementState, MouseButton as Mouse, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key as Meaning, KeyCode as Key, PhysicalKey},
-    window::{Theme, Window, WindowId},
+    window::{Fullscreen, Icon, Theme, Window, WindowId},
 };
 
 /// How the game window starts.
@@ -18,6 +18,12 @@ pub struct Config {
     pub height: u32,
     /// Fills the whole screen but keeps the title bar. Then width and height are only used after.
     pub maximized: bool,
+    /// The whole screen, without a title bar.
+    pub full: bool,
+    /// The player can not change how big the window is.
+    pub fixed: bool,
+    /// The small picture in the title bar and in the task bar.
+    pub icon: Option<Picture>,
     /// A dark title bar.
     pub dark: bool,
     /// True keeps in step with the screen. False runs as fast as possible.
@@ -26,7 +32,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { title: "Boltberry".into(), width: 1280, height: 720, maximized: false, dark: false, vsync: true }
+        Self { title: "Boltberry".into(), width: 1280, height: 720, maximized: false, full: false, fixed: false, icon: None, dark: false, vsync: true }
     }
 }
 
@@ -93,6 +99,7 @@ pub struct Engine {
     times: FrameTimes,
     frames: u64,
     quit: bool,
+    pointer_hidden: bool,
 }
 
 impl Engine {
@@ -198,6 +205,25 @@ impl Engine {
         self.window.set_cursor(pointer);
     }
 
+    /// Shows or hides the mouse over the window.
+    pub fn show_pointer(&mut self, shown: bool) {
+        if self.pointer_hidden == shown {
+            self.pointer_hidden = !shown;
+            self.window.set_cursor_visible(shown);
+        }
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.window.fullscreen().is_some()
+    }
+
+    /// The whole screen, or a window again.
+    pub fn set_full(&mut self, full: bool) {
+        if full != self.is_full() {
+            self.window.set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
+        }
+    }
+
     pub fn times(&self) -> FrameTimes {
         self.times
     }
@@ -282,6 +308,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             .with_title(&self.config.title)
             .with_inner_size(PhysicalSize::new(self.config.width, self.config.height))
             .with_maximized(self.config.maximized)
+            .with_resizable(!self.config.fixed)
+            .with_fullscreen(self.config.full.then_some(Fullscreen::Borderless(None)))
+            // A picture that can not be an icon is no reason to stop.
+            .with_window_icon(self.config.icon.as_ref().and_then(|p| Icon::from_rgba(p.rgba.clone(), p.width, p.height).ok()))
             .with_theme(self.config.dark.then_some(Theme::Dark));
         let made = event_loop
             .create_window(attributes)
@@ -315,6 +345,7 @@ impl<G: Game> ApplicationHandler for App<G> {
                     times: FrameTimes::default(),
                     frames: 0,
                     quit: false,
+                    pointer_hidden: false,
                 };
                 self.game.start(&mut engine);
                 self.engine = Some(engine);

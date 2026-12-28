@@ -43,7 +43,7 @@ impl Editor {
 
     /// `without` is what the button says while nothing is chosen.
     #[allow(clippy::too_many_arguments)]
-    fn pick_or(&mut self, f: &mut Flow, label: &str, list: &'static str, now: Option<&str>, without: &str, all: &[String], help: &str) -> Option<Option<String>> {
+    pub(super) fn pick_or(&mut self, f: &mut Flow, label: &str, list: &'static str, now: Option<&str>, without: &str, all: &[String], help: &str) -> Option<Option<String>> {
         let (r, away) = f.with_cross(&mut self.ui, label, now.is_some());
         if self.ui.over(r) {
             self.hint = help.into();
@@ -75,7 +75,7 @@ impl Editor {
         let now = part.and_then(|p| p.setting("font")).map(|s| s.trim_matches('"').to_string());
         let all: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Font).cloned().collect();
         let game = self.program().game.font.map(|i| self.program().fonts[i].1.clone()).filter(|_| berry.is_some());
-        let help = if berry.is_some() { "The letters of this text. A font for all texts is in \"Game settings\"" } else { "The letters of all texts" };
+        let help = if berry.is_some() { "The letters of this text. A font for all texts is in \"Project settings\"" } else { "The letters of all texts" };
         let picked = self.pick_or(f, "Font", "font", now.as_deref(), game.as_deref().unwrap_or("Built in"), &all, help);
         if all.is_empty() && self.open.list == Some("font") {
             f.note(&mut self.ui, "Drop a .ttf or .otf file into this window.");
@@ -218,7 +218,7 @@ impl Editor {
         let name = kind.name.clone();
         let (r, dark) = f.with_cross(&mut self.ui, "Light", kind.light.is_some());
         if self.ui.over(r) {
-            self.hint = "How far it shines. Make the game dark in \"Game settings\" to see it".into();
+            self.hint = "How far it shines. Make the game dark in \"Project settings\" to see it".into();
         }
         match kind.light {
             None => {

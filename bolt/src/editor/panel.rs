@@ -442,7 +442,7 @@ impl Editor {
             (plain && !is_water && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
             (is_text && kind.wide.is_none(), Sign::File, "Line length", "Longer words go on in the next line", "wide", Some(("wide", "300"))),
             (is_text && kind.letters.is_none(), Sign::Clock, "Letter by letter", "The words come as if somebody writes them", "letters", Some(("letters", "30"))),
-            (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Game settings\" to see it", "light", Some(("light", "200"))),
+            (kind.light.is_none(), Sign::Light, "Light", "It shines. Make the game dark in \"Project settings\" to see it", "light", Some(("light", "200"))),
             (lit && world && !is_text && !is_water && !kind.shadow, Sign::Onion, "Shadow", "Lamps can not shine through it. For walls, trees and people", "shadow", Some(("shadow", ""))),
             (lit && plain && kind.picture != boltberry_script::Picture::Square && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
             (world && kind.trail.is_none(), Sign::Bolt, "Trail", "A smooth line behind it that fades, like behind a sword or a falling star", "trail", Some(("trail", "0.4"))),
@@ -1196,7 +1196,7 @@ impl Editor {
 
     fn game_part(&mut self, f: &mut Flow, part: Option<(PathBuf, Part)>) {
         let game = self.program().game.clone();
-        f.head(&mut self.ui, "Game settings", TEXT);
+        f.head(&mut self.ui, "Project settings", TEXT);
         self.level_part(f);
         let r = f.named(&mut self.ui, "Title");
         if let Some(typed) = self.ui.field("game title", r, &game.title, false)
@@ -1229,6 +1229,7 @@ impl Editor {
         }
         self.colors(f, None, game.background);
         self.font_choice(f, part.as_ref().map(|p| &p.1), None);
+        self.window_part(f);
         self.world_part(f, part.as_ref().map(|p| &p.1));
         self.keys_part(f);
         self.game_eye_part(f, part.as_ref().map(|p| &p.1));
@@ -1255,6 +1256,62 @@ impl Editor {
             self.open_folder();
         }
         self.export_button(f.row(ROW));
+    }
+
+    /// How the game begins, and what the finished .exe says about itself.
+    fn window_part(&mut self, f: &mut Flow) {
+        let game = self.program().game.clone();
+        let state = if game.version.is_empty() { String::new() } else { format!("version {}", game.version) };
+        if !self.section(f, Sign::Screen, "Window and game file", true, &state) {
+            return;
+        }
+        let r = f.named(&mut self.ui, "Begins as");
+        let words = boltberry_script::WINDOWS.map(|w| w.0);
+        let help = [
+            "A window as big as the game. The player can make it bigger",
+            "A window as big as the game, and it stays like that",
+            "A window as big as possible",
+            "The whole screen. F11 switches it while playing",
+        ];
+        let now = boltberry_script::WINDOWS.iter().position(|w| w.1 == game.window);
+        if let Some(i) = self.ui.choices(r, &words, now, |i| self.hint = help[i].into()) {
+            // Without the line it is normal.
+            self.set(None, "window", (i > 0).then(|| words[i].into()));
+        }
+        let r = f.named(&mut self.ui, "Mouse");
+        if let Some(i) = self.ui.choices(r, &["shown", "hidden"], Some(game.no_pointer as usize), |_| self.hint = "If the mouse can be seen over the game".into()) {
+            self.set(None, "pointer", (i == 1).then(|| "off".into()));
+        }
+        let pictures: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Picture).cloned().collect();
+        let own = pictures.iter().any(|p| p == crate::files::ICON);
+        let usual = if own { crate::files::ICON } else { "None" };
+        let help = "The picture of the finished game, best 256 x 256. A file called icon.png is taken by itself";
+        if let Some(to) = self.pick_or(f, "Icon", "icon", game.icon.as_ref().map(|i| i.1.as_str()), usual, &pictures, help) {
+            self.set(None, "icon", to.map(|n| format!("\"{n}\"")));
+        }
+        if pictures.is_empty() && self.open.list == Some("icon") {
+            f.note(&mut self.ui, "Drop a .png file into this window.");
+        }
+        for (label, word, now, help) in [
+            ("Version", "version", &game.version, "Like 1.0. Windows shows it in the properties of the finished game"),
+            ("Author", "author", &game.author, "Your name. Windows shows it in the properties of the finished game"),
+        ] {
+            let r = f.named(&mut self.ui, label);
+            if self.ui.over(r) {
+                self.hint = help.into();
+            }
+            if let Some(typed) = self.ui.field(&format!("game {word}"), r, now, false)
+                && typed.done
+                && typed.text.trim() != now
+            {
+                let new = typed.text.trim().to_string();
+                if new.contains('"') {
+                    self.message = format!("{label} can not have a \" inside");
+                } else {
+                    self.set(None, word, (!new.is_empty()).then(|| format!("\"{new}\"")));
+                }
+            }
+        }
     }
 
     pub(super) fn open_folder(&mut self) {

@@ -187,7 +187,7 @@ impl Editor {
         if over {
             self.hint = match kind {
                 Media::Sound => format!("{file}: click to listen. Drag it into the scene to play it from the start"),
-                Media::Font => format!("{file}: letters. Choose it for a text, or for all texts in \"Game settings\""),
+                Media::Font => format!("{file}: letters. Choose it for a text, or for all texts in \"Project settings\""),
                 Media::Map => format!("{file}: a map from Tiled. Drag it into the scene: its top left corner comes there"),
                 _ => format!("{file}: drag it into the scene to make a berry"),
             };
@@ -225,7 +225,7 @@ impl Editor {
         }
         let file = carry.file;
         if kind_of(&file) == Media::Font {
-            self.message = "Choose this font for a text on the right side, or for all texts in \"Game settings\"".into();
+            self.message = "Choose this font for a text on the right side, or for all texts in \"Project settings\"".into();
             return;
         }
         match (carry.moved, sound) {
