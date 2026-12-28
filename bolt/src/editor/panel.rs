@@ -1313,6 +1313,13 @@ impl Editor {
         if self.ui.sign_button(r.column(1, 2), Some(Sign::Folder), "Open folder", Style::Plain) {
             self.open_folder();
         }
+        let r = f.row(ROW);
+        if self.ui.sign_button(r, Some(Sign::Undo), "Older versions", Style::Plain) {
+            self.open_versions();
+        }
+        if self.ui.over(r) {
+            self.hint = "How this game was some minutes, hours or days ago. You can go back to it".into();
+        }
         self.export_button(f.row(ROW));
         self.web_button(f.row(ROW));
     }

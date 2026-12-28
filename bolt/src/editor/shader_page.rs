@@ -305,7 +305,7 @@ impl Editor {
         let c = &mut self.creator;
         let Some(graph) = &c.graph else { return };
         let text = graph.source();
-        match std::fs::write(&c.path, &text) {
+        match super::kept::write(&c.path, text.as_bytes()) {
             Ok(()) => (c.disk, c.wait) = (text, None),
             Err(e) => {
                 c.wait = Some(1.0); // It is tried again after this.

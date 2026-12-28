@@ -2,6 +2,7 @@
 
 use crate::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
+use super::kept::{self, Versions};
 use std::path::{Path, PathBuf};
 
 pub type Texts = BTreeMap<PathBuf, String>;
@@ -13,7 +14,7 @@ const TOGETHER: f32 = 1.0;
 const MOST_UNDO: usize = 2000;
 
 /// For every changed file the text before and after. None when there is no such file.
-struct Change(Vec<(PathBuf, Option<String>, Option<String>)>);
+pub struct Change(pub Vec<(PathBuf, Option<String>, Option<String>)>);
 
 #[derive(Default)]
 pub struct Book {
@@ -26,9 +27,11 @@ pub struct Book {
     /// What was changed last, and how long the next change still belongs to it.
     group: Option<(String, f32)>,
     wait: Option<f32>,
+    /// Where older versions are kept, if they are.
+    pub versions: Option<Versions>,
 }
 
-fn difference(old: &Texts, new: &Texts) -> Change {
+pub fn difference(old: &Texts, new: &Texts) -> Change {
     let names: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let changed = names.into_iter().filter(|n| old.get(*n) != new.get(*n));
     Change(changed.map(|n| (n.clone(), old.get(n).cloned(), new.get(n).cloned())).collect())
@@ -137,9 +140,11 @@ impl Book {
         }
         self.wait = Some(1.0); // If it does not work, it is tried again after this.
         let other = self.look()?;
+        // Saving goes on without it, but the reason is told at the end.
+        let kept = self.versions.as_ref().map_or(Ok(()), |v| v.keep(&self.disk, kept::now(), false));
         for (name, _, new) in difference(&self.disk, &self.texts).0 {
             let done = match &new {
-                Some(text) => std::fs::write(&name, text),
+                Some(text) => kept::write(&name, text.as_bytes()),
                 None => std::fs::remove_file(&name),
             };
             done.map_err(|e| format!("I can not save {}: {e}", name.display()))?;
@@ -149,7 +154,7 @@ impl Book {
             };
         }
         self.wait = None;
-        Ok(other)
+        kept.map(|_| other)
     }
 }
 

@@ -1,12 +1,17 @@
 //! The page where scripts are written.
 
-use super::cursor::{Clipboard, Edit};
+use super::cursor::{Clipboard, Edit, Held};
+use super::hints::{Hints, Names, hints};
 use super::ui::*;
+use boltberry::{Align, Key, Press, Vec2};
 use std::path::PathBuf;
 
 /// Space for the line numbers.
 const SIDE: f32 = 42.0;
 const TAB: usize = 4;
+/// How high one hint is.
+const HINT: f32 = 19.0;
+const HINT_KEYS: &str = "Tab writes it   Up and down choose   Esc closes";
 
 #[derive(Default)]
 pub struct Code {
@@ -18,6 +23,11 @@ pub struct Code {
     holds: bool,
     /// Bring the cursor into view.
     follow: bool,
+    /// What could be written here, which one is chosen, and if it was chosen with the arrow keys.
+    pub hints: Hints,
+    hint: usize,
+    hint_chosen: bool,
+    hint_box: Rect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +53,7 @@ impl Word {
     }
 }
 
-const KNOWN: &[&str] = &[
+pub const KNOWN: &[&str] = &[
     "game", "berry", "let", "if", "else", "repeat", "make", "remove", "all", "show", "play", "stop", "music", "me", "other",
     "and", "or", "not", "key", "pressed", "every", "frame", "seconds", "start", "touch", "true", "false", "dt", "time",
     "width", "height", "at", "volume", "pitch", "title", "window", "pointer", "icon", "version", "author", "size", "background", "pixels", "picture", "bones", "skin", "video", "animate", "once", "chase", "frames", "text",
@@ -180,7 +190,7 @@ impl Code {
 
     /// Shows the page and does what the keys and the mouse say. Gives back the new text if
     /// something was written.
-    pub fn show(&mut self, ui: &mut Ui, r: Rect, text: &str, berries: &[String], mistake: Option<usize>) -> Option<String> {
+    pub fn show(&mut self, ui: &mut Ui, r: Rect, text: &str, berries: &[String], mistake: Option<usize>, names: impl FnOnce() -> Names) -> Option<String> {
         let windows = text.contains("\r\n");
         let real = text.replace("\r\n", "\n");
         if real != self.edit.text {
@@ -190,14 +200,34 @@ impl Code {
         let (size, line_high) = (ui.code_size, (ui.code_size * 1.42).round());
         let step = ui.step(size);
         let (rows, columns) = (r.size.y / line_high, (r.size.x - SIDE - 16.0) / step);
-        let mut changed = false;
+        let (mut changed, mut asked, mut took) = (false, false, false);
+        let was = self.edit.at;
         if ui.focus.is_none() {
             ui.show_cursor();
             for press in std::mem::take(&mut ui.presses) {
+                if self.hint_key(&press, ui.held) {
+                    if press.key == Some(Key::Tab) || press.key == Some(Key::Enter) {
+                        (changed, took, self.follow) = (true, true, true);
+                    }
+                    continue;
+                }
+                if ui.held.ctrl && press.key == Some(Key::Space) {
+                    asked = true;
+                    continue;
+                }
                 let before = (self.edit.at, self.edit.from);
                 changed |= self.edit.key(&press, ui.held, Some(rows as usize - 1), &mut Clipboard);
                 self.follow |= changed || before != (self.edit.at, self.edit.from);
             }
+        }
+        let one_letter = self.edit.text[..self.edit.at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || "_.\"".contains(c));
+        // Behind `make` or `key`, the names come right away.
+        asked |= took && self.edit.text[..self.edit.at].ends_with([' ', '"', '(']);
+        if asked || changed && one_letter && !took {
+            self.hints = hints(&self.edit.text, self.edit.at, &names(), asked);
+            (self.hint, self.hint_chosen) = (0, false);
+        } else if changed || was != self.edit.at || ui.press.is_some() && !ui.over(self.hint_box) {
+            self.hints = Hints::default();
         }
         let count = self.edit.text.matches('\n').count() + 1;
         if ui.over(r) && ui.wheel != 0.0 {
@@ -213,7 +243,12 @@ impl Code {
         let start = self.edit.place(line_at, 0);
         let line = &self.edit.text[start..self.edit.line_end(start)];
         let under = start + place(line, (ui.mouse.x - r.at.x - SIDE) / step + self.left);
-        if ui.pressed(r) {
+        let on_hint = !self.hints.all.is_empty() && self.hint_box.has(ui.mouse);
+        if on_hint && ui.pressed(self.hint_box) {
+            self.hint = ((ui.mouse.y - self.hint_box.at.y - 3.0) / HINT).clamp(0.0, self.hints.all.len() as f32 - 1.0) as usize;
+            self.take_hint();
+            (changed, self.follow) = (true, true);
+        } else if ui.pressed(r) {
             ui.leave_field();
             if ui.double {
                 self.edit.select_word(under);
@@ -290,7 +325,73 @@ impl Code {
             ui.round(bar, LIT, 2.0);
         }
         ui.free();
+        self.show_hints(ui, r, line_high, step);
         changed.then(|| self.text(windows))
+    }
+
+    /// Keys for the list of hints. Enter only takes one that was chosen with the arrow keys, or a new line would
+    /// sometimes write something that nobody wanted.
+    fn hint_key(&mut self, press: &Press, held: Held) -> bool {
+        let count = self.hints.all.len();
+        if count == 0 || held.ctrl || held.shift {
+            return false;
+        }
+        match press.key {
+            Some(Key::ArrowDown) => (self.hint, self.hint_chosen) = ((self.hint + 1) % count, true),
+            Some(Key::ArrowUp) => (self.hint, self.hint_chosen) = ((self.hint + count - 1) % count, true),
+            Some(Key::Escape) => self.hints = Hints::default(),
+            Some(Key::Tab) => self.take_hint(),
+            Some(Key::Enter) if self.hint_chosen => self.take_hint(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// True while Escape only closes the list.
+    pub fn has_hints(&self) -> bool {
+        !self.hints.all.is_empty()
+    }
+
+    fn take_hint(&mut self) {
+        let Hints { all, typed } = std::mem::take(&mut self.hints);
+        let Some(hint) = all.into_iter().nth(self.hint) else { return };
+        let start = self.edit.at - typed;
+        self.edit.go(start, false);
+        self.edit.go(start + typed, true);
+        self.edit.put(&hint.text);
+        self.edit.go(start + hint.cursor, false);
+    }
+
+    /// The list below the cursor, or above it when there is no space.
+    fn show_hints(&mut self, ui: &mut Ui, r: Rect, line_high: f32, step: f32) {
+        if self.hints.all.is_empty() || ui.focus.is_some() {
+            self.hint_box = Rect::default();
+            return;
+        }
+        let (line, _) = self.edit.line_and_column(self.edit.at);
+        let start = self.edit.line_start(self.edit.at);
+        let column = cell(&self.edit.text[start..], self.edit.at - self.hints.typed - start) as f32;
+        let word = self.hints.all.iter().map(|h| h.shown().chars().count()).max().unwrap_or(0) as f32 * ui.step(SMALL);
+        let help = self.hints.all.iter().map(|h| ui.width(&h.help, TINY)).fold(0.0, f32::max);
+        let size = Vec2::new((word + help + 34.0).max(ui.width(HINT_KEYS, TINY) + 18.0).min(r.size.x - 8.0), self.hints.all.len() as f32 * HINT + 22.0);
+        let x = (r.at.x + SIDE + (column - self.left) * step - 9.0).min(r.end().x - size.x - 4.0).max(r.at.x + 4.0);
+        let y = r.at.y + (line as f32 + 1.0 - self.top) * line_high + 2.0;
+        let y = if y + size.y > r.end().y { y - line_high - size.y - 4.0 } else { y };
+        self.hint_box = Rect { at: Vec2::new(x, y), size };
+        ui.cover_texts(self.hint_box);
+        ui.framed(self.hint_box, PANEL, LIT);
+        for (i, hint) in self.hints.all.iter().enumerate() {
+            let row = Rect::new(x + 3.0, y + 3.0 + i as f32 * HINT, size.x - 6.0, HINT);
+            if i == self.hint {
+                ui.round(row, LEMON_DARK, 3.0);
+            } else if ui.over(row) {
+                ui.round(row, LIT, 3.0);
+            }
+            ui.code(&hint.shown(), row.at.x + 6.0, row.middle().y, SMALL, if i == self.hint { LEMON } else { TEXT });
+            let help = ui.fit(&hint.help, TINY, size.x - word - 26.0);
+            ui.text(&help, row.at.x + word + 18.0, row.middle().y, TINY, DIM, Align::Left);
+        }
+        ui.text(HINT_KEYS, x + 9.0, y + size.y - 10.0, TINY, FAINT, Align::Left);
     }
 
     /// The line of the cursor.

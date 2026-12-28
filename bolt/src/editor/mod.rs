@@ -15,9 +15,11 @@ mod draw_page;
 mod drawer;
 mod export;
 mod held;
+mod hints;
 mod finder;
 mod home;
 mod import;
+mod kept;
 mod list;
 mod lists_part;
 mod machine;
@@ -47,7 +49,7 @@ use boltberry_script::{Part, Program, Scene, parts};
 use code::Code;
 use draft::Draft;
 use crate::cursor;
-pub use home::show_folder;
+pub use home::{own_folder, show_folder};
 use home::{Home, Media};
 use signs::Sign;
 use scene::{Hold, Shown, Stage};
@@ -198,6 +200,10 @@ pub struct Editor {
     menu: Option<finder::Menu>,
     /// The settings of the editor are open.
     settings: Option<settings::Tab>,
+    /// The window with older versions is open.
+    versions: Option<Vec<kept::Line>>,
+    /// The last thing that was said, for a crash report.
+    said: String,
     covered: bool,
     /// Where the right button was pressed.
     right_from: Vec2,
@@ -320,6 +326,8 @@ impl Editor {
             finder_mouse: Vec2::ZERO,
             menu: None,
             settings: None,
+            versions: None,
+            said: String::new(),
             covered: false,
             right_from: Vec2::ZERO,
             picker: Default::default(),
@@ -377,6 +385,7 @@ impl Editor {
         };
         self.quiet(engine);
         self.book = book;
+        self.book.versions = kept::Versions::of(&place);
         home::remember(&place);
         self.play.place = place;
         (self.selected, self.about, self.brush) = (Vec::new(), None, None);
@@ -1075,7 +1084,17 @@ impl Editor {
         let names: Vec<String> = self.program().kinds.iter().chain(&self.pieces).map(|k| k.name.clone()).collect();
         let under = Rect::new(area.at.x, area.at.y + box_high, area.size.x, area.size.y - box_high);
         let lines = self.code.edit.text.matches('\n').count();
-        if self.code.show(&mut self.ui, under, &self.book.texts[&path], &names, mistake).is_some() {
+        let (world, media, pieces) = (&self.play.world, &self.media, &self.pieces);
+        let of_game = || {
+            let file = |ends: &'static [&'static str]| media.iter().filter(move |f| ends.iter().any(|e| f.to_lowercase().ends_with(e))).cloned().collect();
+            hints::Names {
+                pictures: file(&[".png", ".aseprite", ".ase"]),
+                sounds: file(&[".wav", ".mp3", ".ogg"]),
+                pieces: pieces.iter().map(|p| p.name.clone()).collect(),
+                ..world.as_ref().map_or_else(hints::Names::default, |w| hints::Names::of(w.program()))
+            }
+        };
+        if self.code.show(&mut self.ui, under, &self.book.texts[&path], &names, mistake, of_game).is_some() {
             // Undo goes line by line.
             let same = self.code.edit.text.matches('\n').count() == lines;
             self.typed(if same { "typing" } else { "" });
@@ -1121,7 +1140,7 @@ impl Editor {
                 self.message = "Saved. The editor also saves by itself".into();
             }
         }
-        if engine.key_pressed(Key::Escape) && self.page == Page::Script && self.ui.focus.is_none() {
+        if engine.key_pressed(Key::Escape) && self.page == Page::Script && self.ui.focus.is_none() && !self.code.has_hints() {
             self.page = Page::Scene;
             if self.try_in.is_some() {
                 self.load(engine);
@@ -1178,8 +1197,15 @@ impl Game for Editor {
         }
 
         // Things that happen by themselves.
+        if self.clock == 0.0 && crate::crash::stopped_before() {
+            self.message = "The editor stopped by itself last time. The report is in Settings, About, Crash reports".into();
+        }
         self.clock += dt;
         self.passed = dt;
+        if self.message != self.said {
+            self.said = self.message.clone();
+            crate::crash::step(&self.said);
+        }
         if !self.playing && self.page != Page::Home {
             if self.book.tick(dt) {
                 self.save();

@@ -30,7 +30,7 @@ pub const LETTERS: [u32; 6] = [10, 11, 12, 14, 16, 18];
 pub const SNAPS: [u32; 6] = [0, 5, 10, 20, 50, 100];
 
 /// All settings, and more words that find them.
-pub const ALL: [(&str, Tab, &str); 9] = [
+pub const ALL: [(&str, Tab, &str); 10] = [
     ("Size of the editor", Tab::General, "ui scale zoom bigger smaller font interface preferences"),
     ("When it starts", Tab::General, "open last project start page home"),
     ("Games folder", Tab::General, "where projects are kept path location"),
@@ -39,10 +39,11 @@ pub const ALL: [(&str, Tab, &str); 9] = [
     ("Line up", Tab::Scene, "snap grid step magnet"),
     ("Rulers", Tab::Scene, "hide show viewport"),
     ("Letters", Tab::Script, "code font size text bigger"),
+    ("Crash reports", Tab::About, "error log stopped problem report bug"),
     ("All keys", Tab::Keys, "shortcuts hotkeys keyboard help"),
 ];
 
-const KEYS: [(&str, &[(&str, &str)]); 4] = [
+const KEYS: [(&str, &[(&str, &str)]); 5] = [
     ("Everywhere", &[
         ("Ctrl+K", "Search everything"),
         ("F5", "Play, and stop"),
@@ -64,6 +65,10 @@ const KEYS: [(&str, &[(&str, &str)]); 4] = [
         ("Ctrl+A", "Choose all"),
         ("Wheel", "Closer or farther away"),
         ("Right drag", "Look around"),
+    ]),
+    ("Script", &[
+        ("Ctrl+Space", "What can stand here"),
+        ("Tab", "Write the chosen word"),
     ]),
     ("While you play", &[
         ("F3", "Speed, and all values live"),
@@ -211,13 +216,17 @@ impl Editor {
                 self.ui.strong("berry", r.at.x + first, y + 12.0, 17.0, TEXT, Align::Left);
                 self.ui.text(concat!("Version ", env!("CARGO_PKG_VERSION")), r.at.x, y + 36.0, SMALL, DIM, Align::Left);
                 y += 56.0;
-                for (i, (sign, name)) in [(Sign::Book, "User guide"), (Sign::World, "GitHub page"), (Sign::File, "Licences"), (Sign::Folder, "Folder with these settings")].into_iter().enumerate() {
+                for (i, (sign, name)) in [(Sign::Book, "User guide"), (Sign::World, "GitHub page"), (Sign::File, "Licences"), (Sign::Folder, "Folder with these settings"), (Sign::Folder, "Crash reports")].into_iter().enumerate() {
                     if !self.ui.sign_button(Rect::new(r.at.x, y + i as f32 * 27.0, 190.0, 23.0), Some(sign), name, Style::Plain) {
                         continue;
                     }
                     match i {
                         0 => home::show_page("https://divyash93.github.io/Boltberry/guide.html"),
                         1 => home::show_page("https://github.com/Divyash93/Boltberry"),
+                        4 => match crate::crash::folder().filter(|f| f.is_dir()) {
+                            Some(folder) => show_folder(&folder),
+                            None => (self.settings, self.message) = (None, "The editor never stopped by itself. There are no reports".into()),
+                        },
                         2 => drop(pack::show_licences().map_err(|e| self.message = e)),
                         _ => {
                             self.desk.save();

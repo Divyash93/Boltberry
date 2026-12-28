@@ -144,7 +144,7 @@ impl Editor {
             if self.finder.open { self.finder.open = false } else { self.open_finder() }
             self.ui.presses.clear();
         }
-        self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some();
+        self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some() || self.versions.is_some();
         if self.ui.held.ctrl && !self.ui.held.alt && engine.presses().iter().any(|p| p.letter == Some(',')) {
             if self.settings.is_some() { self.settings = None } else { self.open_settings(Default::default()) }
             self.ui.presses.clear();
@@ -163,7 +163,7 @@ impl Editor {
         (self.ui.mouse, self.ui.press, self.ui.wheel, self.ui.presses) = (kept.mouse, kept.press, kept.wheel, kept.presses);
         self.ui.pointer = Pointer::Default;
         if engine.key_pressed(Key::Escape) {
-            (self.finder.open, self.menu, self.settings) = (false, None, None);
+            (self.finder.open, self.menu, self.settings, self.versions) = (false, None, None, None);
             self.ui.leave_field();
         }
         self.ui.on_top = true;
@@ -173,6 +173,8 @@ impl Editor {
             self.show_menu();
         } else if self.settings.is_some() {
             self.show_settings();
+        } else if self.versions.is_some() {
+            self.show_versions();
         }
         self.ui.on_top = false;
         // The page gets nothing of it, also not in the scene.
@@ -373,6 +375,7 @@ impl Editor {
             (Sign::Screen, "Make a game file (.exe)", "Command", "export build finish share friends program", Box::new(|e, g| e.export(g))),
             (Sign::Screen, "Make a web page (.html)", "Command", "export build browser online link share friends upload itch html5 internet", Box::new(|e, g| e.export_web(g))),
             (Sign::Folder, "Open folder", "Command", "files explorer", Box::new(|e, _| e.open_folder())),
+            (Sign::Undo, "Older versions", "Command", "backup history restore recover back lost save", Box::new(|e, _| e.open_versions())),
             (Sign::Import, "Import project", "Command", "zip folder game copy bring in", Box::new(|e, g| {
                 e.go_home(g);
                 e.home.show_ways();

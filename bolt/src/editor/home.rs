@@ -50,7 +50,7 @@ fn write_recent(all: &[PathBuf]) {
     let text: String = all.iter().take(MOST).map(|p| format!("{}\n", p.display())).collect();
     // Only a list for the home page. Without it, everything else still works.
     let _ = file.parent().map(std::fs::create_dir_all);
-    let _ = std::fs::write(file, text);
+    let _ = super::kept::write(&file, text.as_bytes());
 }
 
 fn whole(place: &Path) -> PathBuf {

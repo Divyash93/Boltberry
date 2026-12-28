@@ -92,7 +92,7 @@ impl Desk {
     pub fn save(&self) {
         if let Some(file) = Self::file() {
             let _ = file.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(file, self.text());
+            let _ = super::kept::write(&file, self.text().as_bytes());
         }
     }
 }

@@ -22,6 +22,8 @@ mod boltberry_video;
 mod browser;
 mod cursor;
 mod chase;
+#[cfg(not(target_arch = "wasm32"))]
+mod crash;
 mod cinema;
 #[cfg(not(target_arch = "wasm32"))]
 mod editor;
@@ -97,8 +99,9 @@ fn main() {
     if edit || words.is_empty() && !only_check && !export && !web {
         let released = pack::released().is_some();
         if released {
-            std::panic::set_hook(Box::new(|e| pack::say("The editor stopped", &format!("Something went wrong.\n\n{e}"))));
+            std::panic::set_hook(Box::new(|e| pack::say("The editor stopped", &format!("Something went wrong. Your work is saved.\nThere is a report in Settings, About, Crash reports.\n\n{e}"))));
         }
+        crash::watch();
         let title = "Boltberry editor".into();
         let config = Config { title, width: 1280, height: 800, maximized: true, dark: true, ..Default::default() };
         if let Err(e) = run(config, Editor::new(words.first().map(PathBuf::from))) {

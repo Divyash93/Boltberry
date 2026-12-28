@@ -35,7 +35,7 @@ pub const TINY: f32 = 10.0;
 /// How round the corners are.
 pub const ROUND: f32 = 4.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub at: Vec2,
     pub size: Vec2,
