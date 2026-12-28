@@ -1,13 +1,20 @@
 //! Plays sounds: ready made ones by name, or from .wav files.
 //!
 //! The computer's sound thread asks for the next few milliseconds again and again. It never
-//! waits for the game: new sounds come to it through a channel.
+//! waits for the game: new sounds come to it through a channel. In a browser there is no such
+//! thread for us, but the browser can mix by itself: see `web`.
 
 use crate::music::{Reader, Song, Tune};
+#[cfg(not(target_arch = "wasm32"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_arch = "wasm32"))]
 use cpal::{ErrorKind, FromSample, SizedSample};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc;
+#[cfg(target_arch = "wasm32")]
+use web::Line;
 
 /// The most sounds at the same time. After that the oldest one stops.
 const MOST_VOICES: usize = 32;
@@ -184,6 +191,7 @@ enum News {
 }
 
 /// Adds all playing sounds together. Lives in the sound thread.
+#[cfg(not(target_arch = "wasm32"))]
 struct Mixer {
     new: mpsc::Receiver<News>,
     voices: Vec<Voice>,
@@ -195,6 +203,7 @@ struct Mixer {
     rate: f32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Mixer {
     fn receive(&mut self) {
         for news in self.new.try_iter() {
@@ -262,6 +271,20 @@ impl Mixer {
     }
 }
 
+/// An open loudspeaker. It closes when this is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+struct Line {
+    _stream: cpal::Stream,
+    news: mpsc::Sender<News>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Line {
+    fn send(&self, news: News) {
+        let _ = self.news.send(news);
+    }
+}
+
 /// The way to the loudspeaker. Without one, everything works but stays silent.
 #[derive(Default)]
 pub struct Speaker {
@@ -270,7 +293,7 @@ pub struct Speaker {
     asked: Vec<(SoundId, f32, f32, f32)>,
     /// The song that plays now, and how loud.
     music: Option<(Song, f32)>,
-    line: Option<(cpal::Stream, mpsc::Sender<News>)>,
+    line: Option<Line>,
     /// How many numbers the loudspeaker takes in a second.
     rate: u32,
     /// Set by the sound thread when the device is gone.
@@ -331,8 +354,8 @@ impl Speaker {
                 News::Music(Some(Tune::start(song.clone(), volume)))
             }
         };
-        if let Some((_, line)) = &self.line {
-            let _ = line.send(news);
+        if let Some(line) = &self.line {
+            line.send(news);
         }
     }
 
@@ -346,14 +369,14 @@ impl Speaker {
 
     /// Plays it until it is over.
     pub fn play_stream(&mut self, stream: Box<dyn Sounding>) {
-        if let Some((_, line)) = &self.line {
-            let _ = line.send(News::Stream(stream));
+        if let Some(line) = &self.line {
+            line.send(News::Stream(stream));
         }
     }
 
     pub fn stop_music(&mut self) {
-        if let (Some(_), Some((_, line))) = (self.music.take(), &self.line) {
-            let _ = line.send(News::Music(None));
+        if let (Some(_), Some(line)) = (self.music.take(), &self.line) {
+            line.send(News::Music(None));
         }
     }
 
@@ -367,21 +390,33 @@ impl Speaker {
             self.open();
         }
         for (id, volume, pitch, side) in self.asked.drain(..) {
-            if let (Some((_, line)), Some(clip)) = (&self.line, self.clips.get(id.0 as usize)) {
-                let _ = line.send(News::Voice(Voice { clip: clip.clone(), at: 0.0, volume, pitch, sides: [(1.0 - side).min(1.0), (1.0 + side).min(1.0)] }));
+            if let (Some(line), Some(clip)) = (&self.line, self.clips.get(id.0 as usize)) {
+                line.send(News::Voice(Voice { clip: clip.clone(), at: 0.0, volume, pitch, sides: [(1.0 - side).min(1.0), (1.0 + side).min(1.0)] }));
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(line) = &self.line {
+            line.go_on();
         }
     }
 
     fn open(&mut self) {
         self.line = None;
         self.line = self.try_open();
-        if let (Some((song, volume)), Some((_, line))) = (&self.music, &self.line) {
-            let _ = line.send(News::Music(Some(Tune::start(song.clone(), *volume))));
+        if let (Some((song, volume)), Some(line)) = (&self.music, &self.line) {
+            line.send(News::Music(Some(Tune::start(song.clone(), *volume))));
         }
     }
 
-    fn try_open(&mut self) -> Option<(cpal::Stream, mpsc::Sender<News>)> {
+    #[cfg(target_arch = "wasm32")]
+    fn try_open(&mut self) -> Option<Line> {
+        let line = Line::open()?;
+        self.rate = line.rate();
+        Some(line)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_open(&mut self) -> Option<Line> {
         use cpal::SampleFormat::*;
         let device = cpal::default_host().default_output_device()?;
         let found = device.default_output_config().ok()?;
@@ -401,10 +436,11 @@ impl Speaker {
             I32 => start::<i32>(&device, config, mixer, lost),
             _ => None,
         }?;
-        Some((stream, sender))
+        Some(Line { _stream: stream, news: sender })
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn start<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -427,6 +463,279 @@ fn start<T: SizedSample + FromSample<f32>>(
         .ok()?;
     stream.play().ok()?;
     Some(stream)
+}
+
+/// Sound in a browser. The browser has a sound thread of its own, which can play and mix recorded
+/// sounds. So every sound is handed over as a whole and starts at once, and music is handed over
+/// in pieces, one second ahead. A slow picture of the game can not make either of them crackle.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::{Clip, MOST_VOICES, News, Voice};
+    use crate::music::Tune;
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+    use web_sys::{AudioBuffer, AudioBufferOptions, AudioBufferSourceNode, AudioContext, AudioContextState, AudioNode, ChannelMergerNode, GainNode};
+    use web_time::Instant;
+
+    /// How far ahead music is handed over, in seconds.
+    const AHEAD: f64 = 1.0;
+    /// With less than this left, more than one piece is made at once.
+    const HURRY: f64 = 0.15;
+    /// Moments in a piece of music.
+    const PIECE: usize = 2048;
+    /// The browser needs a moment to begin after the first touch. Sounds from this time are kept.
+    const WAKING: Duration = Duration::from_millis(300);
+    /// All that a browser may take as a sign that somebody is there.
+    const TOUCHES: [&str; 6] = ["pointerdown", "pointerup", "mousedown", "touchend", "click", "keydown"];
+
+    pub struct Line(Rc<RefCell<Out>>);
+
+    struct Out {
+        context: AudioContext,
+        /// Everything goes through this one.
+        all: GainNode,
+        /// Puts a left and a right side together, which then go to `all`.
+        sides: ChannelMergerNode,
+        /// Sounds that the browser has already.
+        known: Vec<(Clip, AudioBuffer)>,
+        /// What is being played, and when it will be over.
+        voices: Vec<(AudioBufferSourceNode, f64)>,
+        music: Option<Music>,
+        /// Called when a piece of music was played.
+        played: js_sys::Function,
+        /// The last time when the browser was asked to begin.
+        asked: Instant,
+    }
+
+    struct Music {
+        tune: Tune,
+        volume: GainNode,
+        /// Everything before this moment was handed over. Counted in moments, so pieces fit exactly.
+        until: f64,
+    }
+
+    impl Line {
+        pub fn open() -> Option<Self> {
+            let context = AudioContext::new().ok()?;
+            let out = Self::connect(&context);
+            if out.is_err() {
+                let _ = context.close();
+            }
+            out.ok()
+        }
+
+        fn connect(context: &AudioContext) -> Result<Self, JsValue> {
+            // The same soft bend for loud sums as in `Mixer::next`. It takes in -1 to 1 only.
+            let bend = context.create_wave_shaper()?;
+            let mut curve: Vec<f32> = (-1024..=1024).map(|i| i as f32 / 1024.0 * 1.5).map(|s| s - s * s * s * (4.0 / 27.0)).collect();
+            bend.set_curve_opt_f32_slice(Some(&mut curve));
+            bend.connect_with_audio_node(&context.destination())?;
+            let all = context.create_gain()?;
+            all.gain().set_value(1.0 / 1.5);
+            all.connect_with_audio_node(&bend)?;
+            let sides = context.create_channel_merger_with_number_of_inputs(2)?;
+            sides.connect_with_audio_node(&all)?;
+
+            let out = Rc::new_cyclic(|me: &Weak<RefCell<Out>>| {
+                let me = me.clone();
+                // Goes on in a tab that nobody looks at, where no pictures are drawn.
+                let played = Closure::<dyn FnMut()>::new(move || {
+                    if let Some(out) = me.upgrade() {
+                        out.borrow_mut().go_on();
+                    }
+                });
+                RefCell::new(Out {
+                    context: context.clone(),
+                    all,
+                    sides,
+                    known: Vec::new(),
+                    voices: Vec::new(),
+                    music: None,
+                    played: played.into_js_value().unchecked_into(),
+                    asked: Instant::now(),
+                })
+            });
+
+            // Stays for good: a phone call or a locked screen can stop the sound again.
+            let me = Rc::downgrade(&out);
+            let touched = Closure::<dyn FnMut()>::new(move || {
+                if let Some(out) = me.upgrade() {
+                    out.borrow_mut().wake();
+                }
+            });
+            let touched: js_sys::Function = touched.into_js_value().unchecked_into();
+            let window = web_sys::window().ok_or(JsValue::NULL)?;
+            for name in TOUCHES {
+                // "true" is: before the game gets it, and could keep it for itself.
+                window.add_event_listener_with_callback_and_bool(name, &touched, true)?;
+            }
+            Ok(Self(out))
+        }
+
+        pub fn rate(&self) -> u32 {
+            self.0.borrow().context.sample_rate() as u32
+        }
+
+        pub fn send(&self, news: News) {
+            let mut out = self.0.borrow_mut();
+            match news {
+                // Sound without its game is no reason to stop the game.
+                News::Voice(voice) => drop(out.play(voice)),
+                News::Music(tune) => {
+                    if let Some(old) = out.music.take() {
+                        let _ = old.volume.disconnect();
+                    }
+                    out.music = tune.and_then(|tune| out.begin(tune).ok());
+                }
+                News::MusicVolume(volume) => {
+                    if let Some(music) = &out.music {
+                        music.volume.gain().set_value(volume);
+                    }
+                }
+                // Videos do not play in a browser yet.
+                News::Stream(stream) => drop(stream),
+            }
+        }
+
+        /// Called in every frame.
+        pub fn go_on(&self) {
+            self.0.borrow_mut().go_on();
+        }
+    }
+
+    impl Drop for Line {
+        fn drop(&mut self) {
+            let _ = self.0.borrow().context.close();
+        }
+    }
+
+    impl Out {
+        fn is_running(&self) -> bool {
+            self.context.state() == AudioContextState::Running
+        }
+
+        /// False while the browser waits for a touch. Everything handed over then would pile up.
+        fn is_awake(&self) -> bool {
+            self.is_running() || self.asked.elapsed() < WAKING
+        }
+
+        /// Browsers stay silent until the first click, key or touch.
+        fn wake(&mut self) {
+            if self.is_running() {
+                return;
+            }
+            if !self.is_awake() {
+                // These wait since the last try. Nobody wants to hear them now.
+                for (old, _) in self.voices.drain(..) {
+                    let _ = old.disconnect();
+                }
+            }
+            self.asked = Instant::now();
+            if let Ok(done) = self.context.resume() {
+                // The browser may say no. Then the next touch tries again.
+                spawn_local(async { drop(JsFuture::from(done).await) });
+            }
+        }
+
+        fn play(&mut self, voice: Voice) -> Result<(), JsValue> {
+            if !self.is_awake() {
+                return Ok(());
+            }
+            let now = self.context.current_time();
+            self.voices.retain(|v| v.1 > now);
+            if self.voices.len() == MOST_VOICES {
+                self.voices.remove(0).0.disconnect()?;
+            }
+            let sound = self.known(&voice.clip)?;
+            let source = self.context.create_buffer_source()?;
+            source.set_buffer(Some(&sound));
+            let speed = voice.pitch * voice.clip.rate / sound.sample_rate();
+            source.playback_rate().set_value(speed);
+            for (side, loud) in voice.sides.into_iter().enumerate() {
+                let gain = self.context.create_gain()?;
+                gain.gain().set_value(voice.volume * loud);
+                source.connect_with_audio_node(&gain)?;
+                gain.connect_with_audio_node_and_output_and_input(&self.sides, 0, side as u32)?;
+            }
+            source.start_with_when_and_grain_offset(0.0, voice.at / sound.sample_rate() as f64)?;
+            self.voices.push((source, now + sound.duration() / speed as f64));
+            Ok(())
+        }
+
+        /// This sound in the hands of the browser.
+        fn known(&mut self, clip: &Clip) -> Result<AudioBuffer, JsValue> {
+            if let Some((_, sound)) = self.known.iter().find(|k| Arc::ptr_eq(&k.0.samples, &clip.samples)) {
+                return Ok(sound.clone());
+            }
+            // Sounds that only this list still has were forgotten by the game.
+            self.known.retain(|k| Arc::strong_count(&k.0.samples) > 1);
+            // Browsers know only these rates. For others, `play` changes the speed.
+            let sound = buffer(&[&clip.samples], clip.rate.clamp(8000.0, 96_000.0))?;
+            self.known.push((clip.clone(), sound.clone()));
+            Ok(sound)
+        }
+
+        fn begin(&self, mut tune: Tune) -> Result<Music, JsValue> {
+            let volume = self.context.create_gain()?;
+            // The browser does this part, so a new volume is heard at once and not a second later.
+            volume.gain().set_value(std::mem::replace(&mut tune.volume, 1.0));
+            volume.connect_with_audio_node(&self.all)?;
+            Ok(Music { tune, volume, until: 0.0 })
+        }
+
+        /// Hands over the next piece of music, if it is time for it.
+        fn go_on(&mut self) {
+            if !self.is_awake() {
+                return;
+            }
+            let Some(music) = &mut self.music else { return };
+            let rate = self.context.sample_rate();
+            let now = (self.context.current_time() * rate as f64).ceil();
+            if music.until < now {
+                // The beginning, or the game was stuck for more than a second.
+                music.until = now + (rate * 0.02).round() as f64;
+            }
+            let ahead = |seconds| now + seconds * rate as f64;
+            // Mostly one piece for each call, so that no frame gets slow.
+            let mut first = true;
+            while music.until < ahead(if first { AHEAD } else { HURRY }) {
+                first = false;
+                if hand_over(&self.context, music, rate, &self.played).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn hand_over(context: &AudioContext, music: &mut Music, rate: f32, played: &js_sys::Function) -> Result<(), JsValue> {
+        let mut sides = [[0.0; PIECE]; 2];
+        for i in 0..PIECE {
+            [sides[0][i], sides[1][i]] = music.tune.next(rate);
+        }
+        let source = context.create_buffer_source()?;
+        source.set_buffer(Some(&buffer(&[&sides[0], &sides[1]], rate)?));
+        source.connect_with_audio_node(&music.volume)?;
+        let node: &AudioNode = &source;
+        node.add_event_listener_with_callback("ended", played)?;
+        source.start_with_when(music.until / rate as f64)?;
+        music.until += PIECE as f64;
+        Ok(())
+    }
+
+    /// One list of samples for each side.
+    fn buffer(sides: &[&[f32]], rate: f32) -> Result<AudioBuffer, JsValue> {
+        let options = AudioBufferOptions::new(sides[0].len() as u32, rate);
+        options.set_number_of_channels(sides.len() as u32);
+        let buffer = AudioBuffer::new(&options)?;
+        for (i, side) in sides.iter().enumerate() {
+            buffer.copy_to_channel(side, i as i32)?;
+        }
+        Ok(buffer)
+    }
 }
 
 #[cfg(test)]
@@ -476,6 +785,7 @@ mod tests {
         assert!(Clip::from_wav(&wav(85, 1, 16, &[0; 4])).unwrap_err().contains("16 bit"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn mixes_ends_and_limits_sounds() {
         let (sender, new) = mpsc::channel();

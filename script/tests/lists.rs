@@ -1,5 +1,7 @@
 //! Many values under one name.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Ctx, Program, words_of};
 
 struct Game {

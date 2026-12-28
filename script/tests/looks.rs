@@ -1,5 +1,7 @@
 //! Shadows, reliefs, water and trails.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Picture, Program};
 
 fn read(script: &str) -> Program {

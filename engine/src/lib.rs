@@ -25,6 +25,8 @@ mod lights;
 mod mesh;
 mod moment;
 mod music;
+#[cfg(target_arch = "wasm32")]
+mod page;
 mod physics;
 mod picture;
 mod rays;

@@ -9,7 +9,9 @@ use crate::sprites::Look;
 use bytemuck::cast_slice;
 use glam::Mat4;
 use crate::video::{VideoPainter, VideoPicture};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc;
 use winit::window::Window;
 
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -47,6 +49,7 @@ pub struct GpuInfo {
 ///
 /// Filled buffers go to the card and come back through a channel once it is done with
 /// them, so after a few frames no new memory is allocated.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Stream {
     size: u64,
     free: Vec<wgpu::Buffer>,
@@ -57,15 +60,22 @@ pub(crate) struct Stream {
     on_card: Option<wgpu::Buffer>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Stream {
     pub fn new() -> Self {
         let (sender, receiver) = mpsc::channel();
         Self { size: 0, free: Vec::new(), sender, receiver, in_use: None, on_card: None }
     }
 
+    /// For the numbers of corners. Only a browser cares about the difference.
+    pub fn for_indices() -> Self {
+        Self::new()
+    }
+
     pub fn write(
         &mut self,
         device: &wgpu::Device,
+        _: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         bytes: &[u8],
         direct: bool,
@@ -126,6 +136,42 @@ impl Stream {
     }
 }
 
+/// The same for a browser. It has its own way to do this, and nobody else may wait for memory.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Stream {
+    kind: wgpu::BufferUsages,
+    buffer: Option<wgpu::Buffer>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Stream {
+    pub fn new() -> Self {
+        Self { kind: wgpu::BufferUsages::VERTEX, buffer: None }
+    }
+
+    /// WebGL wants to know which buffers have the numbers of corners. They can not be used for more.
+    pub fn for_indices() -> Self {
+        Self { kind: wgpu::BufferUsages::INDEX, buffer: None }
+    }
+
+    pub fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _: &mut wgpu::CommandEncoder, bytes: &[u8], _: bool) {
+        let needed = bytes.len() as u64;
+        if self.buffer.as_ref().is_none_or(|b| b.size() < needed) {
+            self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sprites"),
+                size: needed.next_power_of_two().max(4096),
+                usage: self.kind | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        queue.write_buffer(self.buffer(), 0, bytes);
+    }
+
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        self.buffer.as_ref().expect("stream was written")
+    }
+}
+
 struct BatchBuffers {
     /// x, y, z and angle.
     places: [Stream; OWN],
@@ -139,6 +185,8 @@ pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    /// How everything is drawn: light is mixed like real light, and stored as screen colours.
+    format: wgpu::TextureFormat,
     depth: wgpu::TextureView,
     /// One that moves, and one for berries that stay in their place on the screen.
     cameras: [(wgpu::Buffer, wgpu::BindGroup); 2],
@@ -161,27 +209,33 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    pub fn new(window: Arc<Window>, vsync: bool) -> Result<Self, String> {
+    pub async fn new(window: Arc<Window>, vsync: bool) -> Result<Self, String> {
         // WGPU_BACKEND=vulkan or dx12 picks a graphics system by hand, for comparing.
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let wanted = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        #[cfg(not(target_arch = "wasm32"))]
+        let instance = wgpu::Instance::new(wanted);
+        // WebGPU if this browser really can do it, or else WebGL.
+        #[cfg(target_arch = "wasm32")]
+        let instance = wgpu::util::new_instance_with_webgpu_detection(wanted).await;
         let size = window.inner_size();
         let surface = instance.create_surface(window).map_err(|e| e.to_string())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             ..Default::default()
-        }))
+        })
+        .await
         .map_err(|e| format!("no usable graphics card found: {e}"))?;
         let adapter_info = adapter.get_info();
 
         // Built-in graphics share memory with the CPU, so the extra copy can be skipped.
         // BOLTBERRY_UPLOAD=copy turns that off, for comparing.
-        let direct = adapter_info.device_type == wgpu::DeviceType::IntegratedGpu
+        let direct = cfg!(not(target_arch = "wasm32"))
+            && adapter_info.device_type == wgpu::DeviceType::IntegratedGpu
             && adapter.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
             && std::env::var("BOLTBERRY_UPLOAD").as_deref() != Ok("copy");
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("boltberry"),
                 required_features: if direct {
                     wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
@@ -190,8 +244,12 @@ impl Gpu {
                 },
                 required_limits: adapter.limits(),
                 ..Default::default()
-            }))
+            })
+            .await
             .map_err(|e| e.to_string())?;
+        // One mistake must not end the whole game.
+        #[cfg(target_arch = "wasm32")]
+        device.on_uncaptured_error(Arc::new(|e: wgpu::Error| crate::page::log(&e.to_string())));
 
         let caps = surface.get_capabilities(&adapter);
         let mut config = surface
@@ -199,6 +257,12 @@ impl Gpu {
             .ok_or("this graphics card cannot draw to the window")?;
         if let Some(f) = caps.formats.iter().find(|f| f.has_srgb_suffix()) {
             config.format = *f;
+        }
+        let mut format = config.format;
+        // With WebGPU the picture on the page has no such format, but it can be drawn on as if it had.
+        if cfg!(target_arch = "wasm32") && !format.has_srgb_suffix() {
+            format = format.add_srgb_suffix();
+            config.view_formats.push(format);
         }
         config.present_mode = if vsync {
             wgpu::PresentMode::Fifo
@@ -280,7 +344,7 @@ impl Gpu {
                     entry_point: Some(if soft { "soft" } else { "cutout" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: config.format,
+                        format,
                         blend: soft.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -303,6 +367,7 @@ impl Gpu {
             device,
             queue,
             config,
+            format,
             cameras,
             far: Vec::new(),
             far_of: Vec::new(),
@@ -318,6 +383,11 @@ impl Gpu {
             meshes: None,
             videos: None,
         })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn size(&self) -> [u32; 2] {
+        [self.config.width, self.config.height]
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -468,7 +538,7 @@ impl Gpu {
         Kit {
             device: &self.device,
             queue: &self.queue,
-            format: self.config.format,
+            format: self.format,
             size: [self.config.width, self.config.height],
             camera: &self.camera_layout,
             picture: &self.texture_layout,
@@ -517,8 +587,8 @@ impl Gpu {
             let direct = self.info.direct_upload;
             if let Some(mesh) = &table.mesh {
                 let buffers = buffers.mesh.get_or_insert_with(MeshBuffers::new);
-                buffers.write(&self.device, &mut encoder, mesh, table.kind.layer, direct);
-                self.meshes.get_or_insert_with(|| MeshPipelines::new(&self.device, &self.layout, self.config.format));
+                buffers.write(&self.device, &self.queue, &mut encoder, mesh, table.kind.layer, direct);
+                self.meshes.get_or_insert_with(|| MeshPipelines::new(&self.device, &self.layout, self.format));
                 continue;
             }
             if *stands {
@@ -526,7 +596,7 @@ impl Gpu {
             }
             for (column, stream) in buffers.places.iter_mut().enumerate() {
                 if std::mem::take(&mut table.moved[column]) {
-                    stream.write(&self.device, &mut encoder, cast_slice(table.column(column)), direct);
+                    stream.write(&self.device, &self.queue, &mut encoder, cast_slice(table.column(column)), direct);
                 }
             }
             if table.looks_changed {
@@ -550,8 +620,8 @@ impl Gpu {
         // Those that stand come after the ground of the same layer.
         order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer).then(stands[a].cmp(&stands[b])));
         self.crowd.gather(tables, &order, &stands, cameras, &eye.shaded);
-        self.crowd.send(&self.device, &mut encoder, self.info.direct_upload);
-        let view = frame.texture.create_view(&Default::default());
+        self.crowd.send(&self.device, &self.queue, &mut encoder, self.info.direct_upload);
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.format), ..Default::default() });
         let mut drawer = std::mem::take(&mut self.drawer);
         drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1], &self.textures);
         let water = drawer.has_water();

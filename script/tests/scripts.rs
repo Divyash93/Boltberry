@@ -1,4 +1,6 @@
 //! Checks that compiled scripts give the right numbers, and that mistakes are explained.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Clip, Ctx, Drawing, KEYS, Land, Outside, Program, Sound};
 use std::sync::Arc;
 
@@ -369,7 +371,7 @@ fn the_mouse_is_found_over_berries() {
 
 #[test]
 fn every_example_in_the_readme_works() {
-    let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../README.md")).unwrap().replace("\r\n", "\n");
+    let readme = include_str!("../../README.md").replace("\r\n", "\n");
     let mut examples = vec![String::new()];
     for line in readme.lines() {
         match line.strip_prefix("    ") {

@@ -9,6 +9,12 @@
 mod check;
 mod clips;
 mod compile;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native.rs"]
+mod code;
+#[cfg(target_arch = "wasm32")]
+#[path = "web.rs"]
+mod code;
 mod effects;
 mod corners;
 mod dialogs;

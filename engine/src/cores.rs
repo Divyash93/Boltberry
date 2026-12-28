@@ -3,6 +3,8 @@
 //! What comes out must never depend on how many cores there are or who was faster, or a game
 //! could not go back in time. So whoever uses this cuts the work into parts by looking at the work
 //! only, and no part looks at what another one does.
+//!
+//! In a browser there is one core, and nothing may wait there. So all parts are done one by one.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -14,6 +16,8 @@ use std::time::{Duration, Instant};
 /// So long a helper looks for new work before it goes to sleep. Waking up takes longer than most
 /// parts of the physics.
 const AWAKE: Duration = Duration::from_micros(60);
+
+const BROWSER: bool = cfg!(target_arch = "wasm32");
 
 struct Team {
     helpers: usize,
@@ -115,7 +119,7 @@ impl Team {
 /// its place in the list.
 pub fn each<T: Send>(items: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
     let alone = |items: &mut [T]| items.iter_mut().enumerate().for_each(|(i, item)| f(i, item));
-    if items.len() < 2 || ALONE.get() {
+    if BROWSER || items.len() < 2 || ALONE.get() {
         return alone(items);
     }
     let team = team();
@@ -172,7 +176,7 @@ pub fn alone<T>(f: impl FnOnce() -> T) -> T {
 
 /// How many cores do the work.
 pub fn count() -> usize {
-    team().helpers + 1
+    if BROWSER { 1 } else { team().helpers + 1 }
 }
 
 #[cfg(test)]

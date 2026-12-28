@@ -1,3 +1,5 @@
+// Browsers are strict about where the size of a pixel may be asked for. Here it is fine everywhere.
+diagnostic(off, derivative_uniformity);
 struct Camera { matrix: mat4x4<f32> }
 struct Info { window: vec2<f32>, time: f32, count: f32, ripples: array<vec4<f32>, 16> }
 @group(0) @binding(0) var<uniform> camera: Camera;

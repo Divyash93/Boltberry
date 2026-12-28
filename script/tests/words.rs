@@ -1,5 +1,7 @@
 //! Values that are words, like `name = "Anna"`.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Ctx, Happens, Program, words_of};
 
 fn program(text: &str) -> Program {

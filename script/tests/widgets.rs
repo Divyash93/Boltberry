@@ -1,5 +1,7 @@
 //! Sliders, switches, bars, fields and longer texts, as they are written in scripts.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Picture, Program, Source, Tool, words_of};
 
 fn wrong(berry: &str) -> String {

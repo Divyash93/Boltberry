@@ -1,6 +1,8 @@
 //! Gamepads. All that are plugged in count as one, so it does not matter which one is used.
 
+#[cfg(not(target_arch = "wasm32"))]
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
+#[cfg(not(target_arch = "wasm32"))]
 use gilrs::{Axis, Button, EventType, Gilrs, GilrsBuilder};
 use glam::Vec2;
 
@@ -27,6 +29,7 @@ pub enum Pad {
     Back,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const BUTTONS: [(Pad, Button); 14] = [
     (Pad::Left, Button::DPadLeft),
     (Pad::Right, Button::DPadRight),
@@ -44,6 +47,25 @@ const BUTTONS: [(Pad, Button); 14] = [
     (Pad::Back, Button::Select),
 ];
 
+/// The numbers that browsers give to these buttons.
+#[cfg(target_arch = "wasm32")]
+const BUTTONS: [(Pad, u32); 14] = [
+    (Pad::Left, 14),
+    (Pad::Right, 15),
+    (Pad::Up, 12),
+    (Pad::Down, 13),
+    (Pad::A, 0),
+    (Pad::B, 1),
+    (Pad::X, 2),
+    (Pad::Y, 3),
+    (Pad::L1, 4),
+    (Pad::R1, 5),
+    (Pad::L2, 6),
+    (Pad::R2, 7),
+    (Pad::Start, 9),
+    (Pad::Back, 8),
+];
+
 /// A stick that nobody touches is never exactly in the middle. So far out counts as nothing.
 const DEAD: f32 = 0.2;
 /// The left stick counts as an arrow from here on, and stops doing so a bit later. With only one
@@ -54,13 +76,18 @@ const ARROW: [f32; 2] = [0.5, 0.4];
 #[derive(Default)]
 pub struct Gamepad {
     /// None if Windows can not look for gamepads.
+    #[cfg(not(target_arch = "wasm32"))]
     source: Option<Gilrs>,
     down: [bool; BUTTONS.len()],
     pressed: [bool; BUTTONS.len()],
     arrows: [bool; 4],
     /// It can shake. That needs a second thread, so only games that use it have it.
+    #[cfg(not(target_arch = "wasm32"))]
     can_rumble: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     rumbling: Option<Effect>,
+    #[cfg(target_arch = "wasm32")]
+    rumbling: bool,
     /// From -1 to 1. Up is 1.
     pub left: Vec2,
     pub right: Vec2,
@@ -85,6 +112,12 @@ fn arrows(stick: Vec2, before: [bool; 4]) -> [bool; 4] {
     std::array::from_fn(|i| far[i] > ARROW[before[i] as usize])
 }
 
+/// The stick that is pushed further.
+fn further(a: Vec2, b: Vec2) -> Vec2 {
+    if b.length_squared() > a.length_squared() { b } else { a }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn find(rumble: bool) -> Option<Gilrs> {
     match GilrsBuilder::new().with_force_feedback(rumble).build() {
         Ok(source) | Err(gilrs::Error::NotImplemented(source)) => Some(source),
@@ -92,6 +125,7 @@ fn find(rumble: bool) -> Option<Gilrs> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Gamepad {
     pub(crate) fn new() -> Self {
         Self { source: find(false), ..Self::default() }
@@ -154,7 +188,6 @@ impl Gamepad {
             }
             // Of two sticks, the one that is pushed further counts.
             let stick = |x, y| Vec2::new(pad.value(x), pad.value(y));
-            let further = |a: Vec2, b: Vec2| if b.length_squared() > a.length_squared() { b } else { a };
             left = further(left, stick(Axis::LeftStickX, Axis::LeftStickY));
             right = further(right, stick(Axis::RightStickX, Axis::RightStickY));
             for (most, button) in triggers.iter_mut().zip([Button::LeftTrigger2, Button::RightTrigger2]) {
@@ -164,7 +197,9 @@ impl Gamepad {
         self.count = count;
         self.take(down, hit, left, right, triggers);
     }
+}
 
+impl Gamepad {
     fn take(&mut self, mut down: [bool; BUTTONS.len()], hit: [bool; BUTTONS.len()], left: Vec2, right: Vec2, triggers: [f32; 2]) {
         (self.left, self.right) = (steady(left), steady(right));
         self.triggers = triggers.map(|t| if t > 0.05 { t.min(1.0) } else { 0.0 });
@@ -186,6 +221,100 @@ impl Gamepad {
     /// True only in the frame in which this button went down.
     pub fn pressed(&self, button: Pad) -> bool {
         self.pressed[button as usize]
+    }
+}
+
+/// Gamepads in a browser. It shows them only after a button of one was pressed.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::{BUTTONS, Gamepad, further};
+    use glam::Vec2;
+    use js_sys::{Function, Object, Promise, Reflect};
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::{JsFuture, spawn_local};
+    use web_sys::{GamepadButton, GamepadMappingType};
+
+    /// All that are plugged in now. A page may forbid gamepads to a game inside of it: then none.
+    fn pads() -> Vec<web_sys::Gamepad> {
+        let all = web_sys::window().and_then(|w| w.navigator().get_gamepads().ok());
+        let pads = all.into_iter().flatten().filter(|p| !p.is_null() && !p.is_undefined());
+        pads.map(|p| p.unchecked_into::<web_sys::Gamepad>()).filter(|p| p.connected()).collect()
+    }
+
+    /// Tells every gamepad that can shake to do something. Not every browser can do that.
+    fn tell(what: &str, details: &[&JsValue]) -> Result<(), JsValue> {
+        for pad in pads() {
+            let motor = Reflect::get(&pad, &"vibrationActuator".into())?;
+            if !motor.is_object() {
+                continue;
+            }
+            let Ok(call) = Reflect::get(&motor, &what.into())?.dyn_into::<Function>() else { continue };
+            if let Ok(done) = call.apply(&motor, &details.iter().collect())?.dyn_into::<Promise>() {
+                // If the browser says no, it just does not shake.
+                spawn_local(async { drop(JsFuture::from(done).await) });
+            }
+        }
+        Ok(())
+    }
+
+    impl Gamepad {
+        pub(crate) fn new() -> Self {
+            Self::default()
+        }
+
+        /// Gets ready for [`Gamepad::rumble`]. A browser is always ready.
+        pub fn expect_rumble(&mut self) {}
+
+        /// Lets every gamepad that can do it shake: how strongly, from 0 to 1, and for how many seconds.
+        /// A new one takes the place of the last one.
+        pub fn rumble(&mut self, strength: f32, seconds: f32) {
+            self.stop_rumble();
+            // Not a number is no strength at all.
+            if !(strength > 0.0 && seconds > 0.0) {
+                return;
+            }
+            let details = Object::new();
+            // Browsers refuse more than 5 seconds.
+            let time = (seconds.min(5.0) * 1000.0) as f64;
+            for (name, value) in [("duration", time), ("strongMagnitude", strength.min(1.0) as f64), ("weakMagnitude", strength.min(1.0) as f64)] {
+                let _ = Reflect::set(&details, &name.into(), &value.into());
+            }
+            self.rumbling = tell("playEffect", &[&"dual-rumble".into(), &details]).is_ok();
+        }
+
+        pub fn stop_rumble(&mut self) {
+            if std::mem::take(&mut self.rumbling) {
+                let _ = tell("reset", &[]);
+            }
+        }
+
+        /// Asks all gamepads. Called once in each frame.
+        pub(crate) fn look(&mut self) {
+            let mut down = [false; BUTTONS.len()];
+            let (mut left, mut right, mut triggers) = (Vec2::ZERO, Vec2::ZERO, [0.0f32; 2]);
+            let pads = pads();
+            self.count = pads.len();
+            for pad in pads {
+                let buttons = pad.buttons();
+                let button = |i| Some(buttons.get(i)).filter(|b| b.is_object()).map(|b| b.unchecked_into::<GamepadButton>());
+                for (down, (_, i)) in down.iter_mut().zip(BUTTONS) {
+                    *down |= button(i).is_some_and(|b| b.pressed());
+                }
+                for (most, i) in triggers.iter_mut().zip([6, 7]) {
+                    *most = most.max(button(i).map_or(0.0, |b| b.value() as f32));
+                }
+                // For a browser, up is -1.
+                let axes = pad.axes();
+                let axis = |i| axes.get(i).as_f64().unwrap_or(0.0) as f32;
+                left = further(left, Vec2::new(axis(0), -axis(1)));
+                // On a gamepad that the browser does not know, these can be anything.
+                if pad.mapping() == GamepadMappingType::Standard {
+                    right = further(right, Vec2::new(axis(2), -axis(3)));
+                }
+            }
+            // A browser does not tell what happened between two frames.
+            self.take(down, [false; BUTTONS.len()], left, right, triggers);
+        }
     }
 }
 

@@ -5,9 +5,18 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cranelift-codegen = "0.139.1"
 cranelift-frontend = "0.139.1"
 cranelift-jit = "0.139.1"
 cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Exactly the version of the tool `wasm-bindgen`, or that one refuses to work.
+js-sys = "=0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-encoder = "0.264"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"

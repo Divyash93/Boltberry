@@ -1,5 +1,7 @@
 //! Standing berries, own fonts, corners, keys with a name, and rumble.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Asked, Ctx, Happens, KEYS, Program};
 
 fn read(script: &str) -> Program {

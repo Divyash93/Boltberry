@@ -194,15 +194,22 @@ impl Shader {
             lit: None,
             module,
         };
-        let mut wrong = None;
         // The last one that was opened is closed first.
-        for scope in scopes.into_iter().rev() {
-            wrong = pollster::block_on(scope.pop()).or(wrong);
+        let answers = scopes.into_iter().rev().map(|scope| scope.pop());
+        // A browser answers later, and nobody can wait for it.
+        #[cfg(target_arch = "wasm32")]
+        for answer in answers {
+            wasm_bindgen_futures::spawn_local(async {
+                if let Some(e) = answer.await {
+                    crate::page::log(&format!("The graphics card can not use this shader: {e}"));
+                }
+            });
         }
-        match wrong {
-            None => Ok(new),
-            Some(e) => Err(format!("The graphics card can not use this shader: {e}")),
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(e) = answers.fold(None, |wrong, answer| pollster::block_on(answer).or(wrong)) {
+            return Err(format!("The graphics card can not use this shader: {e}"));
         }
+        Ok(new)
     }
 
     /// Makes it ready for berries with a relief.

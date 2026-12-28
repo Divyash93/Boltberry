@@ -1,13 +1,16 @@
 use crate::{Berries, Camera, Sight, Filter, Gamepad, GpuInfo, Letters, Picture, ShaderId, Speaker, TextureId, gpu::Gpu, letters::SHEET};
 use glam::Vec2;
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
-    event::{ElementState, MouseButton as Mouse, MouseScrollDelta, WindowEvent},
+    event::{ElementState, MouseButton as Mouse, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key as Meaning, KeyCode as Key, PhysicalKey},
-    window::{Fullscreen, Icon, Theme, Window, WindowId},
+    window::{Fullscreen, Window, WindowId},
 };
 
 /// How the game window starts.
@@ -41,7 +44,8 @@ pub trait Game {
     fn start(&mut self, engine: &mut Engine);
     /// Called once per frame. `dt` is the seconds since the last frame.
     fn update(&mut self, engine: &mut Engine, dt: f32);
-    /// Called once before the window closes.
+    /// Called once before the window closes. In a browser also when the player goes to another page:
+    /// one may come back to this one, so then it can be called more than once.
     fn end(&mut self, _: &mut Engine) {}
 }
 
@@ -198,6 +202,9 @@ impl Engine {
 
     pub fn set_title(&self, title: &str) {
         self.window.set_title(title);
+        // The title of the page.
+        #[cfg(target_arch = "wasm32")]
+        crate::page::set_title(title);
     }
 
     /// Changes how the mouse looks over the window.
@@ -237,8 +244,19 @@ impl Engine {
         &self.gpu.info
     }
 
+    /// Ends the game after this frame. In a browser the last picture stays on the page.
     pub fn quit(&mut self) {
         self.quit = true;
+    }
+
+    fn mouse_button(&mut self, button: Mouse, state: ElementState) {
+        if state == ElementState::Pressed {
+            self.buttons.insert(button);
+            self.clicked.insert(button, self.mouse);
+        } else {
+            self.buttons.remove(&button);
+            self.released.insert(button, self.mouse);
+        }
     }
 }
 
@@ -248,6 +266,17 @@ struct App<G> {
     engine: Option<Engine>,
     last: Instant,
     error: Option<String>,
+    /// The finger that is the mouse now.
+    finger: Option<u64>,
+    #[cfg(target_arch = "wasm32")]
+    coming: Option<Coming>,
+}
+
+/// A browser gives access to the graphics card some time later, and the page goes on until then.
+#[cfg(target_arch = "wasm32")]
+struct Coming {
+    window: Arc<Window>,
+    gpu: std::rc::Rc<std::cell::RefCell<Option<Result<Gpu, String>>>>,
 }
 
 impl<G: Game> App<G> {
@@ -255,9 +284,15 @@ impl<G: Game> App<G> {
         let Some(engine) = &mut self.engine else { return };
         let size = engine.window.inner_size();
         if size.width == 0 || size.height == 0 {
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(std::time::Duration::from_millis(10));
             self.last = Instant::now();
             return;
+        }
+        // Not earlier, because a new size makes the canvas empty until something is drawn.
+        #[cfg(target_arch = "wasm32")]
+        if engine.gpu.size() != [size.width, size.height] {
+            engine.gpu.resize(size.width, size.height);
         }
         let start = Instant::now();
         let total = (start - self.last).as_secs_f32();
@@ -291,19 +326,53 @@ impl<G: Game> App<G> {
             engine.letters.new_frame();
             engine.frames += 1;
         } else {
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         engine.times.update = (updated - start).as_secs_f32();
         engine.times.wait = (ready - updated).as_secs_f32();
         engine.times.draw = ready.elapsed().as_secs_f32();
     }
+
+    fn begin(&mut self, mut gpu: Gpu, window: Arc<Window>) {
+        let sheet = gpu.add_sheet(SHEET);
+        let mut engine = Engine {
+            berries: Berries::default(),
+            letters: Letters::new(sheet),
+            speaker: Speaker::default(),
+            gamepad: Gamepad::new(),
+            eye: Sight::default(),
+            camera: Camera::flat(Vec2::ZERO, Vec2::ONE),
+            screen: Camera::flat(Vec2::ZERO, Vec2::ONE),
+            background: [0.01, 0.01, 0.02],
+            auto_camera: true,
+            gpu,
+            window,
+            keys: HashSet::new(),
+            pressed: HashSet::new(),
+            presses: Vec::new(),
+            dropped: Vec::new(),
+            mouse: Vec2::ZERO,
+            buttons: HashSet::new(),
+            clicked: HashMap::new(),
+            released: HashMap::new(),
+            wheel: 0.0,
+            times: FrameTimes::default(),
+            frames: 0,
+            quit: false,
+            pointer_hidden: false,
+        };
+        self.game.start(&mut engine);
+        self.engine = Some(engine);
+        self.last = Instant::now();
+    }
 }
 
-impl<G: Game> ApplicationHandler for App<G> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.engine.is_some() {
-            return;
-        }
+#[cfg(not(target_arch = "wasm32"))]
+impl<G: Game> App<G> {
+    /// Opens the window and starts the game.
+    fn open(&mut self, event_loop: &ActiveEventLoop) {
+        use winit::{dpi::PhysicalSize, window::{Icon, Theme}};
         let attributes = Window::default_attributes()
             .with_title(&self.config.title)
             .with_inner_size(PhysicalSize::new(self.config.width, self.config.height))
@@ -317,44 +386,90 @@ impl<G: Game> ApplicationHandler for App<G> {
             .create_window(attributes)
             .map_err(|e| e.to_string())
             .map(Arc::new)
-            .and_then(|w| Ok((Gpu::new(w.clone(), self.config.vsync)?, w)));
+            .and_then(|w| Ok((pollster::block_on(Gpu::new(w.clone(), self.config.vsync))?, w)));
         match made {
-            Ok((mut gpu, window)) => {
-                let sheet = gpu.add_sheet(SHEET);
-                let mut engine = Engine {
-                    berries: Berries::default(),
-                    letters: Letters::new(sheet),
-                    speaker: Speaker::default(),
-                    gamepad: Gamepad::new(),
-                    eye: Sight::default(),
-                    camera: Camera::flat(Vec2::ZERO, Vec2::ONE),
-                    screen: Camera::flat(Vec2::ZERO, Vec2::ONE),
-                    background: [0.01, 0.01, 0.02],
-                    auto_camera: true,
-                    gpu,
-                    window,
-                    keys: HashSet::new(),
-                    pressed: HashSet::new(),
-                    presses: Vec::new(),
-                    dropped: Vec::new(),
-                    mouse: Vec2::ZERO,
-                    buttons: HashSet::new(),
-                    clicked: HashMap::new(),
-                    released: HashMap::new(),
-                    wheel: 0.0,
-                    times: FrameTimes::default(),
-                    frames: 0,
-                    quit: false,
-                    pointer_hidden: false,
-                };
-                self.game.start(&mut engine);
-                self.engine = Some(engine);
-                self.last = Instant::now();
+            Ok((gpu, window)) => self.begin(gpu, window),
+            Err(e) => {
+                self.error = Some(e);
+                event_loop.exit();
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<G: Game> App<G> {
+    /// Takes the canvas of the page and asks for the graphics card.
+    fn ask(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        use winit::platform::web::WindowAttributesExtWebSys;
+        // The page says how big it is, so nothing of the settings is needed.
+        let attributes = Window::default_attributes().with_title(&self.config.title).with_canvas(Some(crate::page::canvas()?));
+        let window = Arc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
+        let gpu = std::rc::Rc::default();
+        self.coming = Some(Coming { window: window.clone(), gpu: std::rc::Rc::clone(&gpu) });
+        let vsync = self.config.vsync;
+        wasm_bindgen_futures::spawn_local(async move {
+            let new = Gpu::new(window.clone(), vsync).await;
+            *gpu.borrow_mut() = Some(new);
+            window.request_redraw();
+        });
+        Ok(())
+    }
+
+    /// Starts the game when everything is there.
+    fn start_if_ready(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(coming) = &self.coming else { return };
+        let size = coming.window.inner_size();
+        // The browser tells the size a little later. A game may ask for it when it starts.
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let Some(gpu) = coming.gpu.take() else { return };
+        let window = coming.window.clone();
+        self.coming = None;
+        match gpu {
+            Ok(mut gpu) => {
+                gpu.resize(size.width, size.height);
+                self.begin(gpu, window);
             }
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
             }
+        }
+    }
+}
+
+impl<G: Game> ApplicationHandler for App<G> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.engine.is_some() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.open(event_loop);
+        #[cfg(target_arch = "wasm32")]
+        if self.coming.is_none() && let Err(e) = self.ask(event_loop) {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    /// The player goes to another page. The browser may keep this one, or throw it away without a word.
+    #[cfg(target_arch = "wasm32")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if let Some(engine) = &mut self.engine {
+            self.game.end(engine);
+        }
+    }
+
+    /// The page is closed, or the game ended.
+    #[cfg(target_arch = "wasm32")]
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(e) = self.error.take() {
+            crate::page::stopped(&e);
+        }
+        if let Some(mut engine) = self.engine.take().filter(|e| !e.quit) {
+            self.game.end(&mut engine);
         }
     }
 
@@ -371,7 +486,8 @@ impl<G: Game> ApplicationHandler for App<G> {
                     engine.dropped.push(path);
                 }
             }
-            WindowEvent::Resized(size) => {
+            // In a browser this is done right before drawing.
+            WindowEvent::Resized(size) if cfg!(not(target_arch = "wasm32")) => {
                 if let Some(engine) = &mut self.engine {
                     engine.gpu.resize(size.width, size.height);
                 }
@@ -408,12 +524,26 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if let Some(engine) = &mut self.engine {
-                    if state == ElementState::Pressed {
-                        engine.buttons.insert(button);
-                        engine.clicked.insert(button, engine.mouse);
-                    } else {
-                        engine.buttons.remove(&button);
-                        engine.released.insert(button, engine.mouse);
+                    engine.mouse_button(button, state);
+                }
+            }
+            // On a phone the first finger is the mouse with its left button. Others do nothing.
+            WindowEvent::Touch(touch) if cfg!(target_arch = "wasm32") => {
+                let Some(engine) = &mut self.engine else { return };
+                let begins = touch.phase == TouchPhase::Started && self.finger.is_none();
+                if !begins && self.finger != Some(touch.id) {
+                    return;
+                }
+                engine.mouse = Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                match touch.phase {
+                    TouchPhase::Started => {
+                        self.finger = Some(touch.id);
+                        engine.mouse_button(Mouse::Left, ElementState::Pressed);
+                    }
+                    TouchPhase::Moved => {}
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.finger = None;
+                        engine.mouse_button(Mouse::Left, ElementState::Released);
                     }
                 }
             }
@@ -428,12 +558,15 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             // Keys let go in another window are never reported, so forget them all.
             WindowEvent::Focused(false) => {
+                self.finger = None;
                 if let Some(engine) = &mut self.engine {
                     engine.keys.clear();
                     engine.buttons.clear();
                 }
             }
             WindowEvent::RedrawRequested => {
+                #[cfg(target_arch = "wasm32")]
+                self.start_if_ready(event_loop);
                 self.frame();
                 if self.engine.as_ref().is_some_and(|e| e.quit) {
                     event_loop.exit();
@@ -447,14 +580,33 @@ impl<G: Game> ApplicationHandler for App<G> {
         if let Some(engine) = &self.engine {
             engine.window.request_redraw();
         }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(coming) = self.coming.as_ref().filter(|c| c.gpu.borrow().is_some()) {
+            coming.window.request_redraw();
+        }
     }
 }
 
 /// Opens the window and runs the game until it is closed.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(config: Config, game: impl Game) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App { config, game, engine: None, last: Instant::now(), error: None };
+    let mut app = App { config, game, engine: None, last: Instant::now(), error: None, finger: None };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
+}
+
+/// Runs the game in the canvas with the id "game" of the page. This comes back at once, and the game
+/// goes on by itself. What goes wrong later is written to the console, and the page gets the event
+/// "boltberry-error" with the text in `detail`.
+#[cfg(target_arch = "wasm32")]
+pub fn run(config: Config, game: impl Game + 'static) -> Result<(), String> {
+    use winit::platform::web::EventLoopExtWebSys;
+    std::panic::set_hook(Box::new(|e| crate::page::stopped(&e.to_string())));
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    // The browser says when it is time for the next picture.
+    event_loop.set_control_flow(ControlFlow::Wait);
+    event_loop.spawn_app(App { config, game, engine: None, last: Instant::now(), error: None, finger: None, coming: None });
+    Ok(())
 }

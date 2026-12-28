@@ -77,18 +77,19 @@ pub(crate) struct MeshBuffers {
 
 impl MeshBuffers {
     pub fn new() -> Self {
-        Self { vertices: Stream::new(), indices: Stream::new(), own: Stream::new() }
+        Self { vertices: Stream::new(), indices: Stream::for_indices(), own: Stream::new() }
     }
 
-    pub fn write(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, mesh: &Mesh, z: f32, direct: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, mesh: &Mesh, z: f32, direct: bool) {
         if mesh.parts.is_empty() {
             return;
         }
         let own = |p: &MeshPart| Own { z, dark: [p.dark[0], p.dark[1], p.dark[2], (p.mix == Mix::Add) as u8 * 255] };
         let own: Vec<Own> = mesh.parts.iter().map(own).collect();
-        self.vertices.write(device, encoder, cast_slice(&mesh.vertices), direct);
-        self.indices.write(device, encoder, cast_slice(&mesh.indices), direct);
-        self.own.write(device, encoder, cast_slice(&own), direct);
+        self.vertices.write(device, queue, encoder, cast_slice(&mesh.vertices), direct);
+        self.indices.write(device, queue, encoder, cast_slice(&mesh.indices), direct);
+        self.own.write(device, queue, encoder, cast_slice(&own), direct);
     }
 }
 

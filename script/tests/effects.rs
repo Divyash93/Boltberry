@@ -1,5 +1,7 @@
 //! Particles, lights, screen effects and shaders, as they are written in scripts.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::{Asked, Ctx, Happens, Program};
 
 fn program(text: &str) -> Program {

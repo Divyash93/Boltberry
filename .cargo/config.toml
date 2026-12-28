@@ -1,0 +1,4 @@
+# For games in the browser. 4 numbers at a time, and the scripts of a game may add their functions.
+[target.wasm32-unknown-unknown]
+rustflags = ["-Ctarget-feature=+simd128", "-Clink-arg=--growable-table", "-Clink-arg=--export-table"]
+runner = "wasm-bindgen-test-runner"

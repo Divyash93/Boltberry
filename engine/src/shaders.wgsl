@@ -1,3 +1,5 @@
+// Browsers are strict about where the size of a pixel may be asked for. Here it is fine everywhere.
+diagnostic(off, derivative_uniformity);
 struct Pixel {
     uv: vec2<f32>,
     color: vec4<f32>,

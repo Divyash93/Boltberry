@@ -1,5 +1,7 @@
 //! Pictures from Aseprite and maps from Tiled, as the scripts see them.
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
 use boltberry_script::*;
 use std::sync::Arc;
 

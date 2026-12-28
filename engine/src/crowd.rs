@@ -136,14 +136,14 @@ impl Crowd {
         }
     }
 
-    pub fn send(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, direct: bool) {
+    pub fn send(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, direct: bool) {
         if self.looks.is_empty() {
             return;
         }
         let streams = self.streams.get_or_insert_with(|| Box::new(std::array::from_fn(|_| Stream::new())));
         let lists = self.places.iter().map(|p| cast_slice(p)).chain([cast_slice(&self.looks), cast_slice(&self.values)]);
         for (stream, bytes) in streams.iter_mut().zip(lists) {
-            stream.write(device, encoder, bytes, direct);
+            stream.write(device, queue, encoder, bytes, direct);
         }
     }
 

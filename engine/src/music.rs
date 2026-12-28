@@ -2,9 +2,12 @@
 //!
 //! A song is never unpacked as a whole: that would take a second and a lot of memory. A small
 //! thread stays about one second ahead of the loudspeaker and starts over at the end.
+//! A browser has no threads for us: there the sound asks for a small piece whenever it needs one.
 
 use std::io::Cursor;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc;
 use symphonia::core::codecs::audio::AudioDecoder;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
@@ -94,9 +97,15 @@ struct Piece {
     rate: f32,
 }
 
-/// Music that is being played. Lives in the sound thread.
+/// Seconds in a piece. In a browser it is unpacked between two pictures, so it must be quick.
+const PIECE: f32 = if cfg!(target_arch = "wasm32") { 0.03 } else { 0.25 };
+
+/// Music that is being played. Lives in the sound thread, if there is one.
 pub(crate) struct Tune {
+    #[cfg(not(target_arch = "wasm32"))]
     pieces: mpsc::Receiver<Piece>,
+    #[cfg(target_arch = "wasm32")]
+    pieces: Endless,
     now: Piece,
     at: f64,
     pub volume: f32,
@@ -106,11 +115,32 @@ pub(crate) struct Tune {
 
 impl Tune {
     pub fn start(song: Song, volume: f32) -> Self {
-        let (send, pieces) = mpsc::sync_channel(4);
-        std::thread::spawn(move || read_forever(&song, &send));
+        #[cfg(not(target_arch = "wasm32"))]
+        let pieces = {
+            let (send, pieces) = mpsc::sync_channel(4);
+            std::thread::spawn(move || {
+                let mut endless = Endless::new(song);
+                // Ends when nobody listens any more.
+                while let Some(piece) = endless.piece() && send.send(piece).is_ok() {}
+            });
+            pieces
+        };
+        #[cfg(target_arch = "wasm32")]
+        let pieces = Endless::new(song);
         Self { pieces, now: Piece { moments: Vec::new(), rate: 1.0 }, at: 0.0, volume, late: false }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn piece(&mut self) -> Option<Piece> {
+        self.pieces.try_recv().ok()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn piece(&mut self) -> Option<Piece> {
+        self.pieces.piece()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn try_again(&mut self) {
         self.late = false;
     }
@@ -121,7 +151,7 @@ impl Tune {
             if self.late {
                 return [0.0; 2];
             }
-            let Ok(piece) = self.pieces.try_recv() else {
+            let Some(piece) = self.piece() else {
                 self.late = true;
                 return [0.0; 2];
             };
@@ -135,25 +165,44 @@ impl Tune {
     }
 }
 
-/// Ends when nobody listens any more.
-fn read_forever(song: &Song, send: &mpsc::SyncSender<Piece>) {
-    let mut last = [0.0; 2];
-    let mut moments = vec![last];
-    while let Ok(mut reader) = Reader::open(song) {
-        let mut empty = true;
-        while reader.more(&mut moments) {
-            if moments.len() as f32 > reader.rate * 0.25 {
-                last = moments[moments.len() - 1];
-                empty = false;
-                let piece = Piece { moments: std::mem::replace(&mut moments, vec![last]), rate: reader.rate };
-                if send.send(piece).is_err() {
-                    return;
+/// Reads a song again and again.
+struct Endless {
+    song: Song,
+    /// None at the end of the file, and before the first start.
+    reader: Option<Reader>,
+    moments: Vec<[f32; 2]>,
+    /// Nothing was sent since the file was opened.
+    empty: bool,
+}
+
+impl Endless {
+    fn new(song: Song) -> Self {
+        Self { song, reader: None, moments: vec![[0.0; 2]], empty: false }
+    }
+
+    /// None if there is nothing to play in this file.
+    fn piece(&mut self) -> Option<Piece> {
+        loop {
+            let reader = match &mut self.reader {
+                Some(reader) => reader,
+                none => {
+                    self.empty = true;
+                    none.insert(Reader::open(&self.song).ok()?)
+                }
+            };
+            while reader.more(&mut self.moments) {
+                if self.moments.len() as f32 > reader.rate * PIECE {
+                    self.empty = false;
+                    let last = self.moments[self.moments.len() - 1];
+                    let moments = std::mem::replace(&mut self.moments, vec![last]);
+                    return Some(Piece { moments, rate: reader.rate });
                 }
             }
-        }
-        // The rest is sent together with the beginning, so there is no gap.
-        if empty && moments.len() < 2 {
-            return;
+            // The rest is sent together with the beginning, so there is no gap.
+            self.reader = None;
+            if self.empty && self.moments.len() < 2 {
+                return None;
+            }
         }
     }
 }
@@ -178,6 +227,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_song_repeats_without_a_gap() {
         let mut tune = Tune::start(Song::new(OGG.to_vec()).unwrap(), 1.0);
