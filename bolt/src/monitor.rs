@@ -3,6 +3,7 @@
 
 use boltberry::{Align, Blend, Engine, Font, Key, Kind, KindId, Look, Vec2, View, Writing, X, Y};
 
+use crate::costs::{Cost, Costs};
 use crate::world::{Pictures, World, half_of};
 
 const WHITE: [u8; 4] = [222, 222, 222, 255];
@@ -10,6 +11,8 @@ const DIM: [u8; 4] = [150, 150, 150, 255];
 const LEMON: [u8; 4] = [198, 240, 60, 255];
 /// The most lines with values.
 const MOST: usize = 28;
+/// So many of the slowest parts are shown.
+const SLOWEST: usize = 7;
 /// Seconds between two new numbers for the speed. Faster is hard to read.
 const EVERY: f32 = 0.4;
 const SIZE: f32 = 13.0;
@@ -25,6 +28,8 @@ pub struct Monitor {
     /// Times of all pictures since the last new numbers: count, total, script, drawing, slowest.
     sums: [f32; 5],
     speed: [String; 2],
+    /// What took the most time, slowest first.
+    costs: Vec<Cost>,
 }
 
 fn number(n: f32) -> String {
@@ -74,7 +79,9 @@ impl Monitor {
         if self.held { 0.0 } else { dt }
     }
 
-    fn measure(&mut self, engine: &Engine) {
+    fn measure(&mut self, engine: &Engine, world: &World) {
+        let mut costs = world.costs.borrow_mut();
+        let costs = costs.get_or_insert_with(|| Costs::new(world.program()));
         let t = engine.times();
         let new = [1.0, t.total, t.update, t.draw];
         self.sums.iter_mut().zip(new).for_each(|(sum, new)| *sum += new);
@@ -87,12 +94,15 @@ impl Monitor {
                 format!("game {:.2} ms   drawing {:.2} ms", ms(script), ms(draw)),
             ];
             self.sums = [0.0; 5];
+            self.costs = costs.take(world.program(), SLOWEST);
         }
     }
 
     pub fn draw(&mut self, engine: &mut Engine, world: &World, pictures: &Pictures, views: [View; 2]) {
         if self.shown {
-            self.measure(engine);
+            self.measure(engine, world);
+        } else {
+            world.costs.replace(None);
         }
         let held = self.held && !self.quiet;
         if !self.shown && !held {
@@ -122,6 +132,10 @@ impl Monitor {
         }
         if self.shown {
             lines.extend(self.speed.iter().map(|s| (s.clone(), WHITE)));
+            if !self.costs.is_empty() {
+                lines.push(("What takes the time".into(), LEMON));
+                lines.extend(self.costs.iter().map(|c| (c.line(), DIM)));
+            }
             let program = world.program();
             let counts = program.kinds.iter().zip(world.kinds());
             let counts: Vec<_> = counts.map(|(k, id)| (&k.name, engine.berries.table(*id).staying())).collect();
@@ -144,6 +158,12 @@ impl Monitor {
                 if more > 0 {
                     lines.push((format!("and {more} more"), DIM));
                 }
+            }
+        }
+        // Some texts of a game are drawn over everything. This is in front of them too.
+        for table in [boxes, letters] {
+            if !engine.eye.over.contains(&table) {
+                engine.eye.over.push(table);
             }
         }
         // Everything is as big as in the editor, whatever size the game has.

@@ -86,7 +86,8 @@ pub enum What {
     RemoveAll(String),
     Show(Vec<Piece>),
     /// Sound, volume, pitch, and true if it comes from the place of the berry.
-    Play(Sound, Expr, Expr, bool),
+    /// The last one is the group whose volume counts too, like `voices`.
+    Play(Sound, Expr, Expr, bool, Option<String>),
     /// Moves an own value softly: its name, where to, in how many seconds, and how.
     /// `None` in front, or what stands before the dot, like the camera.
     Glide(Option<String>, String, Expr, Expr, Glide),
@@ -681,7 +682,7 @@ impl<'a> Rows<'a> {
                     _ => return fail(at, "Which sound? Like: play coin, or: play \"my.wav\""),
                 };
                 r.tokens = &r.tokens[1..];
-                let mut here = false;
+                let (mut here, mut group) = (false, None);
                 let (mut volume, mut pitch) = (Expr::Number(1.0), Expr::Number(1.0));
                 loop {
                     if r.word("volume") {
@@ -690,11 +691,13 @@ impl<'a> Rows<'a> {
                         pitch = r.expr()?;
                     } else if r.word("here") {
                         here = true;
+                    } else if r.word("in") {
+                        group = Some(r.any_name("a group of sounds, like: play \"hello.wav\" in voices")?);
                     } else {
                         break;
                     }
                 }
-                What::Play(sound, volume, pitch, here)
+                What::Play(sound, volume, pitch, here, group)
             } else if matches!(r.tokens, [Token::Name(a), Token::Name(_), ..] if a == "glide") {
                 r.tokens = &r.tokens[1..];
                 let mut name = r.any_name("the value that moves")?;
@@ -1109,6 +1112,19 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 [Token::Text(text), names @ ..] if names.iter().all(|t| matches!(t, Token::Name(_))) => {
                     let word = |t: &Token| if let Token::Name(n) = t { n.clone() } else { String::new() };
                     Setting::File(text.clone(), names.iter().map(word).collect())
+                }
+                // `save music.volume`
+                [Token::Name(_), .., Token::Name(_)] if name == "save" && r.tokens.contains(&Token::Sign(".")) => {
+                    let mut words = vec![r.any_name("a value")?];
+                    while !r.tokens.is_empty() {
+                        if r.sign(".") {
+                            let part = r.any_name("a name after the dot")?;
+                            words.last_mut().unwrap().extend([".", &part]);
+                        } else {
+                            words.push(r.any_name("a value")?);
+                        }
+                    }
+                    Setting::Words(words)
                 }
                 [Token::Name(_), ..] => Setting::Words(
                     r.tokens

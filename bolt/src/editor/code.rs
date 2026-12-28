@@ -54,7 +54,7 @@ impl Word {
 }
 
 pub const KNOWN: &[&str] = &[
-    "game", "berry", "let", "if", "else", "repeat", "make", "remove", "all", "show", "play", "stop", "music", "me", "other",
+    "game", "berry", "let", "if", "else", "repeat", "make", "remove", "all", "show", "play", "sound", "stop", "music", "me", "other",
     "and", "or", "not", "key", "pressed", "every", "frame", "seconds", "start", "touch", "true", "false", "dt", "time",
     "width", "height", "at", "volume", "pitch", "title", "window", "pointer", "icon", "version", "author", "size", "background", "pixels", "picture", "bones", "skin", "video", "animate", "once", "chase", "frames", "text",
     "align", "color", "layer", "reach", "random", "min", "max", "clamp", "distance", "count", "abs", "sign", "sqrt",

@@ -145,7 +145,7 @@ impl Cinema {
                 continue;
             };
             let playing = table.column(playing)[row] > 0.0 && (info.always || !world.paused());
-            let (again, volume) = (table.column(again)[row] > 0.0, table.column(volume)[row]);
+            let (again, volume) = (table.column(again)[row] > 0.0, table.column(volume)[row] * world.volumes()[1]);
             match &mut show.state {
                 // Videos can not be shown there yet.
                 State::Waiting if cfg!(target_arch = "wasm32") => show.state = State::Broken,

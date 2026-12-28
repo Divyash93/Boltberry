@@ -4,6 +4,7 @@ use crate::actors::{self, Cast, Puppet};
 use crate::chase::{self, Chase};
 use crate::areas::Areas;
 use crate::bindings::Bindings;
+use crate::costs::{Costs, Part};
 use crate::{glide, menu};
 use crate::knots::{Eyes, Knots};
 use crate::touch::Touched;
@@ -20,9 +21,11 @@ use boltberry::{
     X, Y, Z, cores,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use web_time::Instant;
 
 /// The most berries that may appear at once, so a mistake does not eat all memory.
 const MOST_MADE: usize = 2_000_000;
@@ -35,6 +38,10 @@ const MOST_AREAS: usize = 4096;
 pub struct World {
     program: Rc<Program>,
     pub ctx: Box<Ctx>,
+    /// What takes how long, while somebody wants to know.
+    pub costs: RefCell<Option<Costs>>,
+    /// Where the volumes of music and sounds stand, if the script uses them.
+    volumes: [Option<usize>; 2],
     kinds: Vec<KindId>,
     /// For every kind that is a text: the table with its letters.
     letters: Vec<Option<KindId>>,
@@ -423,6 +430,8 @@ impl World {
             window: program.game.size.into(),
             kinds,
             ctx,
+            costs: RefCell::default(),
+            volumes: ["volume music", "volume sound"].map(|name| program.find(name)),
             program,
             started: false,
             areas: Areas::new(random),
@@ -594,6 +603,9 @@ impl World {
         self.hear_answers(berries, dt);
         self.bindings.look(&mut self.ctx);
         self.play(berries, dt);
+        if let Some(costs) = self.costs.get_mut() {
+            costs.next_frame();
+        }
         self.bindings.answer(&self.program, &mut self.ctx);
     }
 
@@ -632,15 +644,19 @@ impl World {
         glide::step(&self.program, &self.kinds, berries, dt, false);
         self.put_middles(berries);
         self.saw(berries, Cause::Glide(None));
+        let start = self.timer();
         for chase in &mut self.chases {
             chase.step(berries, dt);
         }
+        self.took(Part::Chase, start);
         self.put_pivots(berries);
         self.saw(berries, Cause::Chase);
         if self.bodies.iter().any(|b| matches!(b.moves, Moves::Free { .. })) {
             // What is carried must be where it is now.
             self.take_children(berries);
+            let start = self.timer();
             berries.physics(&self.bodies, self.program.game.gravity, dt);
+            self.took(Part::Physics, start);
             self.put_pivots(berries);
         }
         self.saw(berries, Cause::Physics);
@@ -651,9 +667,11 @@ impl World {
         self.stay_in_corners(berries);
         self.saw(berries, Cause::Corner);
         self.take_children(berries);
+        let start = self.timer();
         self.animate(berries, dt);
         let views = self.views(self.window);
         self.pose(berries, dt, views, false);
+        self.took(Part::Animation, start);
         self.saw(berries, Cause::Looks);
         self.look(berries, dt);
         self.come_near(berries);
@@ -681,6 +699,11 @@ impl World {
     /// The key that a button on the screen for this action stands for.
     pub fn key_of(&self, action: usize) -> usize {
         self.bindings.first(action)
+    }
+
+    /// How loud the script wants all music and all sounds.
+    pub fn volumes(&self) -> [f32; 2] {
+        self.volumes.map(|place| place.map_or(1.0, |i| self.ctx.host.shared[i]))
     }
 
     /// Did the script say `paused = 1`?
@@ -771,6 +794,7 @@ impl World {
         if self.program.ties.is_empty() {
             return;
         }
+        let start = self.timer();
         loop {
             let gone = berries.follow();
             if gone.is_empty() {
@@ -783,6 +807,7 @@ impl World {
             }
         }
         tell_children(berries, &self.heirs, &self.has_parent);
+        self.took(Part::Children, start);
         self.saw(berries, Cause::Parent);
     }
 
@@ -1203,6 +1228,7 @@ impl World {
     /// Turns all text berries into letters. Call it after [`World::step`].
     pub fn write(&mut self, berries: &mut Berries, letters: &mut Letters, [view, screen]: [View; 2]) {
         let dt = std::mem::take(&mut self.since);
+        let start = self.timer();
         self.draw_shapes(berries, letters, [view, screen], dt);
         let paused = self.paused();
         self.text_widths.clear();
@@ -1312,12 +1338,14 @@ impl World {
             }
             host.words.clear();
         }
+        self.took(Part::Texts, start);
     }
 
     fn run_all(&mut self, berries: &mut Berries, wanted: impl Fn(Option<usize>, Happens) -> bool) {
         for i in 0..self.program.blocks.len() {
             let block = &self.program.blocks[i];
             if wanted(block.kind, block.happens) {
+                let start = self.timer();
                 match (block.kind, block.happens) {
                     (Some(kind), Happens::Touch(other)) => self.touch(berries, i, kind, other),
                     (Some(kind), _) => {
@@ -1327,7 +1355,21 @@ impl World {
                     (None, _) => self.run(berries, i, 0, 0),
                 }
                 self.add_made(berries);
+                if let (Some(costs), Some(start)) = (self.costs.get_mut(), start) {
+                    costs.block(i, start);
+                }
             }
+        }
+    }
+
+    /// The time now, but only while somebody wants to know what takes how long.
+    fn timer(&self) -> Option<Instant> {
+        self.costs.borrow().as_ref().map(|_| Instant::now())
+    }
+
+    fn took(&mut self, part: Part, start: Option<Instant>) {
+        if let (Some(costs), Some(start)) = (self.costs.get_mut(), start) {
+            costs.part(part, start);
         }
     }
 
@@ -1957,6 +1999,43 @@ mod tests {
         t.world.point(Vec2::new(1920.0, 640.0), Vec2::ZERO, 0.0);
         t.step(0.1);
         assert_eq!((t.values("Menu", "x")[0], t.values("Menu", "y")[0]), (480.0, 0.0));
+    }
+
+    #[test]
+    fn groups_of_sounds_have_their_own_volume() {
+        // The game part comes last on purpose.
+        let mut t = Test::new("berry Bar\n  slider music.volume 0 to 1\n\nberry Voice\n  every frame\n    play coin volume 0.5 in voices\n    play jump\n    voices.volume -= 0.25\n\ngame\n  music.volume 0.8\n  voices.volume 0.5\n  save music.volume voices.volume\n  start\n    make Bar at 0, 0\n    make Voice at 0, 0\n    glide sound.volume to 0 in 1\n");
+        t.step(0.5);
+        let played: Vec<f32> = t.world.ctx.host.played.iter().map(|p| p.1).collect();
+        assert_eq!(played, [0.25, 1.0]);
+        let [music, sounds] = t.world.volumes();
+        assert!(music == 0.8 && sounds > 0.0 && sounds < 1.0, "{sounds}");
+        t.step(0.6);
+        assert_eq!(t.world.volumes()[1], 0.0);
+        let saved = t.world.saved();
+        assert!(saved.contains("volume music 0.8") && saved.contains("volume voices 0"), "{saved}");
+        t.world.use_saved("volume music 0.3\n");
+        assert_eq!(t.world.volumes()[0], 0.3);
+
+        let wrong = |script: &str| Program::new(&[script]).err().expect("has a mistake").message;
+        assert!(wrong("game\n  start\n    play coin in voices\n").contains("Under \"game\", write: voices.volume 1"));
+        assert!(wrong("game\n  voices.volume 1\n  start\n    play coin in voises\n").contains("voices"));
+        assert!(wrong("game\n  save voices.volume\n").contains("no group of sounds"));
+        assert!(wrong("game\n  music.volume -1\n").contains("silent"));
+    }
+
+    #[test]
+    fn what_takes_the_time_is_found() {
+        let mut t = Test::new("game\n  n = 0\n  start\n    make Slow at 0, 0\n    make Quick at 0, 0\n\nberry Quick\n  every frame\n    x += 1\n\nberry Slow\n  every frame\n    repeat 200000\n      n += random(0, 1)\n");
+        t.step(0.1);
+        assert!(t.world.costs.borrow().is_none(), "nobody looks, so nothing is measured");
+        let program = t.world.program().clone();
+        t.world.costs.replace(Some(Costs::new(&program)));
+        t.step(0.1).step(0.1);
+        let found = t.world.costs.get_mut().as_mut().unwrap().take(&program, 3);
+        assert_eq!((found[0].who.as_str(), found[0].what.as_str()), ("Slow", "every frame"), "{found:?}");
+        assert!(found[0].line().contains(" ms  Slow: every frame"));
+        assert!(t.world.costs.get_mut().as_mut().unwrap().take(&program, 3).is_empty(), "it begins again");
     }
 
     #[test]

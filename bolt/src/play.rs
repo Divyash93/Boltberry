@@ -996,6 +996,8 @@ impl Play {
         self.monitor.draw(engine, world, &self.pictures, views);
         self.touch.draw(engine, world, &self.pictures, views[1]);
         let view = world.views(input.window)[0];
+        let [music, sounds] = world.volumes();
+        engine.speaker.set_volumes(music, sounds);
         for (sound, volume, pitch, from) in world.ctx.host.played.drain(..) {
             let (loud, side) = heard(from.into(), view);
             engine.speaker.play_from(self.sounds[sound as usize], volume * loud, pitch, side);

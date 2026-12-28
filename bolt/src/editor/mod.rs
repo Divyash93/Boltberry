@@ -672,6 +672,7 @@ impl Editor {
         self.play.keep_values();
         self.message.clear();
         engine.speaker.stop_music();
+        engine.speaker.set_volumes(1.0, 1.0);
         self.look_outside();
         self.load(engine);
     }

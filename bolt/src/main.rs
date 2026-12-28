@@ -22,6 +22,7 @@ mod boltberry_video;
 mod browser;
 mod cursor;
 mod chase;
+mod costs;
 #[cfg(not(target_arch = "wasm32"))]
 mod crash;
 mod cinema;

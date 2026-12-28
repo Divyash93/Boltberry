@@ -293,6 +293,8 @@ pub struct Speaker {
     asked: Vec<(SoundId, f32, f32, f32)>,
     /// The song that plays now, and how loud.
     music: Option<(Song, f32)>,
+    /// How much quieter than normal all music and all sounds are.
+    less: [f32; 2],
     line: Option<Line>,
     /// How many numbers the loudspeaker takes in a second.
     rate: u32,
@@ -326,7 +328,7 @@ impl Speaker {
     pub fn play_from(&mut self, sound: SoundId, volume: f32, pitch: f32, side: f32) {
         let side = side.max(-1.0).min(1.0);
         // These also turn "not a number" into something harmless.
-        let (volume, pitch) = (volume.max(0.0).min(4.0), pitch.max(0.05).min(20.0));
+        let (volume, pitch) = ((volume * (1.0 - self.less[1])).max(0.0).min(4.0), pitch.max(0.05).min(20.0));
         match self.asked.iter_mut().find(|(id, ..)| *id == sound) {
             Some(asked) if asked.1 < volume => *asked = (sound, volume, pitch, side),
             Some(_) => {}
@@ -337,13 +339,14 @@ impl Speaker {
     /// Plays a song again and again, in place of the one before. A song that plays already goes on.
     pub fn play_music(&mut self, song: &Song, volume: f32) {
         let volume = volume.max(0.0).min(4.0);
+        let less = self.less[0];
         let news = match &mut self.music {
             Some((now, loud)) if now.same(song) => {
                 if *loud == volume {
                     return;
                 }
                 *loud = volume;
-                News::MusicVolume(volume)
+                News::MusicVolume(volume * (1.0 - less))
             }
             _ => {
                 self.music = Some((song.clone(), volume));
@@ -351,11 +354,22 @@ impl Speaker {
                     // This starts the music too.
                     return self.open();
                 }
-                News::Music(Some(Tune::start(song.clone(), volume)))
+                News::Music(Some(Tune::start(song.clone(), volume * (1.0 - less))))
             }
         };
         if let Some(line) = &self.line {
             line.send(news);
+        }
+    }
+
+    /// How loud all music and all sounds are: 1 is normal. Music that plays already changes at once, and
+    /// sounds from the next one on. A [`Sounding`] has to do it by itself.
+    pub fn set_volumes(&mut self, music: f32, sounds: f32) {
+        let less = [music, sounds].map(|v| 1.0 - v.max(0.0).min(4.0));
+        let new = less[0] != self.less[0];
+        self.less = less;
+        if let (true, Some((_, volume)), Some(line)) = (new, &self.music, &self.line) {
+            line.send(News::MusicVolume(volume * (1.0 - less[0])));
         }
     }
 
@@ -404,7 +418,7 @@ impl Speaker {
         self.line = None;
         self.line = self.try_open();
         if let (Some((song, volume)), Some(line)) = (&self.music, &self.line) {
-            line.send(News::Music(Some(Tune::start(song.clone(), *volume))));
+            line.send(News::Music(Some(Tune::start(song.clone(), *volume * (1.0 - self.less[0])))));
         }
     }
 

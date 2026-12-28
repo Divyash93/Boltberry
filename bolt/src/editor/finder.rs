@@ -56,7 +56,7 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 23] = [
+const GAME: [(&str, &str, &str); 25] = [
     ("Begins as", "Window and game file", "window full screen fullscreen maximized resizable size"),
     ("Mouse", "Window and game file", "pointer cursor hide show"),
     ("Icon", "Window and game file", "logo picture exe program"),
@@ -79,6 +79,8 @@ const GAME: [(&str, &str, &str); 23] = [
     ("Fit all", "World and camera", "camera more zoom"),
     ("Size", "World and camera", "world end border level"),
     ("Values for everyone", "Values for everyone", "global variables score lives save"),
+    ("Volume", "Volume", "sound loud quiet mute audio mixer bus master sfx effects"),
+    ("Own group", "Volume", "sound group audio bus mixer voices"),
     ("Own particles", "Own particles", "effect explosion fire smoke"),
 ];
 

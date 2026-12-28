@@ -972,7 +972,7 @@ impl Editor {
     }
 
     /// A setting that is one number. It is dim while the script does not say it.
-    pub(super) fn one_number(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &'static str, value: f32, step: f32, [low, high]: [f32; 2]) {
+    pub(super) fn one_number(&mut self, f: &mut Flow, part: Option<&Part>, label: &str, setting: &str, value: f32, step: f32, [low, high]: [f32; 2]) {
         let berry = part.and_then(|p| p.name.clone());
         let given = part.is_some_and(|p| p.setting(setting).is_some());
         let (r, back) = f.with_cross(&mut self.ui, label, given);
@@ -1300,6 +1300,7 @@ impl Editor {
             }
         }
         self.music_part(f);
+        self.volume_part(f, part.as_ref().map(|p| &p.1));
 
         f.y += 4.0;
         self.ui.rect(Rect::new(f.x - 12.0, f.y, f.wide + 24.0, 1.0), LINE);
@@ -1396,6 +1397,42 @@ impl Editor {
         let path = path.canonicalize().unwrap_or(path);
         home::show_page(path.to_string_lossy().trim_start_matches(r"\\?\"));
         self.message = format!("Save {file} there, and it changes here too");
+    }
+
+    /// How loud all music, all sounds and the own groups are.
+    fn volume_part(&mut self, f: &mut Flow, part: Option<&Part>) {
+        let given = |name: &str| self.program().shared.iter().find(|s| s.0.strip_prefix("volume ") == Some(name)).map(|s| s.1);
+        let own = self.program().shared.iter().filter_map(|s| Some((s.0.strip_prefix("volume ")?, s.1)));
+        // What glides has more hidden values with this name in front.
+        let own: Vec<(String, f32)> = own.filter(|g| !["music", "sound"].contains(&g.0) && !g.0.contains(' ')).map(|g| (g.0.into(), g.1)).collect();
+        let [music, sound] = ["music", "sound"].map(|n| given(n).unwrap_or(1.0));
+        let changed = !own.is_empty() || music != 1.0 || sound != 1.0;
+        if !self.section(f, Sign::Music, "Volume", changed, if own.is_empty() { "" } else { "own groups" }) {
+            return;
+        }
+        for (label, name, value) in [("Music", "music", music), ("Sounds", "sound", sound)] {
+            if self.ui.over(Rect::new(f.x, f.y, f.wide, ROW)) {
+                self.hint = format!("1 is normal and 0 is silent. A script changes it: {name}.volume = 0.5. For a menu: slider {name}.volume 0 to 1");
+            }
+            self.one_number(f, part, label, &format!("{name}.volume"), value, 0.05, [0.0, 4.0]);
+        }
+        for (name, value) in own {
+            if self.ui.over(Rect::new(f.x, f.y, f.wide, ROW)) {
+                self.hint = format!("For sounds of this group, like: play \"hello.wav\" in {name}");
+            }
+            self.one_number(f, part, &name, &format!("{name}.volume"), value, 0.05, [0.0, 4.0]);
+        }
+        let r = f.named(&mut self.ui, "Own group");
+        if self.ui.over(r) {
+            self.hint = "A name for some sounds that get their own volume, like voices. Then press Enter".into();
+        }
+        if let Some(typed) = self.ui.field("new sound group", r, "", false)
+            && typed.done
+            && !typed.text.trim().is_empty()
+        {
+            let name = typed.text.trim().to_string();
+            self.change("", format!("In a script: play coin in {name}"), move |d| d.put(None, &format!("{name}.volume"), Some("1")));
+        }
     }
 
     /// The song that plays when the game or this level starts.

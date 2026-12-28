@@ -343,6 +343,20 @@ pub(crate) fn hidden(all: &mut Checked, name: String, first: f32) -> usize {
     })
 }
 
+/// Where the volume of all music, all sounds, or of one own group stands.
+fn volume_of(all: &mut Checked, group: &str) -> Option<usize> {
+    let name = format!("volume {group}");
+    if ["music", "sound"].contains(&group) {
+        return Some(hidden(all, name, 1.0));
+    }
+    all.shared.iter().position(|s| s.0 == name)
+}
+
+fn no_group(all: &Checked, name: &str) -> String {
+    let hint = guess(name, all.shared.iter().filter_map(|s| s.0.strip_prefix("volume ")).chain(["music", "sound"]));
+    format!("There is no group of sounds called \"{name}\"{hint}. Under \"game\", write: {name}.volume 1")
+}
+
 /// The same for words.
 fn hidden_words(all: &mut Checked, name: String) -> usize {
     let place = hidden(all, name, 0.0);
@@ -888,6 +902,10 @@ impl Scope<'_> {
                         self.hidden(format!("camera {name}"), (name == "zoom") as u8 as f32)
                     }
                 }
+                _ if name == "volume" && !self.all.kinds.iter().any(|k| k.name == *owner) => match volume_of(self.all, owner) {
+                    Some(place) => Num::Shared(place),
+                    None => return fail(at, no_group(self.all, owner)),
+                },
                 _ if !self.all.kinds.iter().any(|k| k.name == *owner) && !effects::parts_of(owner).is_empty() => {
                     match effects::screen_word(&format!("{owner}.{name}")) {
                         Some(c) => self.hidden(format!("effect {}", c.name), c.first),
@@ -1385,7 +1403,7 @@ impl Scope<'_> {
                 };
                 Do::Go(Go::Level(i))
             }
-            What::Play(sound, volume, pitch, here) => {
+            What::Play(sound, volume, pitch, here, group) => {
                 if let Sound::Ready(name) = sound
                     && !SOUNDS.contains(&name.as_str())
                 {
@@ -1403,7 +1421,15 @@ impl Scope<'_> {
                     (true, Some(_)) => [Num::Me(0), Num::Me(1)],
                     (true, None) => return fail(at, "The game itself has no place. Only a berry can play a sound here"),
                 };
-                Do::Play(place, self.num(at, volume)?, self.num(at, pitch)?, from)
+                let mut volume = self.num(at, volume)?;
+                // The volume of `sound` counts for all of them, and the player adds that later.
+                if let Some(group) = group.as_ref().filter(|g| *g != "sound") {
+                    let Some(place) = volume_of(self.all, group).filter(|_| group != "music") else {
+                        return fail(at, no_group(self.all, group));
+                    };
+                    volume = Num::Op(Op::Mul, volume.into(), Num::Shared(place).into());
+                }
+                Do::Play(place, volume, self.num(at, pitch)?, from)
             }
             What::Glide(owner, name, to, seconds, how) => {
                 if matches!(owner.as_deref(), Some("mouse" | "stick" | "stick2" | "trigger" | "area")) {
@@ -1794,6 +1820,15 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     ("phone", Setting::Words(w)) => phone.extend(w.iter().map(|w| (*at, w.clone()))),
                     ("phone", _) => return fail(*at, PHONE),
                     ("keys", _) => return fail(*at, "Write a name, and the keys for it, like: keys jump space w padA"),
+                    _ if name.strip_suffix(".volume").is_some_and(|group| group != "video") => {
+                        let group = name.strip_suffix(".volume").unwrap();
+                        let [volume] = numbers(*at, name, setting, &format!("{name} 0.5"))?;
+                        if volume < 0.0 {
+                            return fail(*at, format!("{name} goes from 0, which is silent, over 1, which is normal, up to 4"));
+                        }
+                        let place = hidden(&mut all, format!("volume {group}"), volume);
+                        all.shared[place].1 = volume;
+                    }
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
                         let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "phone", "window", "pointer", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
@@ -2332,7 +2367,12 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         }
     }
     for (at, name) in saved {
-        let name = if name == "language" { "language now".into() } else { name };
+        let name = match name.strip_suffix(".volume") {
+            Some(group) if volume_of(&mut all, group).is_some() => format!("volume {group}"),
+            Some(group) => return fail(at, no_group(&all, group)),
+            None if name == "language" => "language now".into(),
+            None => name,
+        };
         if name == "language now" {
             hidden(&mut all, name.clone(), 0.0);
         }
