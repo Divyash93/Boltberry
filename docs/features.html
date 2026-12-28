@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html">Script commands</a><a href="features.html" aria-current=page>Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#lists">Lists</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#go-back-in-time">Go back in time</a><a href="#why-did-that-happen">Why did that happen?</a><a href="#in-a-browser-and-on-phones">In a browser and on phones</a><a href="#standing-corners-fonts-and-keys">Standing, corners, fonts and keys</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#state-machines">State machines</a><a href="#lists">Lists</a><a href="#menus-and-dialogs">Menus and dialogs</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a><a href="#scene-and-pieces">Scene and pieces</a><a href="#tile-maps">Tile maps</a><a href="#draw">Draw</a><a href="#shader-creator">Shader creator</a><a href="#characters-with-bones">Characters with bones</a><a href="#physics">Physics</a><a href="#light-and-effects">Light and effects</a><a href="#backgrounds-and-camera">Backgrounds and camera</a><a href="#levels-and-saving">Levels and saving</a><a href="#menus-and-gamepad">Menus and gamepad</a><a href="#sound-and-video">Sound and video</a><a href="#big-worlds-and-enemies">Big worlds and enemies</a><a href="#languages">Languages</a><a href="#speed">Speed</a></nav></aside><main>
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -41,6 +41,19 @@ Very big games keep less than a minute.</p>
 </ol>
 <p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
 Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
+
+<h2 id="in-a-browser-and-on-phones">In a browser and on phones</h2>
+<figure><a href="pics/phone.webp"><img src="pics/phone.webp" width="1600" height="841" alt="The game Hills with two arrow buttons on the left and a jump button on the right" loading=lazy></a><figcaption>One finger runs, the other one jumps.</figcaption></figure>
+<p>Press <strong>Make a web page (.html)</strong> in Project settings. The whole game is in one file, and it plays in a browser without a
+download. Your scripts become machine code there too.</p>
+<ul>
+<li>For phones, open <strong>On a phone</strong> in Project settings. Choose a stick or two arrows, and which buttons you need.</li>
+<li>In a script it is one line: <code>phone stick jump</code>. With <code>press jump</code>, a berry with your own picture is a button.</li>
+<li><strong>Try it here</strong> shows the buttons when you press Play in the editor, and the mouse is the finger.</li>
+</ul>
+<p>Play <a href="play/catch.html">Catch</a>, <a href="play/hills.html">Hills</a> or <a href="play/storm.html">50,000 berries</a>.</p>
+<p class="note">Tested in Edge and Chrome on Windows, not yet in Firefox, in Safari or on a real phone. Videos stay black in a browser.</p>
+<p><a href="script.html#buttons-and-a-stick-for-phones">The commands</a></p><p><a href="guide.html#give-your-game-to-friends">How to give your friends a link</a></p>
 
 <h2 id="standing-corners-fonts-and-keys">Standing, corners, fonts and keys</h2>
 <figure><a href="pics/small.webp"><img src="pics/small.webp" width="1600" height="841" alt="Yellow players in front of and behind trees, a title with rainbow colours, and a box with clean corners" loading=lazy></a><figcaption>Who is lower is in front. The title has a shader, and the box keeps its corners.</figcaption></figure>

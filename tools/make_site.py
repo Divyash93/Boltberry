@@ -8,6 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 README = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 REPO = "https://github.com/Divyash93/Boltberry"
+VERSION = re.search(r'^version = "(.*)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 
 WORDS = set("""game berry piece level effect language start every frame seconds second touch if else repeat let make at remove
 me other all last play music stop show and or not next restart go to use tile map edges tie untie rope rod spring hinge strength

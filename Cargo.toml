@@ -3,7 +3,7 @@ resolver = "3"
 members = ["bolt", "bones", "catch", "engine", "paths", "script", "speedtest", "video"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 authors = ["Divyash"]
 license = "MIT"

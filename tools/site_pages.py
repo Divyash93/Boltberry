@@ -1,7 +1,7 @@
 """The words of the website. make_site.py turns them into pages."""
 import re
 
-from make_site import REPO, README, berry, h2, markdown, name, page, part, picture, plain, table, words
+from make_site import REPO, README, VERSION, berry, h2, markdown, name, page, part, picture, plain, table, words
 
 DOWNLOAD = REPO + "/releases/latest"
 OSTEON = "https://github.com/Divyash93/Osteon2D/releases/latest"
@@ -80,11 +80,23 @@ def home():
 <div>
 <h1>Make 2D games with a mouse and a few lines</h1>
 <p>Boltberry is a 2D game engine with its own editor and its own small script language. Scripts become real
-machine code, and a change in a script shows in the running game at once.</p>
-<a class="go" href="{DOWNLOAD}">Download for Windows</a> <a href="play/catch.html">Play a game right here</a> <a href="guide.html">Read the user guide</a>
+machine code, and a change in a script shows in the running game at once. Your friends play it on Windows, or from a link in their browser.</p>
+<a class="go" href="{DOWNLOAD}">Download {VERSION} for Windows</a> <a href="play/catch.html">Play a game right here</a> <a href="guide.html">Read the user guide</a>
 </div>
 {picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
 </section>
+
+{h2("New in 0.3.0")}
+<div class="pair">
+<ul>
+<li><strong>Games in the browser:</strong> one button makes a web page out of your game. Put it online and send a link.</li>
+<li><strong>Phones:</strong> a stick and buttons on the screen, and more than one finger. One line in the script is enough.</li>
+<li><strong>Project settings:</strong> how the window begins, the mouse, and the icon, version and author of your game.</li>
+<li><strong>Settings of the editor:</strong> how big everything is, where your games are kept, and a list of all keys.</li>
+<li><strong>Import project</strong> from a .zip file or a folder, and a button that hides the grid.</li>
+</ul>
+{picture("phone", "The game Hills with two arrow buttons on the left and a jump button on the right", "Hills on a phone. <a href='play/hills.html'>Play it</a>")}
+</div>
 
 {h2("A whole coin")}
 <div class="pair">
@@ -200,8 +212,6 @@ everything is, how big the scripts are written, if it starts with your last game
 {picture("settings", "The settings of the editor")}
 <p>The grid button at the top left of the scene, or <kbd>G</kbd>, hides the thin lines. Only the two lines through the middle stay. The magnet next to it
 makes berries line up in steps.</p>
-<p class="note">Import project, both kinds of new settings and the grid button are newer than version 0.2.0, the download. Until the next version, build Boltberry yourself to get them.</p>
-
 {h2(side[4])}
 <ul>
 <li>Drop a .png file into the window: it becomes a new berry.</li>
@@ -237,8 +247,7 @@ plays it, and <strong>Try it</strong> next to the button opens it. To give your 
 button. For a game with keys, open <strong>On a phone</strong> in Project settings: choose a stick or two arrows, and write which
 buttons you need, like <code>jump</code>. Only people with a touch screen see them. <strong>Try it here</strong> shows them when you press
 Play, and the mouse is the finger. <a href="script.html#buttons-and-a-stick-for-phones">More about it</a>.
-Try <a href="play/catch.html">Catch</a> or <a href="play/hills.html">Hills</a> in your browser, or on your phone.
-This is newer than version 0.2.0, the download.</p>
+Try <a href="play/catch.html">Catch</a> or <a href="play/hills.html">Hills</a> in your browser, or on your phone.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
 """
@@ -319,7 +328,7 @@ def features():
     more = lambda title, text="The commands": f'<p><a href="script.html#{name(title)}">{text}</a></p>'
 
     tables = markdown(part("Speed so far").replace("Not compared with other engines yet.", ""))
-    return [side[13], side[14], "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Lists", "Menus and dialogs", "Aseprite and Tiled", *side[:7], side[15], *side[7:13]], f"""
+    return [side[13], side[14], "In a browser and on phones", "Standing, corners, fonts and keys", "Shadows, relief, water and trails", "State machines", "Lists", "Menus and dialogs", "Aseprite and Tiled", *side[:7], side[15], *side[7:13]], f"""
 <h1>Features</h1>
 <p>What Boltberry can do, and how to use it. Everything here works with the mouse in the editor, in a script, or both.</p>
 
@@ -347,6 +356,19 @@ Very big games keep less than a minute.</p>
 </ol>
 <p>When you click where nothing is, you see which berries were removed just now, where that was, and by which line.
 Nothing is written down while you play, so your game does not get slower. The last seconds are played again only when you ask.</p>
+
+{h2("In a browser and on phones")}
+{picture("phone", "The game Hills with two arrow buttons on the left and a jump button on the right", "One finger runs, the other one jumps.")}
+<p>Press <strong>Make a web page (.html)</strong> in Project settings. The whole game is in one file, and it plays in a browser without a
+download. Your scripts become machine code there too.</p>
+<ul>
+<li>For phones, open <strong>On a phone</strong> in Project settings. Choose a stick or two arrows, and which buttons you need.</li>
+<li>In a script it is one line: <code>phone stick jump</code>. With <code>press jump</code>, a berry with your own picture is a button.</li>
+<li><strong>Try it here</strong> shows the buttons when you press Play in the editor, and the mouse is the finger.</li>
+</ul>
+<p>Play <a href="play/catch.html">Catch</a>, <a href="play/hills.html">Hills</a> or <a href="play/storm.html">50,000 berries</a>.</p>
+<p class="note">Tested in Edge and Chrome on Windows, not yet in Firefox, in Safari or on a real phone. Videos stay black in a browser.</p>
+{more("Buttons and a stick for phones")}<p><a href="guide.html#give-your-game-to-friends">How to give your friends a link</a></p>
 
 {h2("Standing, corners, fonts and keys")}
 {picture("small", "Yellow players in front of and behind trees, a title with rainbow colours, and a box with clean corners", "Who is lower is in front. The title has a shader, and the box keeps its corners.")}
