@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// How a video is opened.
 #[derive(Clone, Debug)]
@@ -62,6 +63,10 @@ struct Queue {
     /// Used frames, whose memory is used again.
     spare: Vec<Frame>,
 }
+
+/// So long the end of a video may stop the game, and so long opening one may take.
+const PATIENCE: Duration = Duration::from_millis(100);
+const OPENING: Duration = Duration::from_secs(20);
 
 /// What the game, the sound thread and the two workers share.
 struct Shared {
@@ -210,10 +215,13 @@ impl Video {
             let shared = video.shared.clone();
             video.work("video sound", move || work::sound(&shared, &source, rate, say_sound))?;
         }
-        let stopped = |_| "the video thread stopped".to_string();
-        (video.size, video.on_card) = picture.recv().map_err(stopped)??;
+        let stopped = |e| match e {
+            mpsc::RecvTimeoutError::Timeout => "Windows does not answer".to_string(),
+            mpsc::RecvTimeoutError::Disconnected => "the video thread stopped".to_string(),
+        };
+        (video.size, video.on_card) = picture.recv_timeout(OPENING).map_err(stopped)??;
         video.has_sound = with_sound
-            && sound.recv().map_err(stopped)?.unwrap_or_else(|e| {
+            && sound.recv_timeout(OPENING).map_err(stopped)?.unwrap_or_else(|e| {
                 video.shared.complain(format!("the sound is missing: {e}"));
                 false
             });
@@ -444,8 +452,11 @@ impl Drop for Video {
         // With the lock held, no worker is between looking at `stop` and going to sleep.
         drop(self.shared.queue());
         self.shared.bell.notify_all();
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
+        // Most of the time they are done at once. A decoder that is busy or stuck in Windows must not stop the game:
+        // then the worker goes on alone. All that it uses belongs to it, and it ends by itself.
+        let start = Instant::now();
+        while self.workers.iter().any(|w| !w.is_finished()) && start.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }

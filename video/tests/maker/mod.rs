@@ -41,7 +41,8 @@ pub fn number(width: u32, height: u32, first: impl Fn(u32, u32) -> u8) -> u32 {
 
 /// A folder of our own for test files.
 pub fn folder() -> PathBuf {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/videos");
+    // Two runs at the same time need two folders.
+    let folder = std::env::var("BOLTBERRY_TEST_VIDEOS").map_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/videos"), PathBuf::from);
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }

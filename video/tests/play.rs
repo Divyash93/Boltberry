@@ -446,12 +446,25 @@ fn broken_files_never_crash_or_hang() {
 /// Makes a file with ffmpeg. `None` when this computer has no ffmpeg.
 fn ffmpeg(name: &str, options: &str) -> Option<PathBuf> {
     let path = maker::folder().join(name);
-    let made = Command::new("ffmpeg").args(["-y", "-v", "error"]).args(options.split(' ')).arg(&path).status();
-    match made {
-        Ok(status) => assert!(status.success()),
-        Err(_) => println!("no ffmpeg here, left out: {name}"),
+    let mut command = Command::new("ffmpeg");
+    let made = command.args(["-y", "-v", "error"]).args(options.split(' ')).arg(&path).stdin(std::process::Stdio::null()).spawn();
+    let Ok(mut made) = made else {
+        println!("no ffmpeg here, left out: {name}");
+        return None;
+    };
+    // Now and then a test never ended. If it is ffmpeg, this says so.
+    let start = Instant::now();
+    loop {
+        if let Some(status) = made.try_wait().unwrap() {
+            assert!(status.success());
+            return Some(path);
+        }
+        if start.elapsed() > Duration::from_secs(40) {
+            let _ = made.kill();
+            panic!("ffmpeg did not end: {name}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
-    made.is_ok().then_some(path)
 }
 
 /// Left upper corner red, right upper corner green, the rest blue.
