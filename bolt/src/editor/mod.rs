@@ -1134,6 +1134,31 @@ impl Editor {
         (asked(held, Does::Undo), other || asked(held, Does::Redo))
     }
 
+    /// Nothing moves and nobody does anything, so a few pictures in each second are enough.
+    fn is_calm(&self, engine: &Engine) -> bool {
+        if !engine.is_in_front() {
+            return true;
+        }
+        if self.ui.down || self.brush.is_some() || self.ui.is_lit() {
+            return false;
+        }
+        let Some(program) = self.play.world.as_ref().map(|w| w.program()) else { return true };
+        let moving = |kind: usize| {
+            let kind = &program.kinds[kind];
+            !kind.clips.is_empty() || kind.shader.is_some() || kind.water.is_some() || matches!(kind.picture, boltberry_script::Picture::Bones(_))
+        };
+        let screen = &engine.eye.screen;
+        match self.page {
+            Page::Home | Page::Script => true,
+            Page::Scene => {
+                screen.shader.is_none() && (screen.noise == 0.0 || screen.noise_seed == 0.0)
+                    && !self.shown.iter().chain(&self.always).any(|b| moving(b.kind))
+                    && !(self.desk.tab == Some(drawer::Tab::Files) && program.kinds.iter().any(|k| !k.clips.is_empty()))
+            }
+            _ => false,
+        }
+    }
+
     /// Keys that work on every page.
     fn use_keys(&mut self, engine: &mut Engine) {
         if self.covered {
@@ -1178,6 +1203,9 @@ fn held_now(engine: &Engine) -> cursor::Held {
         alt: key(Key::AltLeft, Key::AltRight),
     }
 }
+
+/// How long one picture stays when nothing moves. Longer than this counts as a stall.
+const CALM: f32 = 0.1;
 
 impl Game for Editor {
     fn start(&mut self, engine: &mut Engine) {
@@ -1344,6 +1372,10 @@ impl Game for Editor {
                 }
                 self.ui.draw(engine, self.tables.as_mut().unwrap(), eye);
                 self.scene_effects(engine, page == Page::Scene && self.page == page);
+                engine.most = None;
+                if self.is_calm(engine) {
+                    engine.rest(CALM);
+                }
                 let title = match page {
                     Page::Home => "Boltberry editor".into(),
                     _ => format!("{} - Boltberry editor", self.program().game.title),

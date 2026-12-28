@@ -114,6 +114,8 @@ pub struct GameInfo {
     pub window: Window,
     /// The mouse can not be seen over the game.
     pub no_pointer: bool,
+    /// The most pictures in each second. None is as many as the screen shows.
+    pub pace: Option<f32>,
     /// The picture of the program, and where it is written.
     pub icon: Option<(At, String)>,
     /// What Windows shows in the properties of the finished game.
@@ -175,7 +177,7 @@ impl Default for Follow {
 
 impl Default for GameInfo {
     fn default() -> Self {
-        Self { phone: Vec::new(), title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None, window: Window::Normal, no_pointer: false, icon: None, version: String::new(), author: String::new() }
+        Self { phone: Vec::new(), title: "Boltberry game".into(), size: [960.0, 640.0], background: [28, 26, 38, 255], sharp: false, pace: None, gravity: 900.0, camera: Vec::new(), follow: Follow::default(), glides: Vec::new(), world: None, area: None, tint: [255; 4], shader: None, font: None, window: Window::Normal, no_pointer: false, icon: None, version: String::new(), author: String::new() }
     }
 }
 

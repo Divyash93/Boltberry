@@ -91,6 +91,7 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("background |", Game, "The color behind everything", ""),
     ("pixels sharp", Game, "Pixel art stays sharp", "filter nearest"),
     ("window full", Game, "It begins on the whole screen", "fullscreen"),
+    ("pace 60", Game, "At most 60 pictures each second", "fps frame limit battery"),
     ("window big", Game, "It begins in a big window", "maximized"),
     ("pointer off", Game, "Hides the mouse", "cursor"),
     ("icon \"|\"", Game, "The picture of the finished game", ""),

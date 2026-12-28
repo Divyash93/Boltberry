@@ -875,6 +875,7 @@ impl Game for Play {
 impl Play {
     /// Plays one frame. Gives back what went wrong, if the game can not go on.
     pub fn frame(&mut self, engine: &mut Engine, dt: f32) -> Option<String> {
+        engine.most = self.world.as_ref().and_then(|w| w.program().game.pace);
         // A finished game keeps its numbers for itself.
         let real = dt;
         let dt = if self.finished.is_some() { dt } else { self.monitor.time(engine, dt) };

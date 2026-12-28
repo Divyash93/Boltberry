@@ -56,9 +56,10 @@ const LINES: usize = 12;
 const WIDE: f32 = 460.0;
 
 /// Settings of the game: their name, their part of the right side, and words that find them.
-const GAME: [(&str, &str, &str); 25] = [
+const GAME: [(&str, &str, &str); 26] = [
     ("Begins as", "Window and game file", "window full screen fullscreen maximized resizable size"),
     ("Mouse", "Window and game file", "pointer cursor hide show"),
+    ("Pictures a second", "Window and game file", "fps frame rate limit framerate cap battery vsync pace"),
     ("Icon", "Window and game file", "logo picture exe program"),
     ("Version", "Window and game file", "number release"),
     ("Author", "Window and game file", "name company studio publisher"),

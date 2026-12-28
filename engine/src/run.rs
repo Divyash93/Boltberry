@@ -1,4 +1,4 @@
-use crate::{Berries, Camera, Sight, Filter, Gamepad, GpuInfo, Letters, Picture, ShaderId, Speaker, TextureId, gpu::Gpu, letters::SHEET};
+use crate::{Berries, Camera, Sight, Filter, Gamepad, GpuInfo, Letters, Picture, ShaderId, Speaker, TextureId, gpu::Gpu, letters::SHEET, pace::Pace};
 use glam::Vec2;
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 #[cfg(not(target_arch = "wasm32"))]
@@ -105,6 +105,9 @@ const MOUSE: u64 = u64::MAX;
 /// Everything a game can touch. Pictures and berries are named by plain ids,
 /// so a script can call these same functions later.
 pub struct Engine {
+    /// At most so many pictures in each second. None is as many as the screen can show.
+    pub most: Option<f32>,
+    rest: f32,
     pub berries: Berries,
     pub letters: Letters,
     pub speaker: Speaker,
@@ -288,6 +291,17 @@ impl Engine {
         }
     }
 
+    /// Nothing moves right now: the next picture may come so many seconds later. A key or the mouse
+    /// ends that at once. It counts for one picture, so say it again in each.
+    pub fn rest(&mut self, seconds: f32) {
+        self.rest = seconds;
+    }
+
+    /// Is this the window that gets the keys?
+    pub fn is_in_front(&self) -> bool {
+        self.window.has_focus()
+    }
+
     pub fn times(&self) -> FrameTimes {
         self.times
     }
@@ -326,6 +340,7 @@ struct App<G> {
     game: G,
     engine: Option<Engine>,
     last: Instant,
+    pace: Pace,
     error: Option<String>,
     /// The finger that is the mouse now.
     finger: Option<u64>,
@@ -363,6 +378,7 @@ impl<G: Game> App<G> {
         engine.gamepad.look();
         // After a long stall, move the game a little instead of jumping far ahead.
         self.game.update(engine, total.min(0.1));
+        self.pace.drawn(start, engine.most, std::mem::take(&mut engine.rest));
         engine.berries.tidy();
         engine.speaker.send();
         engine.pressed.clear();
@@ -400,6 +416,8 @@ impl<G: Game> App<G> {
     fn begin(&mut self, mut gpu: Gpu, window: Arc<Window>) {
         let sheet = gpu.add_sheet(SHEET);
         let mut engine = Engine {
+            most: None,
+            rest: 0.0,
             berries: Berries::default(),
             letters: Letters::new(sheet),
             speaker: Speaker::default(),
@@ -433,6 +451,11 @@ impl<G: Game> App<G> {
             pointer_hidden: false,
         };
         self.game.start(&mut engine);
+        #[cfg(not(target_arch = "wasm32"))]
+        let speed = engine.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |r| r as f32 / 1000.0);
+        #[cfg(target_arch = "wasm32")]
+        let speed = 60.0;
+        self.pace = Pace::new(self.config.vsync.then_some(speed), Instant::now());
         self.engine = Some(engine);
         self.last = Instant::now();
     }
@@ -544,6 +567,9 @@ impl<G: Game> ApplicationHandler for App<G> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.pace.happened(Instant::now());
+        }
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(engine) = &mut self.engine {
@@ -646,7 +672,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             WindowEvent::RedrawRequested => {
                 #[cfg(target_arch = "wasm32")]
                 self.start_if_ready(event_loop);
-                self.frame();
+                // A browser asks for a picture whenever its screen shows one.
+                if !cfg!(target_arch = "wasm32") || self.pace.wait(Instant::now()).is_none() {
+                    self.frame();
+                }
                 if self.engine.as_ref().is_some_and(|e| e.quit) {
                     event_loop.exit();
                 }
@@ -655,7 +684,14 @@ impl<G: Game> ApplicationHandler for App<G> {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(until) = self.pace.wait(Instant::now()) {
+            return event_loop.set_control_flow(ControlFlow::WaitUntil(until));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Poll);
+        }
         if let Some(engine) = &self.engine {
             engine.window.request_redraw();
         }
@@ -671,7 +707,7 @@ impl<G: Game> ApplicationHandler for App<G> {
 pub fn run(config: Config, game: impl Game) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App { config, game, engine: None, last: Instant::now(), error: None, finger: None };
+    let mut app = App { config, game, engine: None, last: Instant::now(), pace: Pace::new(None, Instant::now()), error: None, finger: None };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)
 }
@@ -686,6 +722,6 @@ pub fn run(config: Config, game: impl Game + 'static) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     // The browser says when it is time for the next picture.
     event_loop.set_control_flow(ControlFlow::Wait);
-    event_loop.spawn_app(App { config, game, engine: None, last: Instant::now(), error: None, finger: None, coming: None });
+    event_loop.spawn_app(App { config, game, engine: None, last: Instant::now(), pace: Pace::new(None, Instant::now()), error: None, finger: None, coming: None });
     Ok(())
 }

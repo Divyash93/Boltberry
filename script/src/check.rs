@@ -1792,6 +1792,13 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     ("window", _) => return fail(*at, "Write how the window begins: window normal, window fixed, window big or window full"),
                     ("pointer", Setting::Words(w)) if matches!(w[..], [ref w] if w == "on" || w == "off") => all.game.no_pointer = w[0] == "off",
                     ("pointer", _) => return fail(*at, "Write: pointer off, to hide the mouse over the game. Or: pointer on"),
+                    ("pace", _) => {
+                        let [pace] = numbers(*at, name, setting, "pace 60")?;
+                        if !(10.0..=1000.0).contains(&pace) {
+                            return fail(*at, "The pace is the most pictures in each second, from 10 to 1000");
+                        }
+                        all.game.pace = Some(pace);
+                    }
                     ("icon", Setting::Text(file)) => all.game.icon = Some((*at, file.clone())),
                     ("icon", _) => return fail(*at, "Write which picture the finished game gets, like: icon \"icon.png\""),
                     ("version", Setting::Text(t)) => all.game.version = t.clone(),
@@ -1831,7 +1838,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     }
                     _ if effects::check_screen(&mut all, *at, name, setting)? => {}
                     _ => {
-                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "phone", "window", "pointer", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
+                        let hint = guess(name, ["title", "size", "background", "pixels", "gravity", "camera", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "world", "save", "list", "tile", "shader", "tint", "font", "keys", "phone", "window", "pointer", "pace", "icon", "version", "author"].into_iter().chain(["glow"]).chain(effects::SCREEN.iter().map(|s| s.name)));
                         return fail(*at, format!("A game has no setting \"{name}\"{hint}"));
                     }
                 }

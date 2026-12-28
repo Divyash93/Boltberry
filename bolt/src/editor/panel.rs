@@ -1349,6 +1349,12 @@ impl Editor {
         if let Some(i) = self.ui.choices(r, &["shown", "hidden"], Some(game.no_pointer as usize), |_| self.hint = "If the mouse can be seen over the game".into()) {
             self.set(None, "pointer", (i == 1).then(|| "off".into()));
         }
+        let r = f.named(&mut self.ui, "Pictures a second");
+        let paces = [None, Some(30.0), Some(60.0), Some(120.0)];
+        let help = "The most pictures in each second. Fewer save battery. The screen of the player can also show fewer than this";
+        if let Some(i) = self.ui.choices(r, &["Screen", "30", "60", "120"], paces.iter().position(|p| *p == game.pace), |_| self.hint = help.into()) {
+            self.set(None, "pace", paces[i].map(number_text));
+        }
         let pictures: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Picture).cloned().collect();
         let own = pictures.iter().any(|p| p == crate::files::ICON);
         let usual = if own { crate::files::ICON } else { "None" };

@@ -465,6 +465,11 @@ impl Ui {
         self.flash_at = None;
     }
 
+    /// Does something shine, to be found?
+    pub fn is_lit(&self) -> bool {
+        self.flash.is_some()
+    }
+
     /// Is this lit up now? Remembers where it is, so a list can move there.
     pub fn flashes(&mut self, name: &str, r: Rect) -> bool {
         let lit = self.flash.as_ref().is_some_and(|f| f.0 == name);
