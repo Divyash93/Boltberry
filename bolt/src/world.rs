@@ -16,7 +16,7 @@ mod talk;
 
 pub use widgets::Typed;
 use boltberry::{
-    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, TextureId, Vec2, View, Writing,
+    ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, Stretch, Stretches, TextureId, Vec2, View, Writing,
     X, Y, Z, cores,
 };
 use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
@@ -141,6 +141,12 @@ impl Places {
             wide: columns("text wide"),
         }
     }
+}
+
+/// Half the width and height of one berry, before it is turned.
+pub fn half_of(info: &KindInfo, table: &boltberry::Table, row: usize) -> Vec2 {
+    let half = Vec2::from(info.size).abs() * 0.5;
+    table.stretch(row).map_or(half, |s| half * s.scale.abs())
 }
 
 /// With what a berry touches.
@@ -274,6 +280,7 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
                     _ => [0, 0, u16::MAX, u16::MAX],
                 },
                 size: k.size.into(),
+                shear: 0.0,
             },
             reach: match k.half {
                 None => k.reach + more,
@@ -287,8 +294,9 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
         });
         berries.table_mut(id).far = far_of(k);
         berries.table_mut(id).stands = k.foot().map(Stand::Below);
+        berries.table_mut(id).stretches = k.stretch().map(|first| Stretches { first, more });
         // A ball is the same however it is turned.
-        if !k.corners.is_empty() || (k.half.is_some() && k.stands_turned()) {
+        if !k.corners.is_empty() || (k.stands_turned() && (k.half.is_some() || k.stretch().is_some())) {
             berries.table_mut(id).set_form(&parts_of(k), k.stands_turned(), more);
         }
         id
@@ -1008,6 +1016,7 @@ impl World {
 
     /// Shows the right frame of every animated berry, `dt` seconds later.
     pub fn animate(&mut self, berries: &mut Berries, dt: f32) {
+        self.kinds.iter().for_each(|kind| berries.table_mut(*kind).show_stretches());
         for (kind, info) in self.kinds.iter().zip(&self.program.kinds) {
             let column = |name: &str| info.columns.iter().position(|c| c.0 == name).expect("always there");
             if !info.states.is_empty() {
@@ -1121,7 +1130,12 @@ impl World {
                     writing.color = if light { [28, 26, 38, info.color[3]] } else { [255, 255, 255, info.color[3]] };
                 }
                 let view = if info.fixed { screen } else { view };
-                let foot = writing.place.y - info.foot().unwrap_or(0.0);
+                let stretch = from.stretch(row).unwrap_or(Stretch::NONE);
+                // The letters are written as high as they will be, so they stay sharp.
+                let high = stretch.scale.y.abs().max(0.01);
+                writing.size *= high;
+                let (at, turned) = (writing.place, writing.angle);
+                let foot = writing.place.y - info.foot().unwrap_or(0.0) * high;
                 let own = info.shader.as_ref().filter(|_| shaded_text(info)).map(|s| s.own.iter().map(|c| from.column(*c)[row]).collect::<Vec<_>>());
                 let begin = berries.table(sheet).len();
                 let mut words = writing.text.to_string();
@@ -1142,7 +1156,7 @@ impl World {
                         (before[row], ready[row]) = (number, (shown[row] >= count as f32) as u8 as f32);
                         left = shown[row] as usize;
                     }
-                    let lines = widgets::lines(&words, info.wide, |t| letters.seen_width(view, t, writing.size, writing.font));
+                    let lines = widgets::lines(&words, info.wide.map(|w| w * high), |t| letters.seen_width(view, t, writing.size, writing.font));
                     let step = Vec2::from_angle(writing.angle.to_radians()).rotate(Vec2::new(0.0, writing.size * -1.35));
                     // Words on a berry stay in its middle. Others begin at their place and go down.
                     let first = if info.label { step * (lines.len() - 1) as f32 * -0.5 } else { Vec2::ZERO };
@@ -1162,6 +1176,12 @@ impl World {
                             letters.write(berries.table_mut(sheet), view, Writing { text: &part, ..writing });
                         }
                     }
+                }
+                if stretch != Stretch::NONE {
+                    let rest = Stretch { scale: stretch.scale / high, ..stretch };
+                    let sheet = berries.table_mut(sheet);
+                    sheet.stretch_rows(begin..sheet.len(), at, turned, rest);
+                    width *= rest.scale.x.abs();
                 }
                 if info.stands.is_some() || own.is_some() {
                     let sheet = berries.table_mut(sheet);
@@ -1422,6 +1442,32 @@ mod tests {
         assert_eq!((label.stands, label.column(LETTER_FOOT)), (Some(Stand::Column(LETTER_FOOT)), &[70.0; 2][..]));
         assert_eq!((text.stands, text.column(LETTER_VALUES)), (None, &[7.0; 3][..]));
         assert_eq!(t.berries.table(t.world.kinds[0]).stands, Some(Stand::Below(30.0)));
+    }
+
+    #[test]
+    fn single_berries_are_bigger_and_slanted() {
+        let mut t = Test::new("game\n  hits = 0\n  start\n    make Box at 0, 0\n    make Box at 200, 0\n      scale = 2\n      scaley = -1.5\n      shear = 45\nberry Box\n  size 40 20\n  solid\n  every frame\n    if clicked\n      hits += 1\n");
+        t.step(0.0);
+        let looks: Vec<_> = t.berries.table(t.world.kinds[0]).looks().iter().map(|l| (l.size, l.shear)).collect();
+        assert_eq!(looks[0], (Vec2::new(40.0, 20.0), 0.0));
+        assert_eq!(looks[1].0, Vec2::new(80.0, -60.0));
+        assert!((looks[1].1 - 1.0).abs() < 1e-5);
+        // A click where only the big one reaches.
+        t.press(&["mouse"], [235.0, 25.0], true).press(&[], [0.0, 0.0], false).press(&["mouse"], [35.0, 0.0], true);
+        assert_eq!(t.shared("hits"), 1.0);
+    }
+
+    #[test]
+    fn texts_and_buttons_can_be_bigger() {
+        let mut t = Test::new("game\n  volume = 0.5\n  start\n    make Word at 0, 0\n    make Word at 0, 0\n      scale = 2\n    make Bar at 0, 0\n    make Bar at 0, 0\n      scalex = 3\nberry Word\n  text \"Hello\"\n  size 30\n  every frame\n    if clicked\n      remove me\nberry Bar\n  slider volume 0 to 1\n  size 100 20\n");
+        t.step(0.0);
+        t.world.write(&mut t.berries, &mut Letters::new(Default::default()), [VIEW; 2]);
+        let widths: Vec<f32> = t.world.text_widths.iter().map(|w| w.2).collect();
+        assert!((widths[1] / widths[0] - 2.0).abs() < 0.05, "{widths:?}");
+        let shapes = t.berries.table(t.world.shapes[1].unwrap());
+        let far = |range: std::ops::Range<usize>| range.map(|i| shapes.column(X)[i].abs() + shapes.looks()[i].size.x.abs() * 0.5).fold(0.0, f32::max);
+        let half = shapes.len() / 2;
+        assert!((far(half..half * 2) / far(0..half) - 3.0).abs() < 0.01);
     }
 
     impl Test {

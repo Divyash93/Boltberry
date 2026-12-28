@@ -1,6 +1,6 @@
 //! Sliders, switches, bars and fields to write in: what the player does with them, and how they look.
 
-use super::{Pictures, World, far_of};
+use super::{Pictures, World, far_of, half_of};
 use boltberry::{ANGLE, Berries, Blend, Font, Kind, KindId, Letters, Look, Table, Vec2, View, Writing, X, Y};
 use boltberry_script::{KEYS, KindInfo, Program, Source, Tool, Widget, number_of, words_of};
 
@@ -73,7 +73,7 @@ impl Brush<'_> {
     fn sprite(&mut self, at: Vec2, size: Vec2, uv: [u16; 4], color: [u8; 4]) {
         let at = if self.angle == 0.0 { at } else { Vec2::from_angle(self.angle.to_radians()).rotate(at) };
         let row = self.table.add(self.place.x + at.x, self.place.y + at.y);
-        self.table.looks_mut()[row] = Look { size, uv, color };
+        self.table.looks_mut()[row] = Look { size, uv, color, shear: 0.0 };
         if self.angle != 0.0 {
             self.table.column_mut(ANGLE)[row] = self.angle;
         }
@@ -195,7 +195,7 @@ impl World {
     }
 
     fn mouse_is_over(&self, berries: &Berries, kind: usize, row: usize) -> bool {
-        self.mouse_from(berries, kind, row).abs().cmple(Vec2::from(self.program.kinds[kind].size).abs() * 0.5).all()
+        self.mouse_from(berries, kind, row).abs().cmple(half_of(&self.program.kinds[kind], berries.table(self.kinds[kind]), row)).all()
     }
 
     /// Was this one clicked, or pressed while it is chosen?
@@ -338,7 +338,8 @@ impl World {
                     if key(self, "mouse") || clicks {
                         // The knob stays inside, so its way is a bit shorter.
                         let way = (size.x - size.y).max(1.0);
-                        new = value_at(self.mouse_from(berries, kind, row).x / way + 0.5, ends, widget.step);
+                        let wide = berries.table(self.kinds[kind]).stretch(row).map_or(1.0, |s| s.scale.x.abs().max(0.01));
+                        new = value_at(self.mouse_from(berries, kind, row).x / wide / way + 0.5, ends, widget.step);
                     } else {
                         self.set_own(berries, kind, row, "slider held", 0.0);
                     }
@@ -402,10 +403,17 @@ impl World {
                 berries.table_mut(self.letters[kind].expect("made for every field")).clear();
             }
             let size = Vec2::from(info.size).abs();
+            // The first shape and the first letter of every berry that is bigger or slanted.
+            let words = self.letters[kind].filter(|_| info.tool == Some(Tool::Field));
+            let count = |berries: &Berries| [Some(shapes), words].map(|t| t.map_or(0, |t| berries.table(t).len()));
+            let mut begins = Vec::new();
             for row in self.rows(berries, kind) {
                 let table = berries.table(self.kinds[kind]);
                 let place = Vec2::new(table.column(X)[row], table.column(Y)[row]);
                 let angle = table.column(ANGLE)[row];
+                if table.stretches.is_some() || !table.tried.is_empty() {
+                    begins.push((count(berries), place, angle, table.stretch(row)));
+                }
                 let chosen = info.choice && self.own(berries, kind, row, "chosen") != 0.0;
                 let bright = |color: [u8; 4]| if chosen { mix(color, 255, 0.16) } else { color };
                 // A bar or a slider is round at its ends, everything else a bit at its corners.
@@ -497,6 +505,16 @@ impl World {
                         letters.write(berries.table_mut(self.letters[kind].unwrap()), view, writing);
                     }
                 }
+            }
+            let mut ends = count(berries);
+            for (begin, place, angle, stretch) in begins.into_iter().rev() {
+                if let Some(stretch) = stretch {
+                    berries.table_mut(shapes).stretch_rows(begin[0]..ends[0], place, angle, stretch);
+                    if let Some(words) = words {
+                        berries.table_mut(words).stretch_rows(begin[1]..ends[1], place, angle, stretch);
+                    }
+                }
+                ends = begin;
             }
         }
     }

@@ -183,18 +183,24 @@ impl Cast {
             c.set_speed(if speed.is_finite() { speed } else { 1.0 });
             c.update(dt);
 
-            let away = (at - view.center * self.parallax).abs() - far;
+            let stretch = table.stretch(row);
+            let away = (at - view.center * self.parallax).abs() - far * stretch.map_or(1.0, |s| s.most());
             // A turned camera sees farther to the sides.
             if away.x > view.width * if view.angle == 0.0 { 0.5 } else { 1.0 } || away.y > view.width {
                 continue;
             }
             if let Some(foot) = self.foot {
                 self.triangles.part();
-                mesh.feet.push((at.y - foot, self.triangles.batches.len()));
+                mesh.feet.push((at.y - foot * stretch.map_or(1.0, |s| s.scale.y.abs()), self.triangles.batches.len()));
             }
             let begin = self.triangles.vertices.len();
             c.draw(&mut self.triangles);
             let angle = table.column(ANGLE)[row];
+            if let Some(s) = stretch {
+                for v in &mut self.triangles.vertices[begin..] {
+                    v.position = (at + s.put(Vec2::from(v.position) - at)).into();
+                }
+            }
             if angle != 0.0 {
                 let turn = Vec2::from_angle(angle.to_radians());
                 for v in &mut self.triangles.vertices[begin..] {

@@ -26,10 +26,12 @@ fn vertex(
     @location(4) size: vec2<f32>,
     @location(5) uv: vec4<f32>,
     @location(6) color: vec4<f32>,
+    @location(8) shear: f32,
 ) -> Out {
     // Corner numbers 0..3 become (0,0) (1,0) (0,1) (1,1).
     let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
-    let p = (corner - 0.5) * size;
+    let flat = (corner - 0.5) * size;
+    let p = vec2<f32>(flat.x + flat.y * shear, flat.y);
     let turn = radians(angle);
     let s = sin(turn);
     let c = cos(turn);

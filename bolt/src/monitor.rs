@@ -3,7 +3,7 @@
 
 use boltberry::{Align, Blend, Engine, Font, Key, Kind, KindId, Look, Vec2, View, Writing, X, Y};
 
-use crate::world::{Pictures, World};
+use crate::world::{Pictures, World, half_of};
 
 const WHITE: [u8; 4] = [222, 222, 222, 255];
 const DIM: [u8; 4] = [150, 150, 150, 255];
@@ -39,10 +39,9 @@ fn under(world: &World, engine: &Engine, views: [View; 2]) -> Option<(String, Ve
         let view = views[info.fixed as usize];
         let way = (engine.mouse() - window * 0.5) * Vec2::new(1.0, -1.0) * view.width / window.x;
         let mouse = view.center + Vec2::from_angle(view.angle.to_radians()).rotate(way) - Vec2::from(info.drift(view.center.into()));
-        let half = Vec2::from(info.size).abs() * 0.5;
         let table = engine.berries.table(*kind);
         let (xs, ys) = (table.column(X), table.column(Y));
-        let hit = (0..table.len()).rev().find(|&i| (Vec2::new(xs[i], ys[i]) - mouse).abs().cmple(half).all());
+        let hit = (0..table.len()).rev().find(|&i| (Vec2::new(xs[i], ys[i]) - mouse).abs().cmple(half_of(info, table, i)).all());
         if let Some(row) = hit {
             let own = |(i, c): (usize, &(String, f32))| (!c.0.contains(' ')).then(|| {
                 let value = table.column(i)[row];

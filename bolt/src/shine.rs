@@ -76,12 +76,16 @@ impl Shine {
                     continue;
                 }
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
-                let (scale, turn) = (table.looks()[row].size.abs() / size, table.column(ANGLE)[row]);
+                let look = table.looks()[row];
+                let (scale, turn) = (look.size.abs() / size, table.column(ANGLE)[row]);
                 // Characters with bones have a picture of their own.
-                let scale = if matches!(kind.picture, Picture::Bones(_)) { Vec2::ONE } else { scale };
+                let scale = if matches!(kind.picture, Picture::Bones(_)) { table.stretch(row).map_or(Vec2::ONE, |s| s.scale.abs()) } else { scale };
                 let way = if turn == 0.0 { Vec2::X } else { Vec2::from_angle(turn.to_radians()) };
                 for part in shape {
-                    blocks.add(part.iter().map(|c| at + way.rotate(*c * scale)), strong[row]);
+                    blocks.add(part.iter().map(|c| {
+                        let c = *c * scale;
+                        at + way.rotate(Vec2::new(c.x + c.y * look.shear, c.y))
+                    }), strong[row]);
                 }
             }
         }

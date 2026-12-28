@@ -11,8 +11,10 @@ use crate::corners::cut;
 use crate::lists::{Change, ListInfo};
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
-    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, Tie, To, Wanted, Words, X, Y, Z,
+    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, Picture, PictureFile, SOUNDS, STRETCH, Tie, To, Wanted, Words, X, Y, Z,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Something that gives a number.
 #[derive(Clone, Debug, PartialEq)]
@@ -173,6 +175,8 @@ pub struct Checked {
     pub dialogs: Vec<String>,
     tiles: Vec<Tile>,
     pieces: Vec<PieceInfo>,
+    /// The kind whose berries should have a scale or a shear, but it has none.
+    missing: Rc<RefCell<Option<String>>>,
 }
 
 pub struct Code {
@@ -512,6 +516,17 @@ impl Scope<'_> {
                 Align::Right => Num::Op(Op::Sub, middle.into(), half.clone().into()),
             };
         }
+        if let Some(first) = self.all.kinds[kind].stretch() {
+            // Each berry can have its own size.
+            let of = |half: Num, way: usize| {
+                let scale = Num::Op(Op::Mul, Num::Me(first).into(), Num::Me(first + way).into());
+                Num::Op(Op::Mul, half.into(), Num::One(One::Abs, scale.into()).into())
+            };
+            high = of(high, 2);
+            if text.is_none() {
+                half = of(half, 1);
+            }
+        }
         let (x, y) = (self.mouse("x"), self.mouse("y"));
         Yes::And(near(x, middle, half), near(y, Num::Me(Y), high))
     }
@@ -585,6 +600,9 @@ impl Scope<'_> {
         match column_of(kind, name) {
             Some(c) => Ok(c),
             None => {
+                if STRETCH.iter().any(|s| s.0 == name) {
+                    self.all.missing.replace(Some(kind.name.clone()));
+                }
                 let hint = guess(name, kind.columns.iter().map(|(n, _)| n.as_str()));
                 fail(at, format!("{} has no value called \"{name}\"{hint}", kind.name))
             }
@@ -592,6 +610,9 @@ impl Scope<'_> {
     }
 
     fn unknown<T>(&self, at: At, name: &str) -> Result<T> {
+        if let (Some(kind), true) = (self.kind, STRETCH.iter().any(|s| s.0 == name)) {
+            self.all.missing.replace(Some(self.all.kinds[kind].name.clone()));
+        }
         if self.list_named(name).is_some() {
             return fail(at, format!("\"{name}\" is a list. Take one of it, like {name}[1], or count({name}) for how many there are"));
         }
@@ -1580,8 +1601,21 @@ pub(crate) fn color(at: At, name: &str, setting: &Setting) -> Result<[u8; 4]> {
 }
 
 pub fn check(parts: &[Part]) -> Result<Checked> {
+    // Few games need scale and shear, and then only for a few berries. Those get them.
+    let mut stretched: Vec<String> = Vec::new();
+    loop {
+        let missing = Rc::default();
+        let found = check_with(parts, &stretched, &missing);
+        match (&found, missing.take()) {
+            (Err(_), Some(name)) if !stretched.contains(&name) => stretched.push(name),
+            _ => return found,
+        }
+    }
+}
+
+fn check_with(parts: &[Part], stretched: &[String], missing: &Rc<RefCell<Option<String>>>) -> Result<Checked> {
     let (parts, together) = together(parts)?;
-    let mut all = Checked { pieces: together, ..Default::default() };
+    let mut all = Checked { pieces: together, missing: missing.clone(), ..Default::default() };
     let mut parts = parts.into_owned();
     for part in parts.extract_if(.., |p| p.language.is_some()) {
         let name = part.name.unwrap_or_default();
@@ -1773,6 +1807,9 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 ("font", Setting::Text(file)) => kind.font = Some(font_file(&mut all, *at, file)),
                 ("font", _) => return fail(*at, FONT),
                 ("corners", _) => kind.corners_stay = Some(corners(*at, setting)?),
+                // Only for the list in the editor.
+                ("group", Setting::Text(_)) => {}
+                ("group", _) => return fail(*at, "Write the name of the group in quotes, like: group \"Enemies\""),
                 ("always", Setting::Words(w)) if w.is_empty() => kind.always = true,
                 ("choice", Setting::Words(w)) if w.is_empty() => kind.choice = true,
                 ("choice", _) => return fail(*at, "Write only: choice"),
@@ -1911,7 +1948,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
-                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters",
+                        "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
                         "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader",
                     ];
                     let hint = guess(name, known.into_iter());
@@ -2072,6 +2109,11 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
             }
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
+        let given = |name: &str| STRETCH.iter().any(|s| s.0 == name);
+        let stretches = stretched.contains(name) || part.values.iter().any(|v| given(&v.1));
+        if stretches {
+            kind.columns.extend(STRETCH.iter().map(|(name, value)| (name.to_string(), *value)));
+        }
         for (at, name, value) in &part.values {
             let (value, text) = first_value(*at, value)?;
             if text {
@@ -2086,6 +2128,7 @@ pub fn check(parts: &[Part]) -> Result<Checked> {
                 Some(c) if kind.body == Body::Physics && PHYSICS.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
                 Some(c) if kind.body == Body::Physics && kind.turns && name == SPIN => kind.columns[c].1 = value,
                 Some(c) if more.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
+                Some(c) if stretches && given(name) => kind.columns[c].1 = value,
                 Some(c) if chasing && name == "speed" => kind.columns[c].1 = value,
                 Some(c) if eye.iter().any(|e| e.0 == name) => kind.columns[c].1 = value,
                 Some(Z) => return fail(*at, "To choose what is in front, write: layer 2"),

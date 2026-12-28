@@ -2,7 +2,7 @@
 //! `press jump`. They do the same as keys and a gamepad, so a game needs nothing else for them.
 
 use crate::world::widgets::Brush;
-use crate::world::{Pictures, World};
+use crate::world::{Pictures, World, half_of};
 use boltberry::{Align, Berries, Blend, Engine, Finger, Font, Kind, KindId, Look, Vec2, View, Writing, X, Y, Zone};
 use boltberry_script::{Align as Side, KEYS, Press};
 
@@ -125,7 +125,7 @@ fn own_ones(world: &World, berries: &Berries, window: Vec2) -> Vec<(Zone, Does)>
         let table = berries.table(*kind);
         let wide = info.columns.iter().position(|c| c.0 == "text wide");
         for row in (0..table.len()).filter(|row| !table.is_leaving(*row)) {
-            let mut half = Vec2::from(info.size).abs() * 0.5;
+            let mut half = half_of(info, table, row);
             let mut to_middle = 0.0;
             if let (Some(align), Some(wide)) = (info.text, wide) {
                 half = Vec2::new(table.column(wide)[row], half.y * 1.2);

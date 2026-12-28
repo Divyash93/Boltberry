@@ -824,7 +824,7 @@ pub(crate) fn sprite_lists() -> [Option<wgpu::VertexBufferLayout<'static>>; OWN 
         wgpu::vertex_attr_array![2 => Float32],
         wgpu::vertex_attr_array![3 => Float32],
     ];
-    const LOOK: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![4 => Float32x2, 5 => Unorm16x4, 6 => Unorm8x4];
+    const LOOK: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![4 => Float32x2, 5 => Unorm16x4, 6 => Unorm8x4, 8 => Float32];
     std::array::from_fn(|i| match i {
         OWN => Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<Look>() as u64,

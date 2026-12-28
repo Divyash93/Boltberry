@@ -14,9 +14,11 @@ fn bolt_berry(
     @builtin(vertex_index) i: u32,
     @location(0) x: f32, @location(1) y: f32, @location(2) z: f32, @location(3) angle: f32,
     @location(4) size: vec2<f32>, @location(5) part: vec4<f32>, @location(6) color: vec4<f32>, @location(7) own: vec4<f32>,
+    @location(8) shear: f32,
 ) -> bolt_Out {
     let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
-    let place = vec2<f32>(x, y) + turn((corner - 0.5) * size, angle);
+    let flat = (corner - 0.5) * size;
+    let place = vec2<f32>(x, y) + turn(vec2<f32>(flat.x + flat.y * shear, flat.y), angle);
     let c = vec4<f32>(rgb(color.r * 255.0, color.g * 255.0, color.b * 255.0), color.a);
     return bolt_Out(bolt_camera.matrix * vec4<f32>(place, z, 1.0), vec2<f32>(corner.x, 1.0 - corner.y), place, c, own, size, part, angle);
 }

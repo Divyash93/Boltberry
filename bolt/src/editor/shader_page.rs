@@ -912,7 +912,7 @@ impl Editor {
         };
         let berries = engine.berries.table_mut(table);
         let row = berries.add(0.0, 0.0);
-        berries.looks_mut()[row] = Look { color, uv: icon.uv, size };
+        berries.looks_mut()[row] = Look { color, uv: icon.uv, size, shear: 0.0 };
         for (i, value) in c.values.into_iter().enumerate() {
             berries.column_mut(OWN + i)[row] = value;
         }

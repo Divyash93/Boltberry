@@ -53,7 +53,7 @@ pub(crate) struct Ties {
     /// Things that share a hinge, with the lower place first.
     pairs: Vec<(u32, u32)>,
     /// Free things that share a hinge with a wall: its body, and where it is.
-    posts: Vec<(u32, u32, Vec2)>,
+    posts: Vec<(u32, u16, Vec2)>,
 }
 
 /// Where a free berry is in the list of things.
@@ -79,7 +79,7 @@ impl Ties {
                     let post = if place(knot.ends[0]).is_some() { knot.ends[1] } else { knot.ends[0] };
                     if let (Some(i), Some(row)) = (bodies.iter().position(|b| b.kind == post.kind), berries.row(post)) {
                         let table = berries.table(post.kind);
-                        self.posts.push((a, i as u32, Vec2::new(table.column(X)[row], table.column(Y)[row])));
+                        self.posts.push((a, i as u16, Vec2::new(table.column(X)[row], table.column(Y)[row])));
                     }
                 }
                 _ => {}
@@ -120,8 +120,8 @@ impl Ties {
             let mut free = false;
             for (n, end) in knot.ends.into_iter().enumerate() {
                 let row = berries.row(end).expect("the others were taken out");
-                if let Some((i, place)) = place_of(bodies, starts, rows, end, row) {
-                    (places[n], from[n], free) = (place, middle(i), true);
+                if let Some((_, place)) = place_of(bodies, starts, rows, end, row) {
+                    (places[n], from[n], free) = (place, middle(place as usize), true);
                     continue;
                 }
                 let table = berries.table(end.kind);
@@ -131,7 +131,7 @@ impl Ties {
                 knot.was[n] = Some((at, turn));
                 places[n] = things.len() as u32;
                 let speed = (at - was) / dt;
-                things.push(Thing { at: was, before: was, speed, half: Vec2::ZERO, edge: 0.0, light: 0.0, falls: 0.0, body: u32::MAX });
+                things.push(Thing { at: was, before: was, speed, half: Vec2::ZERO, edge: 0.0, light: 0.0, falls: 0.0, body: u16::MAX, form: u16::MAX });
                 turns.push(Turn { now: old, old, spin: old.angle_to(turn) / dt, ..Turn::NONE });
             }
             let [a, b] = places;

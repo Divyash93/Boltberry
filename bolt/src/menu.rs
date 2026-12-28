@@ -1,5 +1,6 @@
 //! Choosing things with the arrow keys, a gamepad or the mouse, like in a menu.
 
+use crate::world::half_of;
 use boltberry::{Berries, KindId, Vec2, X, Y};
 use boltberry_script::{KEYS, Program};
 
@@ -33,7 +34,7 @@ pub fn step(program: &Program, kinds: &[KindId], berries: &mut Berries, keys: &[
             if table.column(place)[row] != 0.0 {
                 chosen = Some(choices.len());
             }
-            let mut half = Vec2::from(info.size).abs() * 0.5;
+            let mut half = half_of(info, table, row);
             if let Some(wide) = wide {
                 half.x = table.column(wide)[row];
             }

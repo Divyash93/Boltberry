@@ -8,7 +8,10 @@ use super::ties::Ties;
 use super::{Body, Contact, Moves, Quick, RECOVER, Thing, two};
 use crate::berries::{ANGLE, Berries, X, Y};
 use crate::form::{Form, Pose, turn_of};
+use crate::stretch::Stretch;
+use crate::physics::Shape;
 use glam::Vec2;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Which way a thing is turned.
@@ -87,6 +90,9 @@ struct Memory {
 
 const NOBODY: u64 = u64::MAX;
 
+/// With more forms than this, all are made again.
+const MOST_FORMS: usize = 20_000;
+
 impl Memory {
     fn find(&self, name: u64) -> usize {
         let last = self.places.len() - 1;
@@ -127,7 +133,12 @@ pub(super) struct Turning {
     any_ignored: bool,
     ignored: Vec<bool>,
     bodies: Vec<Body>,
+    /// Those of the bodies, and then others that single things have.
     forms: Vec<Form>,
+    /// For every form: true if it is slanted, so nothing upright fits it.
+    slanted: Vec<bool>,
+    /// The place of every form that a single thing has.
+    own: HashMap<(u16, [u32; 3]), u16>,
     /// How each free thing is turned, in the order of `rows`.
     first: Vec<Vec2>,
     pub slopes: Vec<(Thing, Vec2)>,
@@ -180,11 +191,20 @@ impl Turning {
         self.memory = kept.memory.clone();
     }
 
-    /// Looks at what kinds there are. Only does something when they changed.
-    pub fn begin(&mut self, bodies: &[Body]) {
-        if self.bodies != bodies {
-            self.bodies = bodies.to_vec();
+    /// Looks at what kinds there are. Only does something when they changed. True if all numbers of
+    /// forms are other ones now.
+    pub fn begin(&mut self, bodies: &[Body]) -> bool {
+        let changed = self.bodies != bodies;
+        // Things that grow leave many forms behind.
+        let full = self.forms.len() > MOST_FORMS;
+        if changed || full {
             self.forms = bodies.iter().map(|b| Form::new(b.shape, &b.parts, 0.0).centered()).collect();
+            self.slanted.clear();
+            self.slanted.resize(bodies.len(), false);
+            self.own.clear();
+        }
+        if changed {
+            self.bodies = bodies.to_vec();
             let ignores = |a: &Body, b: &Body| a.ignores.contains(&b.kind) || b.ignores.contains(&a.kind);
             self.ignored = bodies.iter().flat_map(|a| bodies.iter().map(move |b| ignores(a, b))).collect();
             self.any_ignored = self.ignored.contains(&true);
@@ -194,6 +214,42 @@ impl Turning {
         self.rough.clear();
         self.walls_from = 0;
         self.walking.clear();
+        changed || full
+    }
+
+    fn own_form(&mut self, name: (u16, [u32; 3]), slanted: bool, make: impl FnOnce(&Self) -> Form) -> Option<u16> {
+        if let Some(known) = self.own.get(&name) {
+            return Some(*known);
+        }
+        let new = u16::try_from(self.forms.len()).ok().filter(|n| *n < u16::MAX)?;
+        let form = make(self);
+        self.forms.push(form);
+        self.slanted.push(slanted);
+        self.own.insert(name, new);
+        Some(new)
+    }
+
+    /// The form of a thing that is not like the others of its body.
+    pub fn stretched(&mut self, body: usize, s: Stretch) -> u16 {
+        let name = (body as u16, [s.scale.x, s.scale.y, s.shear].map(f32::to_bits));
+        let make = |t: &Self| Form::stretched(t.bodies[body].shape, &t.bodies[body].parts, 0.0, s).centered();
+        self.own_form(name, s.shear != 0.0, make).unwrap_or(body as u16)
+    }
+
+    /// The form of an upright wall, which may be joined out of many.
+    pub fn joined(&mut self, wall: &Thing) -> u16 {
+        let form = &self.forms[wall.form as usize];
+        if wall.edge != 0.0 || (form.half(Vec2::X) - wall.half).abs().max_element() < 0.001 {
+            return wall.form;
+        }
+        // No thing is slanted that much, so this name is free.
+        let name = (wall.body, [wall.half.x.to_bits(), wall.half.y.to_bits(), f32::INFINITY.to_bits()]);
+        self.own_form(name, false, |_| Form::new(Shape::Box(wall.half), &[], 0.0)).unwrap_or(wall.form)
+    }
+
+    /// True if this never fits the short way for upright things.
+    fn is_bent(&self, thing: &Thing) -> bool {
+        !self.bodies[thing.body as usize].parts.is_empty() || self.slanted[thing.form as usize]
     }
 
     pub fn form(&self, body: usize) -> &Form {
@@ -203,7 +259,7 @@ impl Turning {
     /// Makes a free thing out of an upright one.
     pub fn free(&mut self, body: usize, angle: f32, spin: f32, dt: f32, t: &mut Thing) {
         let turn = if self.bodies[body].turns.is_some() { turn_of(angle) } else { Vec2::X };
-        let form = &self.forms[body];
+        let form = &self.forms[t.form as usize];
         t.at += turn.rotate(form.middle);
         t.before = t.at;
         t.half = form.half(turn) + form.reach * (spin.to_radians().abs() * dt).min(1.0);
@@ -211,16 +267,16 @@ impl Turning {
     }
 
     /// Makes a wall that is turned or has a free shape.
-    pub fn wall(&self, body: usize, angle: f32, wall: Thing) -> (Thing, Vec2) {
+    pub fn wall(&self, angle: f32, wall: Thing) -> (Thing, Vec2) {
         let turn = turn_of(angle);
-        let form = &self.forms[body];
+        let form = &self.forms[wall.form as usize];
         let at = wall.at + turn.rotate(form.middle);
         (Thing { at, before: at, half: form.half(turn), edge: 0.0, ..wall }, turn)
     }
 
     /// The same for one that moves or turns in this frame. It begins where it `was`.
-    pub fn moving_wall(&mut self, body: usize, was: (Vec2, f32), now: (Vec2, f32), dt: f32, wall: Thing) -> Thing {
-        let form = &self.forms[body];
+    pub fn moving_wall(&mut self, was: (Vec2, f32), now: (Vec2, f32), dt: f32, wall: Thing) -> Thing {
+        let form = &self.forms[wall.form as usize];
         let (from, to) = (turn_of(was.1), turn_of(now.1));
         let (start, end) = (was.0 + from.rotate(form.middle), now.0 + to.rotate(form.middle));
         let spin = from.angle_to(to) / dt;
@@ -233,7 +289,7 @@ impl Turning {
     /// `first_slope` is the place of the first wall that is not upright.
     pub fn place(&mut self, berries: &Berries, things: &[Thing], rows: &[(u32, u32)], first_slope: usize) {
         self.on |= !self.slopes.is_empty() || self.moving.iter().zip(&things[things.len() - self.moving.len()..]).any(|(t, thing)| {
-            t.now != Vec2::X || t.spin != 0.0 || !self.bodies[thing.body as usize].parts.is_empty()
+            t.now != Vec2::X || t.spin != 0.0 || self.is_bent(thing)
         });
         if !self.on {
             return;
@@ -253,7 +309,7 @@ impl Turning {
             let (row, place) = (*row as usize, *place as usize);
             let i = things[place].body as usize;
             let body = &self.bodies[i];
-            if !body.is_rough() {
+            if !body.is_rough() && !self.slanted[things[place].form as usize] {
                 continue;
             }
             self.tilted[place] = true;
@@ -263,7 +319,7 @@ impl Turning {
             if let Some(spin) = body.turns {
                 let spin = berries.table(body.kind).column(spin)[row].to_radians();
                 turn.spin = if spin.is_finite() { spin } else { 0.0 };
-                turn.light = things[place].light * self.forms[i].light;
+                turn.light = things[place].light * self.forms[things[place].form as usize].light;
                 self.spinning.push(place as u32);
             }
         }
@@ -274,8 +330,7 @@ impl Turning {
         let moving = things.len() - self.moving.len();
         for (i, turn) in self.moving.iter().enumerate() {
             self.turns[moving + i] = *turn;
-            let parts = !self.bodies[things[moving + i].body as usize].parts.is_empty();
-            self.tilted[moving + i] = parts || turn.now != Vec2::X || turn.spin != 0.0;
+            self.tilted[moving + i] = self.is_bent(&things[moving + i]) || turn.now != Vec2::X || turn.spin != 0.0;
         }
         self.find_walkers(berries, things, rows);
     }
@@ -325,7 +380,7 @@ impl Turning {
         if !self.tilted[a] && !self.tilted[b] {
             return false;
         }
-        let (form_a, form_b) = (&self.forms[i], &self.forms[j]);
+        let (form_a, form_b) = (&self.forms[one.form as usize], &self.forms[two.form as usize]);
         let (x, y) = (&self.bodies[i], &self.bodies[j]);
         let way = (one.speed - two.speed) * dt;
         let spin = |place: usize, form: &Form| form.reach * (self.turns[place].spin.abs() * dt).min(2.0);
@@ -402,7 +457,7 @@ impl Turning {
         let c = &mut self.rough[i];
         let (a, b) = (c.a as usize, c.b as usize);
         let (one, two, turn_a, turn_b) = (&quick[a], &quick[b], &self.turns[a], &self.turns[b]);
-        let (form_a, form_b) = (&self.forms[things[a].body as usize], &self.forms[things[b].body as usize]);
+        let (form_a, form_b) = (&self.forms[things[a].form as usize], &self.forms[things[b].form as usize]);
         let seen = (one.at - two.at, turn_a.far, turn_b.far);
         // They were apart, and did not move enough since then to touch.
         let moved = seen.0.distance(c.seen.0) + (seen.1 - c.seen.1).abs() * form_a.reach + (seen.2 - c.seen.2).abs() * form_b.reach;
@@ -675,9 +730,9 @@ impl Turning {
             let i = things[place].body as usize;
             let body = &self.bodies[i];
             let table = berries.table_mut(body.kind);
-            if body.is_rough() {
+            if body.is_rough() || self.slanted[things[place].form as usize] {
                 let turn = &self.turns[place];
-                let at = quick[place].at - turn.now.rotate(self.forms[i].middle);
+                let at = quick[place].at - turn.now.rotate(self.forms[things[place].form as usize].middle);
                 let [x, y] = table.columns_mut([X, Y]);
                 (x[row], y[row]) = (at.x, at.y);
                 if let Some(spin) = body.turns {
@@ -743,6 +798,56 @@ mod tests {
             assert!(speed(&t, thing, 0) < 1.0 && t.get(thing, SPIN, 0).abs() < 1.0);
             assert_eq!(t.get(thing, OWN + 2, 0), 1.0);
         }
+    }
+
+    #[test]
+    fn things_can_be_bigger_and_slanted_one_by_one() {
+        for turns in [false, true] {
+            let mut t = Test::new();
+            let thing = if turns { turning(&mut t, square(10.0)) } else { t.free(square(10.0)) };
+            let floor = t.kind(square(50.0), Moves::Solid);
+            let (scale, wide) = (t.stretches(thing), t.stretches(floor));
+            // One wall of 1000 by 100, and one that is a ramp, slanted by 45 degrees.
+            t.add(floor, 0.0, -50.0);
+            t.set(floor, wide + 1, 0, 10.0);
+            t.add(floor, 2000.0, -50.0);
+            t.set(floor, wide + 3, 1, 45.0);
+            t.add(thing, 480.0, 60.0);
+            t.set(thing, scale, 0, 3.0);
+            t.add(thing, -300.0, 60.0);
+            // The left side of the slanted one leans over: at x = 1965 its top is not there yet.
+            t.add(thing, 1965.0, 60.0);
+            t.add(thing, 2060.0, 60.0);
+            // This one is slanted itself, and lies on its flat side.
+            t.add(thing, 100.0, 60.0);
+            t.set(thing, scale + 3, 4, 20.0);
+            t.run(2.0);
+            let y = |i| t.get(thing, Y, i);
+            assert!((y(0) - 30.0).abs() < 0.3 && (y(1) - 10.0).abs() < 0.3, "{turns} {} {}", y(0), y(1));
+            assert!(y(2) < -100.0 && (y(3) - 10.0).abs() < 0.3, "{turns} {} {}", y(2), y(3));
+            assert!((y(4) - 10.0).abs() < 0.3, "{turns} {}", y(4));
+            // Growing while it stands lifts it up.
+            for i in 0..60 {
+                t.set(thing, scale, 1, 1.0 + i as f32 / 60.0);
+                t.run(1.0 / 60.0);
+            }
+            assert!((t.get(thing, Y, 1) - 20.0).abs() < 1.0, "{turns} {}", t.get(thing, Y, 1));
+            // The wall shrinks and lets go of it.
+            t.set(floor, wide + 1, 0, 1.0);
+            t.run(1.0);
+            assert!(t.get(thing, Y, 1) < -100.0);
+        }
+    }
+
+    #[test]
+    fn turning_things_lie_on_every_tile_of_a_row() {
+        let mut t = Test::new();
+        let (thing, tile) = (turning(&mut t, square(20.0)), t.kind(square(20.0), Moves::Solid));
+        (0..11).for_each(|i| t.add(tile, i as f32 * 40.0, 0.0));
+        t.add(thing, 40.0, 60.0);
+        t.add(thing, 330.0, 60.0);
+        t.run(2.0);
+        assert!([0, 1].iter().all(|i| (t.get(thing, Y, *i) - 40.0).abs() < 0.2), "{} {}", t.get(thing, Y, 0), t.get(thing, Y, 1));
     }
 
     #[test]

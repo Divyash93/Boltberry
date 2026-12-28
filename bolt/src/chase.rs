@@ -1,6 +1,6 @@
 //! Berries that find their way to another berry, around everything that is solid.
 
-use boltberry::{Berries, KindId, Vec2, X, Y};
+use boltberry::{Berries, KindId, Stretch, Vec2, X, Y};
 use boltberry_paths::{FlowField, Grid, Space};
 use boltberry_script::{Body, Program};
 
@@ -171,6 +171,10 @@ impl Chase {
                 note(x.to_bits());
                 note(y.to_bits());
             }
+            for s in (0..table.len()).filter(|_| table.stretches.is_some()).map(|row| table.stretch(row).unwrap_or(Stretch::NONE)) {
+                note(s.scale.x.to_bits());
+                note(s.scale.y.to_bits());
+            }
         }
         // Without a world size the grid has to be big enough for everyone.
         let grew = self.world.is_none() && {
@@ -220,11 +224,11 @@ impl Chase {
         for wall in &self.walls {
             let table = berries.table(wall.kind);
             // A little smaller, so that a gap that fits exactly is a way.
-            let half = wall.half + self.half * 0.95;
             for (row, (x, y)) in table.column(X).iter().zip(table.column(Y)).enumerate() {
                 if table.is_leaving(row) || !x.is_finite() || !y.is_finite() {
                     continue;
                 }
+                let half = table.stretch(row).map_or(wall.half, |s| wall.half * s.scale.abs()) + self.half * 0.95;
                 // Squares with their middle inside of the wall.
                 let a = ((Vec2::new(*x, *y) - half - low) / size - 0.5).ceil().max(Vec2::ZERO);
                 let b = ((Vec2::new(*x, *y) + half - low) / size - 0.5).floor();

@@ -311,7 +311,7 @@ impl Letters {
             let middle = middle * unit;
             let place = w.place + if turned { turn.rotate(middle) } else { middle };
             let row = table.add(place.x, place.y);
-            table.looks_mut()[row] = Look { size: letter.size * unit, uv: letter.uv, color: w.color };
+            table.looks_mut()[row] = Look { size: letter.size * unit, uv: letter.uv, color: w.color, shear: 0.0 };
             if turned {
                 table.column_mut(ANGLE)[row] = w.angle;
             }

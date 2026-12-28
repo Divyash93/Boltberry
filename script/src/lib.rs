@@ -53,6 +53,10 @@ pub const Z: usize = 2;
 pub const ANGLE: usize = 3;
 pub const OWN: usize = 4;
 
+/// How big one berry is, how wide and how high, and how slanted in degrees. A kind only has these
+/// if anybody uses one of them.
+pub const STRETCH: [(&str, f32); 4] = [("scale", 1.0), ("scalex", 1.0), ("scaley", 1.0), ("shear", 0.0)];
+
 /// Names of the ready made sounds. The engine has a sound for each of them.
 pub const SOUNDS: [&str; 9] =
     ["coin", "jump", "hit", "shoot", "explode", "pop", "click", "win", "lose"];
@@ -387,6 +391,11 @@ impl KindInfo {
     /// Is this column words and not a number?
     pub fn is_text(&self, column: usize) -> bool {
         self.texts.contains(&column)
+    }
+
+    /// The first column of [`STRETCH`], if it has them.
+    pub fn stretch(&self) -> Option<usize> {
+        self.columns.windows(STRETCH.len()).position(|all| all.iter().zip(&STRETCH).all(|(a, b)| a.0 == b.0))
     }
 
     /// How far its feet are below its place, if it stands on the ground.

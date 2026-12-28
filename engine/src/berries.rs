@@ -7,6 +7,7 @@ use crate::gpu::{Blend, TextureId};
 use crate::form::{Form, Pose, turn_of};
 use crate::physics::{Body, Knot, Physics, Shape, Tie};
 use crate::sprites::Look;
+use crate::stretch::{Stretch, Stretches};
 use crate::touch::Grid;
 use glam::Vec2;
 
@@ -159,6 +160,10 @@ pub struct Table {
     pub far: Option<Far>,
     /// Set if whoever is lower is drawn in front of the others, also of those in other tables.
     pub stands: Option<Stand>,
+    /// Set if single berries can be bigger or slanted.
+    pub stretches: Option<Stretches>,
+    /// Rows that only look stretched for one picture, although their kind has no columns for it.
+    pub tried: Vec<(usize, Stretch)>,
     pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
     pub(crate) turned: u64,
@@ -169,8 +174,9 @@ pub struct Table {
 
 struct FormInfo {
     form: Form,
-    /// True if it has free corners. Otherwise it is only needed when a berry is turned.
-    free: bool,
+    /// The free corners, if it has any. Without them it is only needed when a berry is turned.
+    parts: Vec<Vec<Vec2>>,
+    more: f32,
     turns: bool,
 }
 
@@ -189,6 +195,8 @@ impl Table {
             mesh: None,
             far: None,
             stands: None,
+            stretches: None,
+            tried: Vec::new(),
             changes: 0,
             turned: 1,
             tilted: (0, false),
@@ -216,7 +224,7 @@ impl Table {
     /// not hollow, anticlockwise. `more` makes it bigger on all sides.
     pub fn set_form(&mut self, parts: &[Vec<Vec2>], turns: bool, more: f32) {
         let form = if parts.is_empty() { Form::new(self.kind.shape(), &[], 0.0) } else { Form::new(self.kind.shape(), parts, more) };
-        self.form = Some(Box::new(FormInfo { form, free: !parts.is_empty(), turns }));
+        self.form = Some(Box::new(FormInfo { form, parts: parts.to_vec(), more, turns }));
     }
 
     /// While this number stays the same, no angle has changed.
@@ -226,14 +234,29 @@ impl Table {
 
     /// True if touching needs more than upright boxes and balls.
     fn needs_form(&mut self) -> bool {
+        if self.any_stretch() {
+            return true;
+        }
         let Some(info) = &self.form else { return false };
-        if info.free || !info.turns {
-            return info.free;
+        if !info.parts.is_empty() || !info.turns {
+            return !info.parts.is_empty();
         }
         if self.tilted.0 != self.turned {
             self.tilted = (self.turned, self.columns[ANGLE].iter().any(|a| *a != 0.0));
         }
         self.tilted.1
+    }
+
+    /// The shape of a berry that is not like its kind.
+    fn own_form(&self, row: usize) -> Option<Form> {
+        let (stretch, skin) = (self.stretch(row)?, self.stretches?.more);
+        let (parts, more) = self.form.as_ref().map_or((&[][..], 0.0), |f| (&f.parts[..], f.more));
+        Some(Form::stretched(self.kind.shape(), parts, if parts.is_empty() { skin } else { more }, stretch))
+    }
+
+    /// How many times farther the biggest one reaches.
+    fn most_stretch(&self) -> f32 {
+        if self.stretches.is_none() { 1.0 } else { (0..self.len()).filter_map(|i| self.stretch(i)).map(Stretch::most).fold(1.0, f32::max) }
     }
 
     fn pose(&self, row: usize, turns: bool) -> Pose {
@@ -315,6 +338,7 @@ impl Table {
             self.remove(row);
         }
         self.tidy();
+        self.tried.clear();
         if let Some(mesh) = &mut self.mesh {
             mesh.clear();
         }
@@ -550,13 +574,17 @@ impl Berries {
             None => (Form::new(t.kind.shape(), &[], 0.0), false),
         };
         let ((first, turns), (second, turns_too)) = (form(one), form(two));
-        let reach = first.reach + second.reach;
+        let reach = first.reach * one.most_stretch() + second.reach * two.most_stretch();
         if a == b {
             self.grid.within(one.spots(), reach, found);
         } else {
             self.grid.between(one.spots(), two.spots(), reach, found);
         }
-        found.retain(|&(i, j)| first.touches(one.pose(i, turns), &second, two.pose(j, turns_too)));
+        found.retain(|&(i, j)| {
+            let own = (one.own_form(i), two.own_form(j));
+            let (first, second) = (own.0.as_ref().unwrap_or(&first), own.1.as_ref().unwrap_or(&second));
+            first.touches(one.pose(i, turns), second, two.pose(j, turns_too))
+        });
     }
 
     /// Lets things fall, push each other and stop at walls, for `dt` seconds. `pull` is how much
@@ -645,6 +673,33 @@ mod tests {
         w.touching(wide, ball, &mut found);
         found.sort();
         assert_eq!(found, [(0, 0), (0, 2), (1, 0), (2, 0)]);
+    }
+
+    #[test]
+    fn bigger_and_slanted_berries_touch_farther_away() {
+        let (mut w, small) = world();
+        let kind = Kind { fields: vec![1.0, 1.0, 1.0, 0.0], reach: 10.0, ..w.tables[0].kind.clone() };
+        let big = w.add_kind(kind);
+        w.table_mut(big).stretches = Some(Stretches { first: OWN, more: 0.0 });
+        w.add(big, 0.0, 0.0);
+        w.add(small, 0.0, 25.0);
+        w.add(small, 25.0, 0.0);
+        let mut count = |all: [f32; 4]| {
+            for (i, v) in all.into_iter().enumerate() {
+                w.table_mut(big).column_mut(OWN + i)[0] = v;
+            }
+            w.table_mut(big).show_stretches();
+            let look = w.table(big).looks()[0];
+            let mut found = Vec::new();
+            w.touching(big, small, &mut found);
+            found.sort();
+            (found, look.size)
+        };
+        assert_eq!(count([1.0, 1.0, 1.0, 0.0]), (vec![], Vec2::ONE));
+        assert_eq!(count([2.5, 1.0, 1.0, 0.0]), (vec![(0, 0), (0, 1)], Vec2::splat(2.5)));
+        assert_eq!(count([1.0, 1.0, -2.5, 0.0]), (vec![(0, 0)], Vec2::new(1.0, -2.5)));
+        // Pushed over, its top is far to the right and no longer above its middle.
+        assert_eq!(count([2.5, 1.0, 1.0, 70.0]).0, vec![(0, 1)]);
     }
 
     #[test]

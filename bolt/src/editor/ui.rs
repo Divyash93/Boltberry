@@ -1078,7 +1078,7 @@ impl Ui {
                     for (a, b, uv) in round_box((r.at * s).round(), (r.end() * s).round(), (radius * s).round()) {
                         let (a, b) = (eye.world(a), eye.world(b));
                         let row = table.add((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                        table.looks_mut()[row] = Look { color, uv, size: (b - a).abs() };
+                        table.looks_mut()[row] = Look { color, uv, size: (b - a).abs(), shear: 0.0 };
                     }
                     (table, first)
                 }
@@ -1092,7 +1092,7 @@ impl Ui {
                     let (a, b) = (eye.world(a * s), eye.world(b * s));
                     let high = thick * s * (R * 2 + 2) as f32 / (R * 2) as f32;
                     let row = table.add((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    table.looks_mut()[row] = Look { color, uv, size: Vec2::new(a.distance(b), high / eye.zoom) };
+                    table.looks_mut()[row] = Look { color, uv, size: Vec2::new(a.distance(b), high / eye.zoom), shear: 0.0 };
                     table.column_mut(ANGLE)[row] = (b - a).to_angle().to_degrees();
                     (table, row + 1)
                 }
@@ -1103,7 +1103,7 @@ impl Ui {
                     let (low, high) = corners(r);
                     let table = berries.table_mut(id);
                     let row = table.add((low.x + high.x) * 0.5, (low.y + high.y) * 0.5);
-                    table.looks_mut()[row] = Look { color, uv: icon.uv, size: high - low };
+                    table.looks_mut()[row] = Look { color, uv: icon.uv, size: high - low, shear: 0.0 };
                     (table, row)
                 }
                 Shape::Sign(sign, place, little, color) => {
@@ -1113,7 +1113,7 @@ impl Ui {
                     let from = (place * s - size as f32 * 0.5).round();
                     let (a, b) = (eye.world(from), eye.world(from + size as f32));
                     let row = table.add((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    table.looks_mut()[row] = Look { color, uv: part_of(x, y, size), size: (b - a).abs() };
+                    table.looks_mut()[row] = Look { color, uv: part_of(x, y, size), size: (b - a).abs(), shear: 0.0 };
                     (table, row)
                 }
                 Shape::Text { text, place, size, color, align, font } => {

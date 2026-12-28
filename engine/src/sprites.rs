@@ -10,11 +10,13 @@ pub struct Look {
     pub uv: [u16; 4],
     /// Red, green, blue, see-through.
     pub color: [u8; 4],
+    /// How far the top is pushed to the right, for each unit up. See [`crate::Stretch`].
+    pub shear: f32,
 }
 
 impl Look {
     pub fn new(size: Vec2) -> Self {
-        Self { size, uv: [0, 0, u16::MAX, u16::MAX], color: [255; 4] }
+        Self { size, uv: [0, 0, u16::MAX, u16::MAX], color: [255; 4], shear: 0.0 }
     }
 }
 
@@ -24,6 +26,6 @@ mod tests {
 
     #[test]
     fn look_stays_small() {
-        assert_eq!(size_of::<Look>(), 20);
+        assert_eq!(size_of::<Look>(), 24);
     }
 }

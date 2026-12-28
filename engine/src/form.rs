@@ -6,6 +6,7 @@
 //! `physics.rs`.
 
 use crate::physics::Shape;
+use crate::stretch::Stretch;
 use glam::Vec2;
 
 /// The most corners of one hull.
@@ -321,6 +322,17 @@ pub(crate) struct Form {
 }
 
 impl Form {
+    /// The same for a berry that is bigger or slanted. `more` is already in `shape`.
+    pub fn stretched(shape: Shape, parts: &[Vec<Vec2>], more: f32, s: Stretch) -> Self {
+        if parts.is_empty() && s.shear == 0.0 {
+            return Self::new(s.shape(shape, more), &[], 0.0);
+        }
+        let plain = Stretch { scale: Vec2::ONE, ..s };
+        // Without parts, the shape is made bigger first, so its edge stays as thick as it is.
+        let (shape, s) = if parts.is_empty() { (s.shape(shape, more), plain) } else { (shape, s) };
+        Self::new(shape, &s.corners(shape, parts), if parts.is_empty() { 0.0 } else { more })
+    }
+
     /// `parts` are the corners of a free shape. Without any, it is `shape`. `more` makes it bigger
     /// on all sides.
     pub fn new(shape: Shape, parts: &[Vec<Vec2>], more: f32) -> Self {

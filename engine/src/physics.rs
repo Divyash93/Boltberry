@@ -126,7 +126,9 @@ struct Thing {
     /// 1 / weight. 0 for walls.
     light: f32,
     falls: f32,
-    body: u32,
+    body: u16,
+    /// Which of the shapes in [`Turning`] it has. The first ones are those of the bodies.
+    form: u16,
 }
 
 /// The part of a thing that changes while it is played. Small, so many fit into the fast memory.
@@ -489,7 +491,7 @@ pub(crate) struct Physics {
     moving: Vec<Thing>,
     /// Every wall kind and where its berries were, to see quickly that nothing moved. The number
     /// says how often their angles could have changed.
-    still: Vec<(Body, [Vec<f32>; 3], u64)>,
+    still: Vec<(Body, [Vec<f32>; 3], u64, [Vec<f32>; 4])>,
     /// Where the rows of each body begin.
     starts: Vec<u32>,
     turning: Turning,
@@ -671,16 +673,20 @@ impl Physics {
         let same = whole
             && self.moving.is_empty()
             && self.still.len() == bodies.iter().filter(is_wall).count()
-            && self.still.iter_mut().zip(bodies.iter().filter(is_wall)).all(|((old, [x, y, angle], count), b)| {
+            && self.still.iter_mut().zip(bodies.iter().filter(is_wall)).all(|((old, [x, y, angle], count, stretch), b)| {
                 let [now_x, now_y, now_angle] = spots(b);
                 let same = *count == turned(b) || all_same(angle, now_angle);
                 *count = turned(b);
-                same && old == b && all_same(x, now_x) && all_same(y, now_y)
+                same && old == b && berries.table(b.kind).same_stretch(stretch) && all_same(x, now_x) && all_same(y, now_y)
             });
         if !same {
             self.still.clear();
             if whole {
-                self.still.extend(bodies.iter().filter(is_wall).map(|b| (b.clone(), spots(b).map(<[f32]>::to_vec), turned(b))));
+                self.still.extend(bodies.iter().filter(is_wall).map(|b| {
+                    let mut stretch = <[Vec<f32>; 4]>::default();
+                    berries.table(b.kind).keep_stretch(&mut stretch);
+                    (b.clone(), spots(b).map(<[f32]>::to_vec), turned(b), stretch)
+                }));
             }
         }
         same
@@ -688,13 +694,17 @@ impl Physics {
 
     fn gather(&mut self, berries: &Berries, bodies: &[Body], pull: f32, dt: f32) {
         (self.things.clear(), self.rows.clear(), self.starts.clear());
-        self.turning.begin(bodies);
+        let fresh = self.turning.begin(bodies);
+        if fresh {
+            // The numbers of all shapes are new.
+            self.still.clear();
+        }
         self.turning.on = bodies.iter().any(Body::is_rough) || !self.ties.knots.is_empty();
         self.places.resize_with(bodies.len(), Vec::new);
         for (i, body) in bodies.iter().enumerate() {
             self.starts.push(self.rows.len() as u32);
             let Moves::Free { speed: [vx, vy], weight, falls, .. } = body.moves else { continue };
-            let rough = body.is_rough();
+            let all_rough = body.is_rough();
             let table = berries.table(body.kind);
             let [x, y, vx, vy] = [X, Y, vx, vy].map(|c| table.column(c));
             for row in 0..table.len() {
@@ -703,15 +713,22 @@ impl Physics {
                     continue;
                 }
                 self.rows.push((row as u32, 0));
+                let (shape, form, slanted) = match table.stretch(row) {
+                    Some(s) => (s.shape(body.shape, 0.0), self.turning.stretched(i, s), s.shear != 0.0),
+                    None => (body.shape, i as u16, false),
+                };
+                let rough = all_rough || slanted;
+                self.turning.on |= slanted;
                 self.things.push(Thing {
                     at,
                     before: at,
                     speed,
-                    half: body.shape.half(),
-                    edge: body.shape.edge(),
+                    half: shape.half(),
+                    edge: shape.edge(),
                     light: 1.0 / weight.max(1e-3),
                     falls: -pull * falls,
-                    body: i as u32,
+                    body: i as u16,
+                    form,
                 });
                 if rough {
                     let spin = body.turns.map_or(0.0, |c| table.column(c)[row]);
@@ -732,7 +749,6 @@ impl Physics {
             }
             let table = berries.table(body.kind);
             let places = &mut self.places[i];
-            let ball = body.parts.is_empty() && matches!(body.shape, Shape::Round(_));
             for row in 0..table.len() {
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
                 if table.is_leaving(row) || !at.is_finite() {
@@ -741,7 +757,12 @@ impl Physics {
                 // It makes no difference how a ball is turned, if it stands still.
                 let angle = table.column(ANGLE)[row];
                 let angle = if angle.is_finite() { angle } else { 0.0 };
-                let slope = !body.parts.is_empty() || (!ball && is_tilted(angle));
+                let (shape, form, slanted) = match table.stretch(row) {
+                    Some(s) => (s.shape(body.shape, 0.0), self.turning.stretched(i, s), s.shear != 0.0),
+                    None => (body.shape, i as u16, false),
+                };
+                let ball = matches!(shape, Shape::Round(_));
+                let slope = slanted || !body.parts.is_empty() || (!ball && is_tilted(angle));
                 // Walls that the game moves take along what stands on them.
                 let (slot, life) = table.name_of(row);
                 if places.len() <= slot {
@@ -754,31 +775,35 @@ impl Physics {
                     at,
                     before: at,
                     speed: Vec2::ZERO,
-                    half: body.shape.half(),
-                    edge: body.shape.edge(),
+                    half: shape.half(),
+                    edge: shape.edge(),
                     light: 0.0,
                     falls: 0.0,
-                    body: i as u32,
+                    body: i as u16,
+                    form,
                 };
                 // Farther than this in one frame is a jump to another place.
                 if (speed != Vec2::ZERO || spins) && speed.length() < 10_000.0 {
                     if slope || spins {
-                        self.moving.push(self.turning.moving_wall(i, (was, old_angle), (at, angle), dt, wall));
+                        self.moving.push(self.turning.moving_wall((was, old_angle), (at, angle), dt, wall));
                     } else {
                         self.moving.push(Thing { at: was, before: was, speed, ..wall });
                         self.turning.moving.push(Turn::NONE);
                     }
                 } else if slope {
-                    let slope = self.turning.wall(i, angle, wall);
+                    let slope = self.turning.wall(angle, wall);
                     self.turning.slopes.push(slope);
                 } else {
                     self.walls.push(wall);
                 }
             }
         }
-        if self.walls != old || self.turning.slopes != old_slopes {
+        if fresh || self.walls != old || self.turning.slopes != old_slopes {
             self.joined.clone_from(&self.walls);
             join(&mut self.joined);
+            for wall in &mut self.joined {
+                wall.form = self.turning.joined(wall);
+            }
             self.joined.extend(self.turning.slopes.iter().map(|s| s.0));
             self.wall_square = 0.0;
         }
@@ -878,7 +903,7 @@ impl Physics {
         let moving = self.things.len() - self.moving.len();
         let (turning, ties) = (&mut self.turning, &mut self.ties);
         if !ties.knots.is_empty() {
-            let middle: Vec<Vec2> = (0..bodies.len()).map(|i| turning.form(i).middle).collect();
+            let middle: Vec<Vec2> = self.things[..free].iter().map(|t| turning.form(t.form as usize).middle).collect();
             ties.place(berries, bodies, &self.starts, &self.rows, |i| middle[i], &mut self.things, &mut turning.turns, dt);
         }
         self.quick.clear();
@@ -956,7 +981,7 @@ impl Physics {
             }
             let [x, y, vx, vy, stands] = table.columns_mut([X, Y, vx, vy, ground]);
             while let Some(((row, place), rest)) = rows.split_first()
-                && self.things[*place as usize].body == n as u32
+                && self.things[*place as usize].body == n as u16
             {
                 let (row, place) = (*row as usize, *place as usize);
                 let t = &self.quick[place];
@@ -975,7 +1000,7 @@ impl Physics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Blend, Kind, Look, OWN, TextureId};
+    use crate::{Blend, Kind, Look, OWN, Stretches, TextureId};
 
     pub(super) struct Test {
         pub berries: Berries,
@@ -1023,6 +1048,19 @@ mod tests {
 
         pub fn set(&mut self, body: usize, column: usize, row: usize, value: f32) {
             self.berries.table_mut(self.bodies[body].kind).column_mut(column)[row] = value;
+        }
+
+        /// Lets the berries of this kind have scale and shear. Give back the first of the four columns.
+        pub fn stretches(&mut self, body: usize) -> usize {
+            let table = self.berries.table_mut(self.bodies[body].kind);
+            let first = table.columns.len();
+            table.columns.resize(first + 4, Vec::new());
+            for _ in 0..3 {
+                table.kind.fields.push(1.0);
+            }
+            table.kind.fields.push(0.0);
+            table.stretches = Some(Stretches { first, more: 0.0 });
+            first
         }
 
         pub fn run(&mut self, seconds: f32) {

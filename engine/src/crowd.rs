@@ -99,11 +99,11 @@ impl Crowd {
         for (row, look) in table.looks().iter().enumerate() {
             let at = Vec2::new(x[row], y[row]);
             // However it is turned, it does not reach farther than this.
-            let far = (look.size.x.abs() + look.size.y.abs()) * 0.5;
+            let far = (look.size.x.abs() + look.size.y.abs() * (1.0 + look.shear.abs())) * 0.5;
             if (at + far).cmpge(low).all() && (at - far).cmple(high).all() {
                 one(match table.stands {
                     Some(Stand::Column(c)) => table.column(c)[row],
-                    Some(Stand::Below(foot)) => at.y - foot,
+                    Some(Stand::Below(foot)) => at.y - foot * table.stretch(row).map_or(1.0, |s| s.scale.y.abs()),
                     None => at.y,
                 }, row);
             }

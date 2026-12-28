@@ -15,6 +15,11 @@ pub struct Rays {
     seen: Option<(u64, usize, u64)>,
     places: [Vec<f32>; 2],
     poses: Vec<Pose>,
+    /// For berries that are not like their kind.
+    own: Vec<Option<Box<Form>>>,
+    /// What says how they are different, and what it was like when they were sorted.
+    shape: (Shape, Vec<Vec<Vec2>>),
+    stretched: [Vec<f32>; 4],
     areas: Vec<Area>,
     rows: Vec<u32>,
     cells: Cells,
@@ -30,6 +35,9 @@ impl Rays {
             seen: None,
             places: Default::default(),
             poses: Vec::new(),
+            own: Vec::new(),
+            shape: (shape, parts.to_vec()),
+            stretched: Default::default(),
             areas: Vec::new(),
             rows: Vec::new(),
             cells: Cells::default(),
@@ -45,6 +53,9 @@ impl Rays {
             seen: None,
             places: Default::default(),
             poses: Vec::new(),
+            own: Vec::new(),
+            shape: self.shape.clone(),
+            stretched: Default::default(),
             areas: Vec::new(),
             rows: Vec::new(),
             cells: Cells::default(),
@@ -56,15 +67,16 @@ impl Rays {
         let table = berries.table(self.kind);
         let now = (table.changes(), table.staying(), if self.turns { table.turned() } else { 0 });
         let [x, y] = [X, Y].map(|c| table.column(c));
-        if self.seen == Some(now) && all_same(&self.places[0], x) && all_same(&self.places[1], y) {
+        if self.seen == Some(now) && all_same(&self.places[0], x) && all_same(&self.places[1], y) && table.same_stretch(&self.stretched) {
             return;
         }
         self.seen = Some(now);
+        table.keep_stretch(&mut self.stretched);
         for (old, new) in self.places.iter_mut().zip([x, y]) {
             old.clear();
             old.extend_from_slice(new);
         }
-        (self.poses.clear(), self.areas.clear(), self.rows.clear());
+        (self.own.clear(), self.poses.clear(), self.areas.clear(), self.rows.clear());
         let upright = self.form.half(Vec2::X);
         for row in 0..table.len() {
             let at = Vec2::new(x[row], y[row]);
@@ -72,7 +84,13 @@ impl Rays {
                 continue;
             }
             let turn = if self.turns { turn_of(table.column(ANGLE)[row]) } else { Vec2::X };
-            let half = if turn == Vec2::X { upright } else { self.form.half(turn) };
+            let own = table.stretch(row).map(|s| Box::new(Form::stretched(self.shape.0, &self.shape.1, 0.0, s)));
+            let half = match &own {
+                Some(form) => form.half(turn),
+                None if turn == Vec2::X => upright,
+                None => self.form.half(turn),
+            };
+            self.own.push(own);
             self.rows.push(row as u32);
             self.poses.push(Pose { at, turn });
             self.areas.push(Area::new(at - half, at + half));
@@ -93,7 +111,7 @@ impl Rays {
         self.cells.along(from, way, |i, best| {
             let i = i as usize;
             if not != Some(self.rows[i] as usize)
-                && let Some(part) = self.form.ray(self.poses[i], from, way)
+                && let Some(part) = self.own[i].as_deref().unwrap_or(&self.form).ray(self.poses[i], from, way)
             {
                 *best = best.min(part);
             }
@@ -121,6 +139,23 @@ mod tests {
             fixed: false,
         });
         (berries, kind)
+    }
+
+    #[test]
+    fn a_line_hits_what_is_bigger_sooner() {
+        let (mut berries, _) = world();
+        let kind = berries.add_kind(Kind { fields: vec![1.0, 1.0, 1.0, 0.0], ..berries.tables[0].kind.clone() });
+        berries.table_mut(kind).stretches = Some(crate::Stretches { first: crate::OWN, more: 0.0 });
+        berries.add(kind, 100.0, 0.0);
+        let mut rays = Rays::new(kind, Shape::Round(10.0), &[], true);
+        let mut far = |berries: &mut Berries, column: usize, value: f32| {
+            berries.table_mut(kind).column_mut(crate::OWN + column)[0] = value;
+            rays.look(berries);
+            rays.cast(Vec2::ZERO, Vec2::new(200.0, 0.0), None)
+        };
+        assert!((far(&mut berries, 0, 1.0) - 90.0).abs() < 0.01);
+        assert!((far(&mut berries, 0, 3.0) - 70.0).abs() < 0.01);
+        assert!((far(&mut berries, 1, 2.0) - 40.0).abs() < 0.01);
     }
 
     #[test]
