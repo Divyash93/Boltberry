@@ -249,7 +249,14 @@ fitting all of them in, and going from screen to screen.</li>
 </ol>
 <p>In a script the camera can also turn, and glide closer: <code>glide camera.zoom to 2 in 0.5</code>. With <strong>Always clear</strong>, the screen effects
 leave a berry alone, so a score stays sharp.</p>
-<p><a href="script.html#backgrounds">The commands</a></p><p><a href="script.html#camera">The camera</a></p>
+<figure><a href="pics/cameras.webp"><img src="pics/cameras.webp" width="1600" height="841" alt="Two halves of one window, each with its own player, and a small map at the top" loading=lazy></a><figcaption>Two players on one screen, and a small map of the whole world.</figcaption></figure>
+<p><strong>Two players on one screen, and a small map.</strong> In Project settings, under World and camera, press <strong>Two players</strong> or
+<strong>Small map</strong>. You get berries that show what a camera of their own sees. Click one: under <strong>Camera</strong> you choose whom it follows, how close it
+is, which part of the window it fills, and which berries it hides. For a mark that only the map shows, give a berry <strong>Seen by one camera</strong>. In a script:</p>
+<pre>berry Left
+  camera Player
+  fills left</pre>
+<p><a href="script.html#backgrounds">The commands</a></p><p><a href="script.html#camera">The camera</a></p><p><a href="script.html#more-cameras">More cameras</a></p>
 
 <h2 id="levels-and-saving">Levels and saving</h2>
 <p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under

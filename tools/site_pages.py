@@ -86,7 +86,18 @@ machine code, and a change in a script shows in the running game at once. Your f
 {picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
 </section>
 
-{h2("New in 0.3.1")}
+{h2("New in 0.3.2")}
+<div class="pair">
+<ul>
+<li><strong>More cameras:</strong> two players on one screen, a small map, or a television in the world. Each is one berry with two lines. <a href="script.html#more-cameras">See how</a></li>
+<li><strong>Softer animations:</strong> characters with bones go from one move to the next as slowly as you like.</li>
+<li><strong>States inside states:</strong> jump and fall are both in the air, so what they share is written once.</li>
+<li><strong>Repaired:</strong> games in the browser and on Android find pictures and sounds that are in folders.</li>
+</ul>
+{picture("cameras", "Two halves of one window, each with its own player, and a small map at the top", "Two players on one screen, and a small map of the whole world.")}
+</div>
+
+{h2("Also new, since 0.3.1")}
 <div class="pair">
 <ul>
 <li><strong>Timeline:</strong> keys for position, scale, rotation, shear, opacity, color and more. <a href="features.html#timeline">See it</a></li>
@@ -204,7 +215,6 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>States inside states, and choosing how long animations with bones take to blend, are newer than version 0.3.1, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
@@ -297,7 +307,7 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Motors", "Wind, magnets and doors", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
+    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Motors", "Wind, magnets and doors", "Mouse", "Camera", "More cameras", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
                    "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Lists that scroll, and echo", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)
@@ -571,7 +581,14 @@ fitting all of them in, and going from screen to screen.</li>
 </ol>
 <p>In a script the camera can also turn, and glide closer: <code>glide camera.zoom to 2 in 0.5</code>. With <strong>Always clear</strong>, the screen effects
 leave a berry alone, so a score stays sharp.</p>
-{more("Backgrounds")}{more("Camera", "The camera")}
+{picture("cameras", "Two halves of one window, each with its own player, and a small map at the top", "Two players on one screen, and a small map of the whole world.")}
+<p><strong>Two players on one screen, and a small map.</strong> In Project settings, under World and camera, press <strong>Two players</strong> or
+<strong>Small map</strong>. You get berries that show what a camera of their own sees. Click one: under <strong>Camera</strong> you choose whom it follows, how close it
+is, which part of the window it fills, and which berries it hides. For a mark that only the map shows, give a berry <strong>Seen by one camera</strong>. In a script:</p>
+<pre>berry Left
+  camera Player
+  fills left</pre>
+{more("Backgrounds")}{more("Camera", "The camera")}{more("More cameras", "More cameras")}
 
 {h2(side[7])}
 <p>Make levels above the scene and choose which one you see. In a script, <code>next level</code> goes on. <code>save best</code> under
@@ -621,7 +638,6 @@ def future():
 
 {h2("Better 2D games")}
 <ul>
-<li>A small map, and more than one camera.</li>
 <li>You choose what a lamp shines on, and what shadows fall on.</li>
 </ul>
 
