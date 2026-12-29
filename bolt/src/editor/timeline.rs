@@ -158,6 +158,10 @@ impl Draft {
     }
 }
 
+pub fn how_many(frames: usize) -> String {
+    if frames == 1 { "1 frame".into() } else { format!("{frames} frames") }
+}
+
 /// What the mouse holds in the timeline.
 #[derive(Clone, Copy)]
 enum Grab {
@@ -285,6 +289,23 @@ impl Timeline {
         self.changed = true;
     }
 
+    /// The open clip with one more frame, behind the chosen one or at the end.
+    pub fn with(&self, frame: u32) -> Option<Clip> {
+        let mut holds = self.holds.clone();
+        let to = self.chosen.map_or(holds.len(), |c| c + 1).min(holds.len());
+        holds.insert(to, (frame, 1));
+        Some(Clip { name: self.name.clone()?, frames: flat(&holds), speed: self.speed })
+    }
+
+    /// The clip of [`Self::with`] is in the script now.
+    pub fn joined(&mut self) {
+        self.changed = false;
+        // The next one comes behind this one.
+        self.chosen = self.chosen.map(|c| c + 1);
+        self.holds.push((0, 1));
+        self.script = None;
+    }
+
     /// Takes the chosen block out. False if it is the only one.
     fn remove(&mut self) -> bool {
         let Some(i) = self.chosen.filter(|i| *i < self.holds.len()) else { return true };
@@ -362,7 +383,13 @@ impl Editor {
         }
         if self.draw.time.name.is_none() {
             let y = r.at.y + 26.0;
-            self.ui.text("A clip is an animation out of these frames, like \"run\". The script plays it with: animate \"run\"", r.middle().x, y, SMALL, DIM, Align::Center);
+            let one = self.draw.canvas.sheet.count() == 1;
+            let words = if one {
+                "To animate a picture, make a clip, copy the frame, and change the copy a little"
+            } else {
+                "A clip is an animation out of these frames, like \"run\". The script plays it with: animate \"run\""
+            };
+            self.ui.text(words, r.middle().x, y, SMALL, DIM, Align::Center);
             if self.ui.sign_button(Rect::new(r.middle().x - 45.0, y + 14.0, 90.0, ROW), Some(Sign::Plus), "New clip", Style::Plain) {
                 self.new_clip();
             }
@@ -416,6 +443,15 @@ impl Editor {
                 if frame < total {
                     self.choose_frame(frame as usize);
                 }
+            }
+        }
+        if self.draw.time.holds.len() == 1 {
+            let x = left + self.draw.time.count() as f32 * UNIT + 14.0;
+            let words = "One frame does not move. Copy it, then change the copy a little:";
+            self.ui.text(words, x, inner.middle().y, SMALL, TEXT, Align::Left);
+            let button = Rect::new(x + self.ui.width(words, SMALL) + 12.0, inner.middle().y - ROW * 0.5, 92.0, ROW);
+            if self.ui.sign_button(button, Some(Sign::Copy), "Copy frame", Style::Main) {
+                self.later(|e, g| e.copy_frame(g));
             }
         }
         let t = &mut self.draw.time;
@@ -537,7 +573,7 @@ impl Editor {
         let clips = self.draw.clips.clone();
         for clip in &clips {
             let on = self.draw.time.name.as_ref() == Some(&clip.name);
-            if self.ui.row(f.row(ROW), None, &format!("{}   {} frames", clip.name, clip.frames.len()), on) && !on {
+            if self.ui.row(f.row(ROW), None, &format!("{}   {}", clip.name, how_many(clip.frames.len())), on) && !on {
                 self.draw.time = Timeline { name: Some(clip.name.clone()), once: self.draw.time.once, ..Timeline::default() };
             }
         }
@@ -638,6 +674,25 @@ berry Shadow
         d.write_clip("Hero", Some("run"), &clip("walk", &[0, 1, 2, 3], 12.0)).unwrap();
         let wanted = TEXT.replace("\"run\"", "\"walk\"").replace("# \"walk\" is fast", "# \"run\" is fast").replace(" # legs", "  # legs");
         assert_eq!(text(&d), wanted);
+    }
+
+    #[test]
+    fn a_new_frame_gets_into_the_open_clip() {
+        let mut t = Timeline::default();
+        assert!(t.with(1).is_none(), "no clip is open");
+        t.follow(&[clip("idle", &[0], 10.0)]);
+        let two = t.with(1).unwrap();
+        assert_eq!(two, clip("idle", &[0, 1], 10.0));
+        t.joined();
+        t.follow(&[two]);
+        assert_eq!((t.count(), t.is_held()), (2, false));
+        // Behind the chosen one, and the next one behind that.
+        t.chosen = Some(0);
+        let three = t.with(2).unwrap();
+        assert_eq!(three.frames, [0, 2, 1]);
+        t.joined();
+        t.follow(&[three]);
+        assert_eq!(t.with(3).unwrap().frames, [0, 2, 3, 1]);
     }
 
     #[test]

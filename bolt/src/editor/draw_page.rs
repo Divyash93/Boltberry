@@ -440,8 +440,9 @@ impl Editor {
         }
     }
 
-    /// Changes the number of frames: first the picture, then the scripts. Both or none.
-    fn change_frames(&mut self, engine: &mut Engine, message: &str, make: impl FnOnce(&Sheet) -> Result<(Sheet, usize, Vec<Option<u32>>), String>) {
+    /// Changes the number of frames: first the picture, then the scripts. Both or none. With `join`
+    /// the frame that is shown then also gets into the open clip.
+    fn change_frames(&mut self, engine: &mut Engine, message: &str, join: bool, make: impl FnOnce(&Sheet) -> Result<(Sheet, usize, Vec<Option<u32>>), String>) {
         if self.broken.is_some() {
             self.message = "First correct the mistake in the script".into();
             return;
@@ -463,10 +464,18 @@ impl Editor {
         let (old_frames, frames) = (before.frames, new.frames);
         self.draw.canvas.show(new);
         self.draw.canvas.frame = to.min(self.draw.canvas.sheet.count() - 1);
+        let clip = join.then(|| self.draw.time.with(self.draw.canvas.frame as u32)).flatten();
+        let message = &match &clip {
+            Some(clip) => format!("{message}. It is in the clip {} now", clip.name),
+            None => message.to_string(),
+        };
         let mut done = self.save_picture();
-        if done && (frames != old_frames || places.iter().enumerate().any(|(i, p)| *p != Some(i as u32))) {
+        if done && (clip.is_some() || frames != old_frames || places.iter().enumerate().any(|(i, p)| *p != Some(i as u32))) {
             let berry = self.draw.berry.clone();
-            done = self.apply(engine, "", message, true, |d| d.new_frames(&berry, &file, old_frames, frames, &places));
+            done = self.apply(engine, "", message, true, |d| {
+                d.new_frames(&berry, &file, old_frames, frames, &places)?;
+                clip.as_ref().map_or(Ok(()), |c| d.write_clip(&berry, Some(&c.name), c))
+            });
         }
         if !done {
             let why = self.message.clone();
@@ -480,18 +489,21 @@ impl Editor {
         self.draw.canvas.whole_changed(before, steps > self.draw.steps);
         self.draw.steps = steps;
         self.message = message.into();
+        if clip.is_some() {
+            self.draw.time.joined();
+        }
     }
 
     fn add_frame(&mut self, engine: &mut Engine) {
-        self.change_frames(engine, "A new empty frame, behind all others", |s| {
+        self.change_frames(engine, "A new empty frame. Draw on it", true, |s| {
             let (new, to) = s.with_more()?;
             Ok((new, to, Vec::new()))
         });
     }
 
-    fn copy_frame(&mut self, engine: &mut Engine) {
+    pub(super) fn copy_frame(&mut self, engine: &mut Engine) {
         let frame = self.draw.canvas.frame;
-        self.change_frames(engine, "The same frame once more, behind all others", |s| {
+        self.change_frames(engine, "The same frame once more. Change it a little", true, |s| {
             let (new, to) = s.with_copy(frame)?;
             Ok((new, to, Vec::new()))
         });
@@ -499,7 +511,7 @@ impl Editor {
 
     fn delete_frame(&mut self, engine: &mut Engine) {
         let frame = self.draw.canvas.frame;
-        self.change_frames(engine, "The frame is gone, also out of all clips. Ctrl+Z brings it back", |s| {
+        self.change_frames(engine, "The frame is gone, also out of all clips. Ctrl+Z brings it back", false, |s| {
             let (new, places) = s.without(frame)?;
             Ok((new, frame, places))
         });
@@ -978,8 +990,8 @@ impl Editor {
         f.y = start + count.div_ceil(across) as f32 * CELL + 1.0;
         let r = f.row(ROW);
         let buttons = [
-            (Sign::Plus, "Add", "A new empty frame"),
-            (Sign::Copy, "Copy", "The same frame once more (Ctrl+D)"),
+            (Sign::Plus, "Add", "A new empty frame. It also gets into the open clip"),
+            (Sign::Copy, "Copy", "The same frame once more (Ctrl+D). It also gets into the open clip"),
             (Sign::Trash, "Delete", "Takes this frame out of the picture and out of all clips"),
         ];
         for (i, (sign, word, help)) in buttons.into_iter().enumerate() {

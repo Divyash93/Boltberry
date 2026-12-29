@@ -920,7 +920,7 @@ impl Editor {
             (Page::Scene, Sign::Scene, "Scene", "Place and change your berries"),
             (Page::Script, Sign::Code, "Script", "Write what berries do"),
             (Page::Draw, Sign::Brush, "Draw", "Draw the picture of the chosen berry, and its frames"),
-            (Page::Bones, Sign::Bones, "Animate", "Move a character with bones"),
+            (Page::Bones, Sign::Bones, "Animate", "Make clips out of frames, or move a character with bones"),
         ];
         if self.page == Page::Shader {
             pages.push((Page::Shader, Sign::Piece, "Shader", "Make a shader out of blocks"));

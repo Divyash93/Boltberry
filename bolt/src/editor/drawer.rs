@@ -349,7 +349,7 @@ impl Editor {
             for clip in &kind.clips {
                 let part = frame_at(&clip.frames, clip.speed, self.clock).and_then(|f| sheet.frames.parts.get(f as usize));
                 let icon = part.map(|uv| Icon { texture: sheet.texture, uv: *uv, size: kind.size.into() });
-                all.push((clip.name.clone(), format!("{} frames", clip.frames.len()), icon));
+                all.push((clip.name.clone(), super::timeline::how_many(clip.frames.len()), icon));
             }
         }
         let has_bones = bones.is_some();
@@ -363,7 +363,7 @@ impl Editor {
         }
         let list = Rect::new(r.at.x, r.at.y + ROW + 5.0, r.size.x, r.size.y - ROW - 5.0);
         if all.is_empty() {
-            let words = if can { "It has no animations yet" } else { "This berry can not have animations" };
+            let words = if can { "It has no animations yet. Press \"Open to animate\"" } else { "This berry can not have animations" };
             self.ui.text(words, list.middle().x, list.middle().y, SMALL, DIM, Align::Center);
             return;
         }
