@@ -114,14 +114,14 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <h2 id="the-editor-window">The editor window</h2>
 <figure><a href="pics/editor.webp"><img src="pics/editor.webp" width="1600" height="841" alt="The editor with the game Catch" loading=lazy></a></figure>
 <ul>
-<li><strong>Left:</strong> Project settings, levels, and all berries. A level is what other engines call a scene. The eye hides a berry while you build. The folder next to "Berries" makes your own group, and you drag berries into it. "In the scene" shows every berry that is placed: drag one onto another one, and it sticks to it and moves with it.</li>
+<li><strong>Left:</strong> Project settings, levels, and all berries. A level is what other engines call a scene. The eye hides a berry while you build, and the lock lets clicks go through it, good for a background. <kbd>Ctrl</kbd>+click and <kbd>Shift</kbd>+click choose many, and <kbd>Ctrl</kbd>+<kbd>G</kbd> puts them into your own group. You can also drag berries into it. "In the scene" shows every berry that is placed: drag one onto another one, and it sticks to it and moves with it.</li>
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, scale, shear, tiles and the grid. With the tool for turning, drag the dot in the middle to the point that the berry should turn around, like the hinge of a door.</li>
-<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, pivot, scale and shear. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
-<li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
+<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, pivot, scale, shear, opacity and color. The rest changes every coin. With many chosen, <strong>Line up</strong> brings them into one line or puts the same room between them. <strong>+ Add something</strong> has everything else.</li>
+<li><strong>Bottom:</strong> Files, Mistakes, Animation and States. <a href="features.html#timeline">Animation</a> is the timeline. Drag a picture from Files into the scene.</li>
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 <figure><a href="pics/script.webp"><img src="pics/script.webp" width="1600" height="841" alt="The Script page with colored words and ready lines on the right" loading=lazy></a><figcaption>The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.</figcaption></figure>
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
@@ -149,7 +149,8 @@ makes berries line up in steps.</p>
 <tr><td>Ctrl+K</td><td>Search everything</td></tr>
 <tr><td>Tab</td><td>Hide both sides, or show them</td></tr>
 <tr><td>Right click</td><td>A menu for this berry or place</td></tr>
-<tr><td>Drag a box, Ctrl+click, Ctrl+A</td><td>Chooses many, or all</td></tr>
+<tr><td>Drag a box, Ctrl+click, Shift+click, Ctrl+A</td><td>Chooses many, or all. In the list, Shift takes everything in between</td></tr>
+<tr><td>Ctrl+G</td><td>Puts the chosen berries into a group</td></tr>
 <tr><td>Arrow keys</td><td>Move by 1, with Shift by 10</td></tr>
 <tr><td>Delete, Ctrl+D</td><td>Removes, makes a second one</td></tr>
 <tr><td>Ctrl+C, Ctrl+X, Ctrl+V</td><td>Copies berries, also into another level</td></tr>
@@ -175,7 +176,7 @@ makes berries line up in steps.</p>
 </ul>
 
 <h2 id="give-your-game-to-friends">Give your game to friends</h2>
-<p>Press <strong>Build</strong> next to Play, or Ctrl+B. Choose <strong>Windows</strong> and press the lemon Build button. You get one file with the whole game in it. Your friends need
+<p>Press <strong>Build</strong> at the top right, or Ctrl+B. Choose <strong>Windows</strong> and press the lemon Build button. You get one file with the whole game in it. Your friends need
 Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
 and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
 <p>Or choose <strong>Web page</strong>. You get one file too, and your friends need only a browser. A double click

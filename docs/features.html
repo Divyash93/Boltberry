@@ -44,7 +44,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 
 <h2 id="in-a-browser-and-on-phones">In a browser and on phones</h2>
 <figure><a href="pics/phone.webp"><img src="pics/phone.webp" width="1600" height="841" alt="The game Hills with two arrow buttons on the left and a jump button on the right" loading=lazy></a><figcaption>One finger runs, the other one jumps.</figcaption></figure>
-<p>Press <strong>Build</strong> next to Play and choose <strong>Web page</strong>. The whole game is in one file, and it plays in a browser without a
+<p>Press <strong>Build</strong> at the top right and choose <strong>Web page</strong>. The whole game is in one file, and it plays in a browser without a
 download. Your scripts become machine code there too.</p>
 <ul>
 <li>For phones, open <strong>On a phone</strong> in Project settings. Choose a stick or two arrows, and which buttons you need.</li>
@@ -144,6 +144,24 @@ the map is letters that you can read:</p>
 <p>Every tile is a normal berry, so it can be solid, be touched and be removed. With <code>edges</code>, the right picture for corners
 and ends is chosen by itself.</p>
 <p><a href="script.html#tile-maps-and-pieces">The commands</a></p>
+
+<h2 id="timeline">Timeline</h2>
+<figure><a href="pics/timeline.webp"><img src="pics/timeline.webp" width="1600" height="841" alt="A basket in the scene, and under it the timeline with keys for position, rotation, scale and opacity" loading=lazy></a></figure>
+<ol>
+<li>Choose a berry, press <strong>Animate</strong> at the top, then <strong>New animation</strong>.</li>
+<li>Click a time in the ruler and press <strong>Record</strong>.</li>
+<li>Move, turn or scale the berry in the scene. Every change becomes a key at this time.</li>
+<li>Press <kbd>Space</kbd> to see it.</li>
+</ol>
+<p><strong>Add value</strong> has the rest: shear, opacity, color, pivot and your own values. Drag a key to another time. Click it to choose the way to it:
+soft, straight, faster, slower, bounce, spring or jump. The script gets short lines, so you can also change it there:</p>
+<pre><code><span class="k">berry</span> <span class="n">Door</span>
+  track <span class="s">"open"</span> angle <span class="d">0</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">90</span> <span class="k">at</span> <span class="d">0.5</span> <span class="k">bounce</span>
+  autoplay off
+
+  <span class="k">touch</span> <span class="n">Player</span>
+    <span class="k">animate</span> <span class="s">"open"</span> stay</code></pre>
+<p><a href="script.html#smooth-moves-animations-and-states">The commands</a></p>
 
 <h2 id="draw">Draw</h2>
 <figure><a href="pics/draw.webp"><img src="pics/draw.webp" width="1600" height="841" alt="A pixel berry with a face, its frames and the clip called hop" loading=lazy></a></figure>

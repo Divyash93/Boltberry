@@ -195,6 +195,7 @@ impl Editor {
             Does::Snap => self.next_snap(),
             Does::Grid => self.toggle_grid(),
             Does::Look => self.look_at_chosen(),
+            Does::Group => self.group_of_chosen(),
             _ => {}
         }
     }

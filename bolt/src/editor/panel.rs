@@ -159,6 +159,7 @@ impl Editor {
         match (part, kind) {
             _ if self.broken.is_some() => f.note(&mut self.ui, "The script has a mistake. Correct it first, then you can go on here."),
             _ if self.painter.on => self.painter_panel(&mut f),
+            _ if !self.many().is_empty() => self.many_part(&mut f),
             (Some((path, part)), Some(kind)) => {
                 self.berry_part(&mut f, path, &part, &kind);
             }

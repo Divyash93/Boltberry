@@ -196,14 +196,14 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 {h2(side[3])}
 {picture("editor", "The editor with the game Catch")}
 <ul>
-<li><strong>Left:</strong> Project settings, levels, and all berries. A level is what other engines call a scene. The eye hides a berry while you build. The folder next to "Berries" makes your own group, and you drag berries into it. "In the scene" shows every berry that is placed: drag one onto another one, and it sticks to it and moves with it.</li>
+<li><strong>Left:</strong> Project settings, levels, and all berries. A level is what other engines call a scene. The eye hides a berry while you build, and the lock lets clicks go through it, good for a background. <kbd>Ctrl</kbd>+click and <kbd>Shift</kbd>+click choose many, and <kbd>Ctrl</kbd>+<kbd>G</kbd> puts them into your own group. You can also drag berries into it. "In the scene" shows every berry that is placed: drag one onto another one, and it sticks to it and moves with it.</li>
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, scale, shear, tiles and the grid. With the tool for turning, drag the dot in the middle to the point that the berry should turn around, like the hinge of a door.</li>
-<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, pivot, scale and shear. The rest changes every coin. <strong>+ Add something</strong> has everything else.</li>
-<li><strong>Bottom:</strong> Files, Mistakes and Animation. Drag a picture from Files into the scene.</li>
+<li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, pivot, scale, shear, opacity and color. The rest changes every coin. With many chosen, <strong>Line up</strong> brings them into one line or puts the same room between them. <strong>+ Add something</strong> has everything else.</li>
+<li><strong>Bottom:</strong> Files, Mistakes, Animation and States. <a href="features.html#timeline">Animation</a> is the timeline. Drag a picture from Files into the scene.</li>
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
@@ -238,7 +238,7 @@ makes berries line up in steps.</p>
 </ul>
 
 {h2(side[7])}
-<p>Press <strong>Build</strong> next to Play, or Ctrl+B. Choose <strong>Windows</strong> and press the lemon Build button. You get one file with the whole game in it. Your friends need
+<p>Press <strong>Build</strong> at the top right, or Ctrl+B. Choose <strong>Windows</strong> and press the lemon Build button. You get one file with the whole game in it. Your friends need
 Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
 and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
 <p>Or choose <strong>Web page</strong>. You get one file too, and your friends need only a browser. A double click
@@ -366,7 +366,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 
 {h2("In a browser and on phones")}
 {picture("phone", "The game Hills with two arrow buttons on the left and a jump button on the right", "One finger runs, the other one jumps.")}
-<p>Press <strong>Build</strong> next to Play and choose <strong>Web page</strong>. The whole game is in one file, and it plays in a browser without a
+<p>Press <strong>Build</strong> at the top right and choose <strong>Web page</strong>. The whole game is in one file, and it plays in a browser without a
 download. Your scripts become machine code there too.</p>
 <ul>
 <li>For phones, open <strong>On a phone</strong> in Project settings. Choose a stick or two arrows, and which buttons you need.</li>
@@ -466,6 +466,24 @@ the map is letters that you can read:</p>
 <p>Every tile is a normal berry, so it can be solid, be touched and be removed. With <code>edges</code>, the right picture for corners
 and ends is chosen by itself.</p>
 {more("Tile maps, and pieces")}
+
+{h2("Timeline")}
+{picture("timeline", "A basket in the scene, and under it the timeline with keys for position, rotation, scale and opacity")}
+<ol>
+<li>Choose a berry, press <strong>Animate</strong> at the top, then <strong>New animation</strong>.</li>
+<li>Click a time in the ruler and press <strong>Record</strong>.</li>
+<li>Move, turn or scale the berry in the scene. Every change becomes a key at this time.</li>
+<li>Press <kbd>Space</kbd> to see it.</li>
+</ol>
+<p><strong>Add value</strong> has the rest: shear, opacity, color, pivot and your own values. Drag a key to another time. Click it to choose the way to it:
+soft, straight, faster, slower, bounce, spring or jump. The script gets short lines, so you can also change it there:</p>
+{berry('''berry Door
+  track "open" angle 0 at 0, 90 at 0.5 bounce
+  autoplay off
+
+  touch Player
+    animate "open" stay''')}
+{more("Smooth moves, animations and states")}
 
 {h2(side[2])}
 {picture("draw", "A pixel berry with a face, its frames and the clip called hop")}

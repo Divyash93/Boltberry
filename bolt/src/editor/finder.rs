@@ -366,7 +366,7 @@ impl Editor {
             (Sign::Slant, "Shear", "Y", "slant skew lean tool gizmo", Box::new(|e, _| e.take_tool(Tool::Slant))),
             (Sign::Chain, "Stick to another berry", "", "parent child attach hang follow hold carry", Box::new(|e, _| e.pick_parent())),
             (Sign::Move, "Transform", "", "position place rotation scale shear skew size pivot", Box::new(|e, _| e.jump_to("Transform", "Transform", false))),
-            (Sign::Folder, "New group in the list", "", "folder sort organize berries outliner", Box::new(|e, _| e.group_of_chosen())),
+            (Sign::Folder, "Put the chosen berries into a group", "Ctrl+G", "folder sort organize berries outliner", Box::new(|e, _| e.group_of_chosen())),
             (Sign::Tiles, "Paint tiles", "T", "map level brush tilemap tiled tmx", Box::new(|e, _| {
                 e.page = Page::Scene;
                 e.show_painter(true);
@@ -515,7 +515,25 @@ impl Editor {
             About::Kind(name) => Some(name.clone()),
             About::Group(_) | About::Place(_) => None,
         };
-        if let Some(name) = kind {
+        let many = self.many().to_vec();
+        if let About::Kind(name) = &about && many.contains(name) {
+            let (hidden, locked) = (many.iter().all(|k| self.hidden.contains(k)), many.iter().all(|k| self.locked.contains(k)));
+            let n = || many.clone();
+            let (a, b, c, d, l) = (n(), n(), n(), n(), n());
+            all.push(Some((Sign::Folder, "Group them".into(), "Ctrl+G", Box::new(move |e, _| e.new_group(a)))));
+            for group in self.group_names().into_iter().filter(|g| many.iter().any(|k| self.group_name(k).as_ref() != Some(g))).take(8) {
+                let kinds = n();
+                all.push(Some((Sign::Drop, format!("Put into {group}").into(), "", Box::new(move |e, _| e.put_into(kinds, Some(group))))));
+            }
+            if many.iter().any(|k| self.group_name(k).is_some()) {
+                all.push(Some((Sign::Cross, "Out of their group".into(), "", Box::new(move |e, _| e.put_into(b, None)))));
+            }
+            all.push(None);
+            all.push(Some((if hidden { Sign::Eye } else { Sign::Hidden }, if hidden { "Show them" } else { "Hide them here" }.into(), "", Box::new(move |e, _| e.hide_all(&c, !hidden)))));
+            all.push(Some((if locked { Sign::Unlocked } else { Sign::Locked }, if locked { "Unlock them" } else { "Lock them" }.into(), "", Box::new(move |e, _| e.lock_all(&l, !locked)))));
+            all.push(None);
+            all.push(Some((Sign::Trash, "Delete these kinds".into(), "", Box::new(move |e, g| e.delete_kinds(g, &d)))));
+        } else if let Some(name) = kind {
             let hidden = self.hidden.contains(&name);
             let n = || name.clone();
             let (a, b, c, d, h, l) = (n(), n(), n(), n(), n(), n());
@@ -547,13 +565,13 @@ impl Editor {
             } else {
                 let mine = self.group_name(&name);
                 let (c, d, a, b) = (n(), n(), n(), n());
-                all.push(Some((Sign::Folder, "New group with it".into(), "", Box::new(move |e, _| e.new_group(a)))));
+                all.push(Some((Sign::Folder, "New group with it".into(), "", Box::new(move |e, _| e.new_group(vec![a])))));
                 for group in self.group_names().into_iter().filter(|g| Some(g) != mine.as_ref()).take(8) {
                     let kind = n();
-                    all.push(Some((Sign::Drop, format!("Put into {group}").into(), "", Box::new(move |e, _| e.put_into(kind, Some(group))))));
+                    all.push(Some((Sign::Drop, format!("Put into {group}").into(), "", Box::new(move |e, _| e.put_into(vec![kind], Some(group))))));
                 }
                 if mine.is_some() {
-                    all.push(Some((Sign::Cross, "Out of its group".into(), "", Box::new(move |e, _| e.put_into(b, None)))));
+                    all.push(Some((Sign::Cross, "Out of its group".into(), "", Box::new(move |e, _| e.put_into(vec![b], None)))));
                 }
                 all.push(None);
                 all.push(Some((Sign::Copy, "Copy this kind".into(), "", Box::new(move |e, g| e.copy_kind(g, &c)))));

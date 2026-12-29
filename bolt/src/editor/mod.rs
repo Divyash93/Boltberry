@@ -22,6 +22,7 @@ pub mod import;
 mod kept;
 mod arrange;
 mod keys_part;
+mod many;
 mod list;
 mod lists_part;
 mod machine;
@@ -157,6 +158,8 @@ pub struct Editor {
     locked: HashSet<String>,
     /// Lines that a dragged berry holds on to: one at an x, one at a y.
     guides: [Option<f32>; 2],
+    /// What is chosen in the list with Ctrl and Shift.
+    many: many::Many,
     selected: Vec<usize>,
     /// The berry that the right side shows. None is the game itself.
     about: Option<String>,
@@ -308,6 +311,7 @@ impl Editor {
             hidden: HashSet::new(),
             locked: HashSet::new(),
             guides: [None; 2],
+            many: Default::default(),
             selected: Vec::new(),
             about: None,
             brush: None,
@@ -536,6 +540,7 @@ impl Editor {
         if !brush {
             self.brush = None;
         }
+        self.check_many();
         self.show_pose();
     }
 

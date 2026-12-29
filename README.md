@@ -225,8 +225,10 @@ Good to know:
   in steps. Move, Turn, Scale and Shear work with many chosen berries at once.
 - **The list on the left** sorts berries by itself: background, world, and on the screen. Find
   one by its name. The eye hides a berry while you build. In the game it is always there.
-- **Your own groups**: choose a berry in the list and press the folder next to "Berries". Write a name for
-  the group, then drag more berries into it. A click folds it. With the right button you rename it, hide all
+- **Choose many in the list**: Ctrl+click adds one, Shift+click takes everything in between. The right side then
+  has buttons to group, hide, lock or delete all of them.
+- **Your own groups**: choose berries in the list and press Ctrl+G, or the folder next to "Berries". Write a name for
+  the group. You can also drag berries into it, many at once. A click folds it. With the right button you rename it, hide all
   of it, or remove only the group. In the script it is one line in each berry: `group "Enemies"`.
 - **Parent and child**: "In the scene", in the list on the left, shows every berry that is placed. Drag one onto
   another one, and it sticks to it: it moves, turns and grows with it. Drag it onto the words "In the scene"
@@ -302,7 +304,8 @@ Good to know:
 | Ctrl+K | Search everything |
 | Tab | Hide both sides, or show them |
 | Right click | A menu for this berry or place |
-| Drag a box, Ctrl+click, Ctrl+A | Chooses many, or all |
+| Drag a box, Ctrl+click, Shift+click, Ctrl+A | Chooses many, or all. In the list, Shift takes everything in between |
+| Ctrl+G | Puts the chosen berries into a group |
 | Arrow keys | Move by 1, with Shift by 10 |
 | Delete, Ctrl+D | Removes, makes a second one |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copies berries, also into another level |

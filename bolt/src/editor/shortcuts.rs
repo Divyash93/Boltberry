@@ -26,12 +26,13 @@ pub enum Does {
     Look,
     Copy,
     All,
+    Group,
 }
 
 use Does::*;
 
 /// Which one, its word in the file, the usual key, what it does, and if it works on every page.
-pub const ALL_KEYS: [(Does, &str, &str, &str, bool); 20] = [
+pub const ALL_KEYS: [(Does, &str, &str, &str, bool); 21] = [
     (Find, "find", "Ctrl+K", "Search everything", true),
     (Play, "play", "F5", "Play, and stop", true),
     (Undo, "undo", "Ctrl+Z", "Undo", true),
@@ -52,6 +53,7 @@ pub const ALL_KEYS: [(Does, &str, &str, &str, bool); 20] = [
     (Look, "look", "F", "Look at the chosen one", false),
     (Copy, "copy", "Ctrl+D", "Copy", false),
     (All, "all", "Ctrl+A", "Choose all", false),
+    (Group, "group", "Ctrl+G", "Put the chosen berries into a group", false),
 ];
 
 /// Keys without a letter that can be chosen.

@@ -134,6 +134,7 @@ impl Editor {
         self.shown.iter().for_each(|b| counts[b.kind] += 1);
         let groups: Vec<Vec<usize>> = GROUPS.iter().map(|g| (0..kinds.len()).filter(|i| !kinds[*i].built_in && group_of(&kinds[*i]) == g.0 && fits(&kinds[*i].name, &find)).collect()).collect();
         let one = groups.iter().filter(|g| !g.is_empty()).count() < 2;
+        let mut names = Vec::new();
         let of_group: Vec<Option<String>> = kinds.iter().map(|k| self.group_name(&k.name)).collect();
         // The group under the mouse. The inner None is a place without a group.
         let mut over_group: Option<Option<String>> = None;
@@ -142,7 +143,7 @@ impl Editor {
                 continue;
             }
             let r = next(HIGH);
-            let folder = Some((Sign::Folder, "A new group with the chosen berry. Drag more berries into it"));
+            let folder = Some((Sign::Folder, "A new group with the chosen berries (Ctrl+G). Ctrl+click and Shift+click choose many"));
             let (open, new) = self.list_head(r, if one { "Berries" } else { name }, all.len(), folder);
             if new {
                 self.group_of_chosen();
@@ -179,11 +180,14 @@ impl Editor {
                 if group.is_some() {
                     self.ui.rect(Rect::new(r.at.x + 7.0, r.at.y, 1.0, HIGH), LINE);
                 }
+                names.push(kinds[i].name.clone());
                 self.berry_row(Rect::new(r.at.x + deep, r.at.y, r.size.x - deep, HIGH - 2.0), i, &kinds[i], counts[i]);
             }
         }
 
+        self.many.rows = names;
         self.carry_into(over_group);
+        self.many.limbs.clear();
 
         // What stands in the scene, with children under their parents.
         let count = self.shown.len();
@@ -204,6 +208,7 @@ impl Editor {
                     if !shows[i] || !fits(&kind.name, &find) {
                         continue;
                     }
+                    self.many.limbs.push(i);
                     let r = next(HIGH);
                     if self.ui.over(r) {
                         to = Some(Some(i));
@@ -259,7 +264,7 @@ impl Editor {
     /// One kind of berry: click it, then click where it should be.
     fn berry_row(&mut self, row: Rect, i: usize, kind: &KindInfo, count: usize) {
         let brush = self.brush.as_ref() == Some(&kind.name);
-        let about = self.about.as_ref() == Some(&kind.name) && !self.painter.on;
+        let about = (self.about.as_ref() == Some(&kind.name) || self.many().contains(&kind.name)) && !self.painter.on;
         let hidden = self.hidden.contains(&kind.name);
         let (over, middle) = (self.ui.over(row), row.middle().y);
         if brush {
@@ -297,13 +302,21 @@ impl Editor {
         }
         if over {
             self.list_over = Some(finder::About::Kind(kind.name.clone()));
+            if self.hint.is_empty() && self.message.is_empty() && self.brush.is_none() {
+                self.hint = "Click it, then click where it should be. Ctrl+click and Shift+click choose many".into();
+            }
         }
         if self.ui.take_pressed(row) {
             let name = kind.name.clone();
             self.ui.leave_field();
             self.carried_from = self.ui.mouse;
+            let held = self.ui.held;
             self.later(move |e, _| {
                 e.message.clear();
+                if held.ctrl || held.shift {
+                    return e.click_more(name, held.shift, held.ctrl);
+                }
+                e.click_one(&name);
                 // Clicking the chosen one again puts it back.
                 let again = e.brush.as_ref() == Some(&name);
                 if e.about.as_ref() != Some(&name) {
@@ -340,24 +353,27 @@ impl Editor {
         all
     }
 
-    pub(super) fn put_into(&mut self, berry: String, group: Option<String>) {
-        let message = group.as_ref().map_or(format!("{berry} is in no group now"), |g| format!("{berry} is in the group {g} now"));
-        self.change("", message, move |d| d.group(&[berry], group.as_deref()));
+    pub(super) fn put_into(&mut self, berries: Vec<String>, group: Option<String>) {
+        let what = if let [one] = &berries[..] { format!("{one} is") } else { format!("{} berries are", berries.len()) };
+        let message = group.as_ref().map_or(format!("{what} in no group now"), |g| format!("{what} in the group {g} now"));
+        self.change("", message, move |d| d.group(&berries, group.as_deref()));
     }
 
-    /// A new group with this berry in it. Its name can be written at once.
-    pub(super) fn new_group(&mut self, berry: String) {
+    /// A new group with these berries in it. Its name can be written at once.
+    pub(super) fn new_group(&mut self, berries: Vec<String>) {
         let all = self.group_names();
         let name = (1..).map(|n| if n == 1 { "Group".into() } else { format!("Group {n}") }).find(|n| !all.contains(n)).unwrap();
-        self.put_into(berry, Some(name.clone()));
+        self.put_into(berries, Some(name.clone()));
+        // It would be strange not to see it.
+        self.desk.folds.insert(format!("group {name}"), true);
         self.name_group(name);
     }
 
     pub(super) fn group_of_chosen(&mut self) {
         self.page = Page::Scene;
-        match self.about.clone().filter(|n| self.program().kinds.iter().any(|k| k.name == *n)) {
-            Some(berry) => self.new_group(berry),
-            None => self.message = "Choose a berry in the list first. Then this makes a group with it".into(),
+        match self.chosen_kinds() {
+            all if all.is_empty() => self.message = "Choose berries in the list first, with Ctrl+click or Shift+click. Then this makes a group with them".into(),
+            all => self.new_group(all),
         }
     }
 
@@ -461,7 +477,7 @@ impl Editor {
             self.ui.text(&number.to_string(), row.end().x - 8.0, y, SMALL, FAINT, Align::Right);
         }
         if over {
-            self.hint = "Click chooses it. Drag it onto another one: then it sticks to that one. Drag it onto \"In the scene\" and it is free again".into();
+            self.hint = "Click chooses it, with Ctrl or Shift many. Drag it onto another one: then it sticks to that one. Drag it onto \"In the scene\" and it is free again".into();
         }
         if parent && self.ui.take_pressed(fold) {
             if !self.folded.remove(&i) {
@@ -470,7 +486,7 @@ impl Editor {
         } else if self.ui.take_pressed(row) {
             self.ui.leave_field();
             self.carried_from = self.ui.mouse;
-            let more = self.ui.held.ctrl;
+            let held = self.ui.held;
             self.later(move |e, g| {
                 e.message.clear();
                 e.brush = None;
@@ -479,13 +495,11 @@ impl Editor {
                 if std::mem::take(&mut e.picking) {
                     return e.stick_chosen(g, Some(i));
                 }
-                let mut all = if more { e.selected.clone() } else { Vec::new() };
-                match all.iter().position(|a| *a == i) {
-                    Some(at) => drop(all.remove(at)),
-                    None => all.push(i),
-                }
+                let all = e.click_limb(i, held.shift, held.ctrl);
                 e.choose(all);
-                e.hold = Hold::Limb(i);
+                if !held.shift && !held.ctrl {
+                    e.hold = Hold::Limb(i);
+                }
             });
         }
     }
@@ -513,14 +527,19 @@ impl Editor {
 
     /// A berry that is dragged inside of the list goes into the group under the mouse.
     fn carry_into(&mut self, over: Option<Option<String>>) {
+        let near = self.ui.mouse.distance(self.carried_from) < 8.0;
+        self.let_go(near);
         let (Hold::New, Some(berry), Some(to)) = (&self.hold, self.brush.clone(), over) else { return };
-        if self.ui.mouse.distance(self.carried_from) < 8.0 || self.group_name(&berry) == to {
+        let mut all = if self.many().contains(&berry) { self.many().to_vec() } else { vec![berry.clone()] };
+        all.retain(|b| self.group_name(b) != to);
+        if near || all.is_empty() {
             return;
         }
+        let berry = if let [one] = &all[..] { one.clone() } else { format!("{} berries", all.len()) };
         if self.ui.down {
             self.hint = match &to {
-                Some(to) => format!("Let go: {berry} goes into {to}"),
-                None => format!("Let go: {berry} goes out of its group"),
+                Some(to) => format!("Let go: {berry} into {to}"),
+                None => format!("Let go: {berry} out of the group"),
             };
             let words = to.map_or("No group".into(), |to| format!("Into {to}"));
             let at = self.ui.mouse + Vec2::new(14.0, 4.0);
@@ -529,7 +548,7 @@ impl Editor {
             self.ui.text(&words, at.x + 6.0, at.y + 8.5, SMALL, TEXT, Align::Left);
         } else {
             self.brush = None;
-            self.put_into(berry, to);
+            self.put_into(all, to);
         }
     }
 

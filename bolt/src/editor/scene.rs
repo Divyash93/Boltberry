@@ -329,6 +329,7 @@ impl Editor {
 
     /// Chooses these berries, and shows them on the right side.
     pub(super) fn choose(&mut self, mut all: Vec<usize>) {
+        self.forget_many();
         all.sort();
         all.dedup();
         if let Some(i) = all.last() {
@@ -575,13 +576,16 @@ impl Editor {
                     }
                     Some(i) => {
                         if !self.selected.contains(&i) {
-                            self.choose(vec![i]);
+                            // Shift adds it. On a chosen one it means steps while dragging.
+                            let mut all = if self.ui.held.shift { self.selected.clone() } else { Vec::new() };
+                            all.push(i);
+                            self.choose(all);
                         }
                         let start = self.shown[i].place();
                         self.hold = Hold::Berries { main: i, grip: start - point, from: mouse, start, moved: false, only: Vec2::ONE };
                     }
                     None => {
-                        if !self.ui.held.ctrl {
+                        if !self.ui.held.ctrl && !self.ui.held.shift {
                             self.selected.clear();
                         }
                         self.hold = Hold::Box(point);
