@@ -72,11 +72,16 @@ download. Your scripts become machine code there too.</p>
 <figure><a href="pics/looks.webp"><img src="pics/looks.webp" width="1600" height="841" alt="A lake in the evening with a brick house, two lamps, dark shadows behind stones, and a green star with a long trail" loading=lazy></a><figcaption>Lamps throw shadows, the lake mirrors the house, and the star has a trail.</figcaption></figure>
 <p>Choose a berry, click "Add something", and choose one of these:</p>
 <ul>
-<li><strong>Shadow</strong>: lamps can not shine through it.</li>
+<li><strong>Shadow</strong>: lamps and the sun can not shine through it.</li>
+<li><strong>Light</strong>: a lamp. With <strong>Only in one direction</strong> it is a torch or a street lamp, and you choose how wide it is and where it shines to.</li>
 <li><strong>Relief</strong>: lamps shine on its picture from one side, so bricks and stones do not look flat. It is made from your picture. You can also choose your own normal map.</li>
 <li><strong>Water</strong>: a lake from the side, or a pond from above. It mirrors what is behind it, and who falls in makes rings.</li>
 <li><strong>Trail</strong>: a smooth line behind it, like behind a sword.</li>
 </ul>
+<p>The <strong>Sun</strong> is in the Project settings, under Screen effects: how dark its shadows are, where it stands and how long they are.
+A script can let it wander, from morning to evening.</p>
+<p><strong>Swims in water</strong> is a switch for every berry that falls. Boats ride on the waves, planks lie down flat, and heavy things sink.</p>
+<figure><a href="pics/sun.webp"><img src="pics/sun.webp" width="1600" height="841" alt="A red car on a hill, a boat and a crate that swim in a lake, a lamp that shines down, a rope, a rod and a spring, all with shadows of the sun" loading=lazy></a><figcaption>Shadows from the sun, a lamp with one direction, a car with motors, ropes and a spring, and things that swim.</figcaption></figure>
 <p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
 <p><a href="script.html#shadows-relief-water-and-trails">The commands</a></p>
 
@@ -203,16 +208,18 @@ Boltberry also plays Spine JSON files.</p>
 <figure><a href="pics/physics.webp"><img src="pics/physics.webp" width="1600" height="841" alt="Crates sliding down a slope, a chain and a ball on a rope" loading=lazy></a></figure>
 <p>On the right, under Physics, choose Solid, Platform or Falls. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
 box, a capsule or, in a script, your own corners.</p>
+<p>A wheel with the switch <strong>Motor</strong> drives by itself. In the script you tie it to its car with a hinge. Ropes, rods and springs can be
+seen when you give them a colour, and with <code>breaks 3</code> they break when they carry too much.</p>
 <pre><code><span class="k">berry</span> <span class="n">Lamp</span>
   <span class="k">size</span> <span class="d">30</span>
   <span class="k">physics</span>
   <span class="k">turns</span>
   <span class="k">start</span>
-    <span class="k">tie</span> <span class="k">to</span> <span class="n">Hook</span> <span class="k">rope</span> <span class="d">80</span>
+    <span class="k">tie</span> <span class="k">to</span> <span class="n">Hook</span> <span class="k">rope</span> <span class="d">80</span> <span class="k">color</span> <span class="d">170</span> <span class="d">130</span> <span class="d">90</span> breaks <span class="d">3</span>
 
 <span class="k">berry</span> <span class="n">Hook</span>
   <span class="k">size</span> <span class="d">12</span></code></pre>
-<p><a href="script.html#walls-and-physics">The commands</a></p><p><a href="script.html#ropes-and-hinges">Ropes, rods, springs and hinges</a></p>
+<p><a href="script.html#walls-and-physics">The commands</a></p><p><a href="script.html#ropes-and-hinges">Ropes, rods, springs and hinges</a></p><p><a href="script.html#motors">The commands</a></p>
 
 <h2 id="light-and-effects">Light and effects</h2>
 <figure><a href="pics/cave.webp"><img src="pics/cave.webp" width="1600" height="841" alt="A dark cave with torches and glowing coins" loading=lazy></a></figure>

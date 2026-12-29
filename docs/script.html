@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top"><div><a class="brand" href="index.html"><b>Bolt</b>berry</a><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="script.html" aria-current=page>Script commands</a><a href="features.html">Features</a><a href="future.html">What comes next</a><a class="out" href="https://github.com/Divyash93/Boltberry">GitHub</a></div></header>
-<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#scale-rotation-and-shear">Scale, rotation and shear</a><a href="#pivot">Pivot</a><a href="#parent-and-child">Parent and child</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#lists">Lists</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#buttons-and-a-stick-for-phones">Buttons and a stick for phones</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#state-machines">State machines</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a></nav></aside><main>
+<div class="docs"><aside class="side"><nav aria-label="On this page"><a href="#berries-and-looks">Berries and looks</a><a href="#when-things-happen">When things happen</a><a href="#values-and-numbers">Values and numbers</a><a href="#keys-and-gamepad">Keys and gamepad</a><a href="#sounds-and-messages">Sounds and messages</a><a href="#scale-rotation-and-shear">Scale, rotation and shear</a><a href="#pivot">Pivot</a><a href="#parent-and-child">Parent and child</a><a href="#walls-and-physics">Walls and physics</a><a href="#ropes-and-hinges">Ropes and hinges</a><a href="#motors">Motors</a><a href="#mouse">Mouse</a><a href="#camera">Camera</a><a href="#backgrounds">Backgrounds</a><a href="#particles-light-and-screen-effects">Particles, light and screen effects</a><a href="#shadows-relief-water-and-trails">Shadows, relief, water and trails</a><a href="#your-own-shaders">Your own shaders</a><a href="#levels-and-saving">Levels, and saving</a><a href="#lists">Lists</a><a href="#menus-and-pause">Menus and pause</a><a href="#sliders-switches-bars-and-text-fields">Sliders, switches, bars and text fields</a><a href="#characters-that-talk">Characters that talk</a><a href="#keys-that-the-player-can-change">Keys that the player can change</a><a href="#buttons-and-a-stick-for-phones">Buttons and a stick for phones</a><a href="#smooth-moves-animations-and-states">Smooth moves, animations and states</a><a href="#state-machines">State machines</a><a href="#endless-worlds">Endless worlds</a><a href="#other-languages">Other languages</a><a href="#tile-maps-and-pieces">Tile maps, and pieces</a><a href="#aseprite-and-tiled">Aseprite and Tiled</a></nav></aside><main>
 <h1>Script commands</h1>
 <p>A game is a folder with <code>.berry</code> files. The middle of the screen is x 0, y 0, and y goes up. Lines that
 belong together start further to the right.</p>
@@ -243,7 +243,60 @@ belong together start further to the right.</p>
   <span class="k">repeat</span> <span class="d">8</span>
     <span class="k">make</span> <span class="n">Link</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">200</span>
       <span class="k">tie</span> <span class="k">to</span> <span class="k">last</span> <span class="k">rod</span> <span class="d">20</span></code></pre>
-<p>If one of two is removed, the rope is gone too. Ropes are not drawn.</p>
+<p>If one of two is removed, the rope is gone too.</p>
+<p>After the length you can write how it looks, and how much it holds:</p>
+<pre><code><span class="k">berry</span> <span class="n">Lamp</span>
+  <span class="k">size</span> <span class="d">30</span>
+  <span class="k">physics</span>
+  <span class="k">start</span>
+    <span class="k">tie</span> <span class="k">to</span> <span class="n">Hook</span> <span class="k">rope</span> <span class="d">80</span> <span class="k">color</span> <span class="d">170</span> <span class="d">130</span> <span class="d">90</span> thick <span class="d">5</span> breaks <span class="d">3</span>
+
+<span class="k">berry</span> <span class="n">Hook</span>
+  <span class="k">size</span> <span class="d">12</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>color 170 130 90</code></td><td>Now everybody sees it: a rope hangs down when it is loose, a rod is straight, a spring has its turns. A hinge is not drawn</td></tr>
+<tr><td><code>thick 5</code></td><td>How thick it is. Without it, 4</td></tr>
+<tr><td><code>breaks 3</code></td><td>It breaks when it has to carry more than 3 berries with a weight of 1. A berry that falls into the rope pulls much harder than one that hangs. Also for rods, springs and hinges</td></tr>
+</tbody></table></div>
+<h2 id="motors">Motors</h2><p>A wheel with a <code>motor</code> turns by itself on its hinge, and drives a car:</p>
+<pre><code><span class="k">game</span>
+  <span class="k">start</span>
+    <span class="k">make</span> <span class="n">Ground</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">-150</span>
+    <span class="k">make</span> <span class="n">Car</span> <span class="k">at</span> <span class="d">0</span>, <span class="d">0</span>
+    <span class="k">make</span> <span class="n">Wheel</span> <span class="k">at</span> <span class="d">-30</span>, <span class="d">-22</span>
+      <span class="k">tie</span> <span class="k">to</span> <span class="n">Car</span> <span class="k">hinge</span> <span class="k">at</span> <span class="d">-30</span>, <span class="d">-22</span>
+    <span class="k">make</span> <span class="n">Wheel</span> <span class="k">at</span> <span class="d">30</span>, <span class="d">-22</span>
+      <span class="k">tie</span> <span class="k">to</span> <span class="n">Car</span> <span class="k">hinge</span> <span class="k">at</span> <span class="d">30</span>, <span class="d">-22</span>
+
+<span class="k">berry</span> <span class="n">Ground</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">900</span> <span class="d">40</span>
+  <span class="k">solid</span>
+
+<span class="k">berry</span> <span class="n">Car</span>
+  <span class="k">picture</span> square
+  <span class="k">size</span> <span class="d">90</span> <span class="d">24</span>
+  <span class="k">physics</span>
+  <span class="k">turns</span>
+  <span class="k">ignore</span> <span class="n">Wheel</span>
+
+<span class="k">berry</span> <span class="n">Wheel</span>
+  <span class="k">picture</span> ball
+  <span class="k">size</span> <span class="d">28</span>
+  <span class="k">physics</span>
+  <span class="k">turns</span>
+  motor <span class="d">0</span>
+  <span class="k">every</span> <span class="k">frame</span>
+    motor = <span class="d">0</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">right</span>
+      motor = <span class="d">-700</span>
+    <span class="k">if</span> <span class="k">key</span> <span class="k">left</span>
+      motor = <span class="d">700</span></code></pre>
+<div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>motor 360</code></td><td>So many degrees each second. More than 0 turns to the left, so a wheel that drives to the right needs less than 0</td></tr>
+<tr><td><code>power 2</code></td><td>How strong the motor is. Without it, 1. <code>power = 0</code> lets the wheel roll freely, and <code>motor = 0</code> is a brake</td></tr>
+</tbody></table></div>
+<p>It needs <code>physics</code>, <code>turns</code> and a <code>hinge</code>. Doors, windmills and moving bridges work in the same way.</p>
 <h2 id="mouse">Mouse</h2><pre><code><span class="k">berry</span> <span class="n">Button</span>
   <span class="k">text</span> <span class="s">"Play"</span>
   <span class="k">fixed</span>
@@ -320,6 +373,8 @@ belong together start further to the right.</p>
 <tr><td><code>amount</code>, <code>life</code>, <code>speed</code>, <code>size</code>, <code>color</code></td><td>In an <code>effect</code>: how many, seconds, how fast, how big and which colour. <code>size 14 to 2</code> is from first to last</td></tr>
 <tr><td><code>direction</code>, <code>spread</code>, <code>gravity</code>, <code>slow</code>, <code>spin</code>, <code>glow</code>, <code>picture</code>, <code>layer</code>, <code>fixed</code></td><td>Also in an <code>effect</code>: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up</td></tr>
 <tr><td><code>light 200</code></td><td>This berry shines 200 far. <code>light 200 255 180 80</code> has a colour, <code>bright 2</code> is stronger. Scripts can change <code>light</code> and <code>bright</code></td></tr>
+<tr><td><code>cone 60</code></td><td>The light goes only in one direction and is 60 degrees wide, like a torch or a street lamp</td></tr>
+<tr><td><code>aim -90</code></td><td>Where the <code>cone</code> shines to: 0 is right, 90 is up, -90 is down. It also turns with the <code>angle</code> of the berry. Scripts can change both: <code>aim += 90 * dt</code></td></tr>
 <tr><td><code>dark 0.8</code></td><td>Under <code>game</code>: how dark it is without a light. <code>fixed</code> berries in front of the world stay bright</td></tr>
 <tr><td><code>exposure</code>, <code>brightness</code>, <code>contrast</code>, <code>shadows</code>, <code>highlights</code></td><td>Under <code>game</code>: the light of the whole picture. <code>exposure 1</code> is twice as much light, <code>shadows 0.3</code> makes only the dark parts brighter</td></tr>
 <tr><td><code>bloom 1</code></td><td>Bright things shine. Also <code>bloom.threshold</code> <code>bloom.softness</code> <code>bloom.size</code> and <code>bloom.color 80 160 255</code>. The old word <code>glow</code> means the same</td></tr>
@@ -364,15 +419,19 @@ belong together start further to the right.</p>
     x += <span class="d">200</span> * dt</code></pre>
 <div class="scroll"><table class="cmd"><thead><tr><th>Write</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>shadow</code></td><td>Lamps can not shine through this berry. <code>shadow 0.5</code> stops half of the light, like coloured glass. A door that opens writes <code>shadow = 0</code></td></tr>
+<tr><td><code>sun 0.5</code></td><td>Under <code>game</code>: every berry with a <code>shadow</code> throws one, all in the same direction. The number is how dark they are, from 0 to 1</td></tr>
+<tr><td><code>sun.angle 120</code>, <code>sun.length 80</code></td><td>Where the sun stands (0 is right, 90 is above, 180 is left), and how long the shadows are. For an evening: <code>sun.angle += dt</code></td></tr>
 <tr><td><code>relief</code></td><td>Lamps shine on the picture from one side, so stones and edges look round. It is made from the picture itself. <code>relief 2</code> is stronger, and <code>relief -1</code> turns it inside out</td></tr>
 <tr><td><code>relief "wall-normal.png"</code></td><td>Your own normal map, as big as the picture. Green is up</td></tr>
 <tr><td><code>water</code></td><td>A lake seen from the side: waves, a mirror of what is above, and rings when a berry with physics falls in. <code>size 960 200</code> is how big it is</td></tr>
 <tr><td><code>water from above</code></td><td>A pond or a river in a game that is seen from above</td></tr>
 <tr><td><code>waves 5</code>, <code>reflect 0.5</code>, <code>flow 15</code></td><td>For water: how high the waves are, how much it mirrors, and how fast it flows. Scripts can change all three</td></tr>
+<tr><td><code>swims</code></td><td>For a berry with <code>physics</code>: water lifts it, slows it down and takes it along. <code>swims 2</code> is the usual: half of it is out of the water. <code>swims 4</code> lies higher, and less than 1 sinks slowly</td></tr>
+<tr><td><code>wet</code></td><td>For a berry that swims: how much of it is in the water, from 0 to 1. A player swims up with <code>if wet &gt; 0 and key up</code></td></tr>
 <tr><td><code>trail 0.4</code></td><td>A smooth line behind the berry that is gone after 0.4 seconds. <code>trail 0.4 255 180 80</code> has its own colour, and <code>trail = 0</code> stops it</td></tr>
 <tr><td><code>thick 12</code></td><td>How wide the trail is at the berry. Without it, a bit less than the berry</td></tr>
 </tbody></table></div>
-<p>Shadows and relief need a <code>light</code>, and <code>dark</code> in the game. Water shows and mirrors only what is on the layers behind it, so give it a high <code>layer</code>. The fourth number of its colour says how clear it is: <code>color 40 120 190 130</code>.</p>
+<p>Shadows and relief need a <code>light</code> and <code>dark</code> in the game, or the <code>sun</code>. A lamp also shines into the shadows of the sun. With <code>turns</code> too, a boat rides on the waves and a plank lies down flat. Water shows and mirrors only what is on the layers behind it, so give it a high <code>layer</code>. The fourth number of its colour says how clear it is: <code>color 40 120 190 130</code>.</p>
 <p>What it costs on the same laptop, in a window as big as the screen (1920 x 1009): a lake over the lower part of the picture about 2.6 ms of each frame, and shadows and relief on almost everything about 2 ms. Working out the shadows of 1,000 shapes for 16 lamps takes 0.3 ms:</p>
 <pre><code>cargo test --release -p boltberry --lib -- --ignored --nocapture speed_of_shadows</code></pre>
 <h2 id="your-own-shaders">Your own shaders</h2><p>A shader works out the colour of every pixel. Write <code>shader "wave.wgsl"</code> in a berry, or under <code>game</code> for the whole screen. This is the whole file:</p>

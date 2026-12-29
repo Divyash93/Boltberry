@@ -610,7 +610,69 @@ Under `make`, the new berry is the one that is tied: `tie to me` ties it to the 
         make Link at 0, 200
           tie to last rod 20
 
-If one of two is removed, the rope is gone too. Ropes are not drawn.
+If one of two is removed, the rope is gone too.
+
+After the length you can write how it looks, and how much it holds:
+
+    berry Lamp
+      size 30
+      physics
+      start
+        tie to Hook rope 80 color 170 130 90 thick 5 breaks 3
+
+    berry Hook
+      size 12
+
+| Write | What it does |
+|---|---|
+| `color 170 130 90` | Now everybody sees it: a rope hangs down when it is loose, a rod is straight, a spring has its turns. A hinge is not drawn |
+| `thick 5` | How thick it is. Without it, 4 |
+| `breaks 3` | It breaks when it has to carry more than 3 berries with a weight of 1. A berry that falls into the rope pulls much harder than one that hangs. Also for rods, springs and hinges |
+
+### Motors
+
+A wheel with a `motor` turns by itself on its hinge, and drives a car:
+
+    game
+      start
+        make Ground at 0, -150
+        make Car at 0, 0
+        make Wheel at -30, -22
+          tie to Car hinge at -30, -22
+        make Wheel at 30, -22
+          tie to Car hinge at 30, -22
+
+    berry Ground
+      picture square
+      size 900 40
+      solid
+
+    berry Car
+      picture square
+      size 90 24
+      physics
+      turns
+      ignore Wheel
+
+    berry Wheel
+      picture ball
+      size 28
+      physics
+      turns
+      motor 0
+      every frame
+        motor = 0
+        if key right
+          motor = -700
+        if key left
+          motor = 700
+
+| Write | What it does |
+|---|---|
+| `motor 360` | So many degrees each second. More than 0 turns to the left, so a wheel that drives to the right needs less than 0 |
+| `power 2` | How strong the motor is. Without it, 1. `power = 0` lets the wheel roll freely, and `motor = 0` is a brake |
+
+It needs `physics`, `turns` and a `hinge`. Doors, windmills and moving bridges work in the same way.
 
 ### Mouse
 
@@ -707,6 +769,8 @@ Such a layer is only there to look at, so it can not be solid. `games/hills` sho
 | `amount`, `life`, `speed`, `size`, `color` | In an `effect`: how many, seconds, how fast, how big and which colour. `size 14 to 2` is from first to last |
 | `direction`, `spread`, `gravity`, `slow`, `spin`, `glow`, `picture`, `layer`, `fixed` | Also in an `effect`: where they fly to and how wide, how they fall, how the air stops them, turning, colours that add up |
 | `light 200` | This berry shines 200 far. `light 200 255 180 80` has a colour, `bright 2` is stronger. Scripts can change `light` and `bright` |
+| `cone 60` | The light goes only in one direction and is 60 degrees wide, like a torch or a street lamp |
+| `aim -90` | Where the `cone` shines to: 0 is right, 90 is up, -90 is down. It also turns with the `angle` of the berry. Scripts can change both: `aim += 90 * dt` |
 | `dark 0.8` | Under `game`: how dark it is without a light. `fixed` berries in front of the world stay bright |
 | `exposure`, `brightness`, `contrast`, `shadows`, `highlights` | Under `game`: the light of the whole picture. `exposure 1` is twice as much light, `shadows 0.3` makes only the dark parts brighter |
 | `bloom 1` | Bright things shine. Also `bloom.threshold` `bloom.softness` `bloom.size` and `bloom.color 80 160 255`. The old word `glow` means the same |
@@ -755,15 +819,20 @@ Such a layer is only there to look at, so it can not be solid. `games/hills` sho
 | Write | What it does |
 |---|---|
 | `shadow` | Lamps can not shine through this berry. `shadow 0.5` stops half of the light, like coloured glass. A door that opens writes `shadow = 0` |
+| `sun 0.5` | Under `game`: every berry with a `shadow` throws one, all in the same direction. The number is how dark they are, from 0 to 1 |
+| `sun.angle 120`, `sun.length 80` | Where the sun stands (0 is right, 90 is above, 180 is left), and how long the shadows are. For an evening: `sun.angle += dt` |
 | `relief` | Lamps shine on the picture from one side, so stones and edges look round. It is made from the picture itself. `relief 2` is stronger, and `relief -1` turns it inside out |
 | `relief "wall-normal.png"` | Your own normal map, as big as the picture. Green is up |
 | `water` | A lake seen from the side: waves, a mirror of what is above, and rings when a berry with physics falls in. `size 960 200` is how big it is |
 | `water from above` | A pond or a river in a game that is seen from above |
 | `waves 5`, `reflect 0.5`, `flow 15` | For water: how high the waves are, how much it mirrors, and how fast it flows. Scripts can change all three |
+| `swims` | For a berry with `physics`: water lifts it, slows it down and takes it along. `swims 2` is the usual: half of it is out of the water. `swims 4` lies higher, and less than 1 sinks slowly |
+| `wet` | For a berry that swims: how much of it is in the water, from 0 to 1. A player swims up with `if wet > 0 and key up` |
 | `trail 0.4` | A smooth line behind the berry that is gone after 0.4 seconds. `trail 0.4 255 180 80` has its own colour, and `trail = 0` stops it |
 | `thick 12` | How wide the trail is at the berry. Without it, a bit less than the berry |
 
-Shadows and relief need a `light`, and `dark` in the game. Water shows and mirrors only what is on the layers
+Shadows and relief need a `light` and `dark` in the game, or the `sun`. A lamp also shines into the shadows of the sun.
+With `turns` too, a boat rides on the waves and a plank lies down flat. Water shows and mirrors only what is on the layers
 behind it, so give it a high `layer`. The fourth number of its colour says how clear it is: `color 40 120 190 130`.
 
 What it costs on the same laptop, in a window as big as the screen (1920 x 1009): a lake over the lower part of the picture
@@ -1325,9 +1394,9 @@ uploaded to Google Play yet.
 
 What professional 2D engines have and Boltberry does not have yet:
 
-- **Physics**: motors in hinges, ropes that break or are drawn. High piles of things that turn still
+- **Physics**: hinges that turn only so far, and a script that is told when a rope breaks. High piles of things that turn still
   tremble a little.
-- **Looks**: shadows from the sun, lamps that shine in one direction. Things do not swim by themselves: a few lines of script do it.
+- **Looks**: shadows of the sun fall on everything behind, also on the sky, and you can not choose what a lamp shines on.
 - **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.

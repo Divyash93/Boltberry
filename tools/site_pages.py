@@ -203,7 +203,7 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, the sun, lamps with one direction, things that swim, motors, ropes that you see and that break, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
@@ -297,7 +297,7 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
+    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Motors", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
                    "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)
@@ -394,11 +394,16 @@ download. Your scripts become machine code there too.</p>
 {picture("looks", "A lake in the evening with a brick house, two lamps, dark shadows behind stones, and a green star with a long trail", "Lamps throw shadows, the lake mirrors the house, and the star has a trail.")}
 <p>Choose a berry, click "Add something", and choose one of these:</p>
 <ul>
-<li><strong>Shadow</strong>: lamps can not shine through it.</li>
+<li><strong>Shadow</strong>: lamps and the sun can not shine through it.</li>
+<li><strong>Light</strong>: a lamp. With <strong>Only in one direction</strong> it is a torch or a street lamp, and you choose how wide it is and where it shines to.</li>
 <li><strong>Relief</strong>: lamps shine on its picture from one side, so bricks and stones do not look flat. It is made from your picture. You can also choose your own normal map.</li>
 <li><strong>Water</strong>: a lake from the side, or a pond from above. It mirrors what is behind it, and who falls in makes rings.</li>
 <li><strong>Trail</strong>: a smooth line behind it, like behind a sword.</li>
 </ul>
+<p>The <strong>Sun</strong> is in the Project settings, under Screen effects: how dark its shadows are, where it stands and how long they are.
+A script can let it wander, from morning to evening.</p>
+<p><strong>Swims in water</strong> is a switch for every berry that falls. Boats ride on the waves, planks lie down flat, and heavy things sink.</p>
+{picture("sun", "A red car on a hill, a boat and a crate that swim in a lake, a lamp that shines down, a rope, a rod and a spring, all with shadows of the sun", "Shadows from the sun, a lamp with one direction, a car with motors, ropes and a spring, and things that swim.")}
 <p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
 {more("Shadows, relief, water and trails")}
 
@@ -525,16 +530,18 @@ Boltberry also plays Spine JSON files.</p>
 {picture("physics", "Crates sliding down a slope, a chain and a ball on a rope")}
 <p>On the right, under Physics, choose Solid, Platform or Falls. <strong>Tips over and rolls</strong> lets it turn. The shape can be a circle, a
 box, a capsule or, in a script, your own corners.</p>
+<p>A wheel with the switch <strong>Motor</strong> drives by itself. In the script you tie it to its car with a hinge. Ropes, rods and springs can be
+seen when you give them a colour, and with <code>breaks 3</code> they break when they carry too much.</p>
 {berry('''berry Lamp
   size 30
   physics
   turns
   start
-    tie to Hook rope 80
+    tie to Hook rope 80 color 170 130 90 breaks 3
 
 berry Hook
   size 12''')}
-{more("Walls and physics")}{more("Ropes and hinges", "Ropes, rods, springs and hinges")}
+{more("Walls and physics")}{more("Ropes and hinges", "Ropes, rods, springs and hinges")}{more("Motors")}
 
 {h2(side[6])}
 {picture("cave", "A dark cave with torches and glowing coins")}
@@ -612,9 +619,8 @@ def future():
 
 {h2("Better 2D games")}
 <ul>
-<li>Shadows from the sun, and lamps that shine in one direction.</li>
-<li>Things that swim in water.</li>
-<li>Motors in hinges, and ropes that you can see and that break.</li>
+<li>Hinges that turn only so far, and scripts that are told when a rope breaks.</li>
+<li>You choose what a lamp shines on, and what shadows fall on.</li>
 </ul>
 
 {h2("In more places")}
