@@ -46,6 +46,7 @@ fn group(name: &str) -> &str {
 fn same((_, a, one): &(At, String, Setting), (_, b, two): &(At, String, Setting)) -> bool {
     match (one, two) {
         (Setting::Clip(one), Setting::Clip(two)) => one.name == two.name,
+        (Setting::Track(one), Setting::Track(two)) => one.name == two.name && one.value == two.value,
         _ => group(a) == group(b),
     }
 }

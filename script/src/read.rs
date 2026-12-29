@@ -100,7 +100,9 @@ pub enum What {
     /// This berry goes its own way again, or with true the other one.
     Unstick(bool),
     /// An animation with bones. With true only once.
-    Animate(String, bool),
+    /// How: once, and staying at its end.
+    Animate(String, bool, bool),
+    StopAnimation,
     GoTo(String),
     NextLevel,
     /// The level, or with true the whole game.
@@ -122,6 +124,12 @@ pub enum Glide {
     Bounce,
     /// Shoots a bit over its end and comes back.
     Spring,
+    /// Starts slowly.
+    Faster,
+    /// Stops slowly.
+    Slower,
+    /// Waits, and is there at once.
+    Jump,
 }
 
 /// `tie to other rope 80`
@@ -174,6 +182,7 @@ pub enum Setting {
     Numbers(Vec<f32>),
     Tile(Tile),
     Clip(Clip),
+    Track(crate::tracks::Track),
     /// `10 to 0`
     Range(Vec<f32>, Vec<f32>),
     /// `slider volume 0 to 1`
@@ -665,7 +674,10 @@ impl<'a> Rows<'a> {
                 && a == "animate"
             {
                 r.tokens = rest;
-                What::Animate(name.clone(), r.word("once"))
+                What::Animate(name.clone(), r.word("once"), r.word("stay"))
+            } else if matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "stop" && b == "animation") {
+                r.tokens = &r.tokens[2..];
+                What::StopAnimation
             } else if matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "stop" && b == "music") {
                 r.tokens = &r.tokens[2..];
                 What::StopMusic
@@ -716,8 +728,8 @@ impl<'a> Rows<'a> {
                 }
                 let seconds = r.expr()?;
                 r.word("seconds");
-                let how = [("soft", Glide::Soft), ("straight", Glide::Straight), ("bounce", Glide::Bounce), ("spring", Glide::Spring)];
-                let how = how.into_iter().find(|(word, _)| r.word(word)).map_or(Glide::Soft, |h| h.1);
+                let how = crate::tracks::WAYS;
+                let how = how.into_iter().find(|(_, word)| r.word(word)).map_or(Glide::Soft, |h| h.0);
                 What::Glide(owner, name, to, seconds, how)
             } else {
                 let mut name = r.any_name("an instruction")?;
@@ -1108,6 +1120,7 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 tokens if tool.is_some() => crate::widgets::read(at, tool.unwrap().1, tokens)?,
                 [Token::Text(_), ..] if name == "tile" => Setting::Tile(Tile::read(at, r.tokens)?),
                 [Token::Text(clip), rest @ ..] if name == "clip" => Setting::Clip(clip_from(at, clip, rest)?),
+                [Token::Text(track), rest @ ..] if name == "track" => Setting::Track(crate::tracks::track_from(at, track, rest)?),
                 [Token::Text(text)] => Setting::Text(text.clone()),
                 [Token::Text(text), names @ ..] if names.iter().all(|t| matches!(t, Token::Name(_))) => {
                     let word = |t: &Token| if let Token::Name(n) = t { n.clone() } else { String::new() };

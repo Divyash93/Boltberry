@@ -35,6 +35,10 @@ impl Shown {
         Vec2::new(self.values[X], self.values[Y])
     }
 
+    pub fn move_to(&mut self, place: Vec2) {
+        self.put(place);
+    }
+
     fn put(&mut self, place: Vec2) {
         self.at = place;
         self.settle();
@@ -319,7 +323,7 @@ impl Editor {
         let layer = |i: usize| self.program().kinds[self.shown[i].kind].layer;
         // Of two on the same layer, the later one is in front.
         (0..self.shown.len())
-            .filter(|i| !self.is_hidden(*i) && self.area(*i).has(point, grow))
+            .filter(|i| !self.is_hidden(*i) && !self.is_locked(*i) && self.area(*i).has(point, grow))
             .max_by(|a, b| layer(*a).total_cmp(&layer(*b)).then(a.cmp(b)))
     }
 
@@ -428,9 +432,45 @@ impl Editor {
         all
     }
 
+    /// Shows a berry where its parent sees it, after `local` was changed.
+    pub(super) fn put_local(&mut self, i: usize) {
+        let local = self.shown[i].local;
+        let new = self.shown[i].parent.map_or(local, |p| local.on(&self.shown[p].spot()));
+        self.shown[i].put_spot(new);
+    }
+
+    /// While keys are recorded: every berry of that kind is where its animation has it now.
+    pub(super) fn show_pose(&mut self) {
+        let Some((kind, moved)) = self.posed().filter(|_| self.records()) else { return };
+        let columns = self.program().kinds[kind].columns.clone();
+        let by = |name: &str| moved.iter().find(|m| columns[m.0].0 == name).map_or(0.0, |m| m.1);
+        let (at, angle) = (Vec2::new(by("x"), by("y")), by("angle"));
+        let stretch = STRETCH.map(|s| by(s.0));
+        let mut changed = vec![false; self.shown.len()];
+        for i in 0..self.shown.len() {
+            let parent = self.shown[i].parent;
+            if parent.is_some_and(|p| changed[p]) {
+                self.put_local(i);
+                changed[i] = true;
+            }
+            if self.shown[i].kind == kind {
+                let mut new = self.shown[i].spot();
+                (new.at, new.angle) = (new.at + at, new.angle + angle);
+                (0..4).for_each(|n| new.stretch[n] += stretch[n]);
+                self.shown[i].put_spot(new);
+                let parent = parent.map(|p| self.shown[p].spot());
+                self.shown[i].local = parent.map_or(Some(new), |p| new.seen_from(&p)).unwrap_or(new);
+                changed[i] = true;
+            }
+        }
+    }
+
     /// Writes down where all chosen berries are shown now.
-    fn write_places(&mut self, engine: &mut Engine, group: &str) {
+    pub(super) fn write_places(&mut self, engine: &mut Engine, group: &str) {
         self.show_children();
+        if self.records() {
+            return self.record(group);
+        }
         let place = |i: &usize| (*i, self.shown[*i].local.at.x, self.shown[*i].local.at.y);
         let all: Vec<_> = self.tops().iter().map(place).collect();
         let message = match all[..] {
@@ -446,6 +486,7 @@ impl Editor {
     }
 
     pub fn copy_selected(&mut self, engine: &mut Engine) {
+        self.end_record();
         let place = |i: &usize| (*i, self.shown[*i].local.at.x + 20.0, self.shown[*i].local.at.y - 20.0);
         let all: Vec<_> = self.tops().iter().map(place).collect();
         if all.is_empty() {
@@ -556,6 +597,8 @@ impl Editor {
             if moved && main < self.shown.len() {
                 let to = tidy(point + grip);
                 let to = Vec2::new(if only.x == 0.0 { start.x } else { to.x }, if only.y == 0.0 { start.y } else { to.y });
+                self.guides = [None; 2];
+                let to = if step == 1.0 && !self.ui.held.ctrl { self.hold_on(main, to, only, arrange::NEAR * s / eye.zoom) } else { to };
                 let by = to - self.shown[main].place();
                 for i in self.tops() {
                     let place = self.shown[i].place() + by;
@@ -587,7 +630,7 @@ impl Editor {
                             let middle = self.area(*i).middle;
                             middle.cmpge(low).all() && middle.cmple(high).all()
                         };
-                        let mut all: Vec<usize> = (0..self.shown.len()).filter(|i| !self.is_hidden(*i)).filter(has).collect();
+                        let mut all: Vec<usize> = (0..self.shown.len()).filter(|i| !self.is_hidden(*i) && !self.is_locked(*i)).filter(has).collect();
                         all.extend(&self.selected);
                         self.choose(all);
                     }
@@ -596,10 +639,11 @@ impl Editor {
             }
         }
         self.draw_handles();
+        self.draw_guides();
     }
 
     pub(super) fn choose_all(&mut self) {
-        self.choose((0..self.shown.len()).filter(|i| !self.is_hidden(*i)).collect());
+        self.choose((0..self.shown.len()).filter(|i| !self.is_hidden(*i) && !self.is_locked(*i)).collect());
     }
 
     fn use_scene_keys(&mut self, engine: &mut Engine) {
@@ -631,7 +675,19 @@ impl Editor {
             match (press.key, self.desk.keys.of(&press, self.ui.held)) {
                 (_, Some(Does::All)) => self.choose_all(),
                 (_, Some(Does::Copy)) => self.copy_selected(engine),
+                (Some(Key::Delete | Key::Backspace), _) if self.remove_chosen_key() => {}
                 (Some(Key::Delete | Key::Backspace), _) => self.remove_selected(engine),
+                (Some(Key::Space), _) if self.desk.tab == Some(drawer::Tab::Moves) => self.play_keys(),
+                _ if self.ui.held.ctrl && press.letter == Some('c') => _ = self.keep_chosen(),
+                _ if self.ui.held.ctrl && press.letter == Some('x') => {
+                    if self.keep_chosen() {
+                        self.remove_selected(engine);
+                    }
+                }
+                _ if self.ui.held.ctrl && press.letter == Some('v') => {
+                    let at = if self.work_area().has(self.ui.mouse) { self.eye().world(self.ui.mouse * self.ui.scale) } else { self.look };
+                    self.put_kept(engine, at);
+                }
                 (Some(Key::ArrowLeft), _) => step.x -= far,
                 (Some(Key::ArrowRight), _) => step.x += far,
                 (Some(Key::ArrowUp), _) => step.y += far,
@@ -660,6 +716,27 @@ impl Editor {
         engine.background = [0.0048, 0.0052, 0.0048];
         let squares = self.painter_squares(eye).zip(Some(self.painter_edge()));
         let hidden: Vec<bool> = self.program().kinds.iter().map(|k| self.hidden.contains(&k.name)).collect();
+        let moves = self.posed();
+        let recorded = self.records();
+        let clips: Vec<Option<([usize; 3], f32, f32)>> = self.program().kinds.iter().enumerate().map(|(i, k)| {
+            let (number, at) = self.clip_time(i)?;
+            let column = |name: &str| k.columns.iter().position(|c| c.0 == name);
+            Some(([column("clip loop")?, column("clip now")?, column("clip at")?], number, at))
+        }).collect();
+        // Shows an animation: what stands still in the script is moved to where it is at this time.
+        let posed = |kind: usize, info: &KindInfo, values: &[f32]| {
+            let mut values = values.to_vec();
+            if let Some(([again, now, at], number, time)) = clips[kind] {
+                (values[again], values[now], values[at]) = (number, number, time);
+            }
+            for (column, by) in moves.iter().filter(|m| m.0 == kind).flat_map(|m| &m.1) {
+                let name = &info.columns[*column].0;
+                if !recorded || !(["x", "y", "angle"].contains(&name.as_str()) || STRETCH.iter().any(|s| s.0 == name)) {
+                    values[*column] += by;
+                }
+            }
+            values
+        };
         let world = self.play.world.as_mut().unwrap();
         for table in world.kinds() {
             engine.berries.table_mut(*table).clear();
@@ -676,7 +753,12 @@ impl Editor {
             for berry in self.always.iter().filter(|b| !hidden[b.kind]) {
                 let color = world.program().kinds[berry.kind].color;
                 let table = engine.berries.table_mut(world.kinds()[berry.kind]);
-                let row = table.add_values(&berry.values);
+                let info = &world.program().kinds[berry.kind];
+                let mut values = posed(berry.kind, info, &berry.values);
+                if let Some(opacity) = info.tint() {
+                    values[opacity] /= 7.0;
+                }
+                let row = table.add_values(&values);
                 table.looks_mut()[row].color = [color[0], color[1], color[2], color[3] / 7];
             }
             if !self.always.is_empty() {
@@ -685,7 +767,11 @@ impl Editor {
             }
             for berry in self.shown.iter().filter(|b| !hidden[b.kind]) {
                 let table = engine.berries.table_mut(world.kinds()[berry.kind]);
-                let row = table.add_values(&berry.values);
+                let info = &world.program().kinds[berry.kind];
+                let row = table.add_values(&posed(berry.kind, info, &berry.values));
+                if info.pivot().is_some() && moves.as_ref().is_some_and(|m| m.0 == berry.kind) {
+                    table.put_middles(row..row + 1);
+                }
                 if berry.stretches.is_none() && berry.stretch != STRETCH.map(|s| s.1) {
                     // The first time, while a handle is dragged. Its kind has no columns for it yet.
                     let stretch = Stretch::new(berry.stretch);

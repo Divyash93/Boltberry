@@ -385,6 +385,9 @@ impl Editor {
                 if new.iter().all(|(_, a, b)| a == b) {
                     return;
                 }
+                if self.records() {
+                    return self.record("");
+                }
                 // What the script says is seen from the parent.
                 let new: Vec<_> = new.iter().map(|(i, a, _)| (*i, *a, panel::transform::tidy(self.shown[*i].local.angle))).collect();
                 if new.iter().any(|(i, ..)| self.shown[*i].parent.is_some()) {

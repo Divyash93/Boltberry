@@ -4,7 +4,7 @@ use boltberry::{Berries, KindId};
 use boltberry_script::{GLIDE, Glide, Program};
 
 /// How far the way is done when this part of the time is over. Both from 0 to 1.
-fn done(how: f32, t: f32) -> f32 {
+pub fn done(how: f32, t: f32) -> f32 {
     match how as u32 {
         h if h == Glide::Straight as u32 => t,
         h if h == Glide::Bounce as u32 => {
@@ -24,6 +24,9 @@ fn done(how: f32, t: f32) -> f32 {
             let back = t - 1.0;
             1.0 + back * back * (2.7 * back + 1.7)
         }
+        h if h == Glide::Faster as u32 => t * t,
+        h if h == Glide::Slower as u32 => t * (2.0 - t),
+        h if h == Glide::Jump as u32 => (t >= 1.0) as u8 as f32,
         _ => t * t * (3.0 - 2.0 * t),
     }
 }
@@ -96,7 +99,7 @@ mod tests {
 
     #[test]
     fn every_way_begins_at_0_and_ends_at_1_without_holes() {
-        for how in [Glide::Soft, Glide::Straight, Glide::Bounce, Glide::Spring] {
+        for how in [Glide::Soft, Glide::Straight, Glide::Bounce, Glide::Spring, Glide::Faster, Glide::Slower] {
             let at = |t: f32| done(how as u32 as f32, t);
             assert!(at(0.0).abs() < 0.001 && (at(1.0) - 1.0).abs() < 0.01, "{how:?}");
             for i in 0..1000 {

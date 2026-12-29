@@ -11,7 +11,7 @@ use crate::corners::cut;
 use crate::lists::{Change, ListInfo};
 use crate::read::{At, Expr, Line, Op, Part, Piece, Setting, Sound, What, When, pieces};
 use crate::{
-    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, PIVOT, Picture, PictureFile, SOUNDS, STRETCH, Tie, To, Wanted, Words, X, Y, Z,
+    ANGLE, Action, Align, Animation, GLIDE, Block, Body, Error, GameInfo, Go, Happens, KEYS, KindInfo, OWN, PIVOT, Picture, PictureFile, SOUNDS, STRETCH, TINT, Tie, To, Wanted, Words, X, Y, Z,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -190,6 +190,8 @@ enum Missing {
     Stretch(String),
     /// The values of [`PIVOT`].
     Pivot(String),
+    /// The values of [`TINT`].
+    Tint(String),
     /// What this kind wants to know about its parent, and true if that is words. Without a name: if it has one.
     Heir(String, Option<String>, bool),
 }
@@ -276,6 +278,9 @@ const MOVING: [(&str, f32); 4] = [("frame", 0.0), ("row", 0.0), ("flip", 0.0), (
 /// Values of a berry with bones. `animate` is how fast it moves, and `busy` is 1 while something plays once.
 const BONES: [(&str, f32); 6] =
     [("flip", 0.0), ("animate", 1.0), ("busy", 0.0), ("bones loop", -1.0), ("bones once", -1.0), ("bones id", 0.0)];
+
+/// Values of a berry with keys: which animation it is in, and for how many seconds.
+const TRACKS: [(&str, f32); 2] = [("track now", -1.0), ("track at", 0.0)];
 
 /// Values of a berry with clips. It begins with the first one.
 const CLIPS: [(&str, f32); 5] =
@@ -648,6 +653,8 @@ impl Scope<'_> {
             self.all.missing.replace(Some(Missing::Stretch(kind.name.clone())));
         } else if has(&PIVOT) {
             self.all.missing.replace(Some(Missing::Pivot(kind.name.clone())));
+        } else if has(&TINT) {
+            self.all.missing.replace(Some(Missing::Tint(kind.name.clone())));
         }
     }
 
@@ -1320,19 +1327,36 @@ impl Scope<'_> {
                 Do::Music(place, self.num(at, volume)?)
             }
             What::StopMusic => Do::StopMusic,
-            What::Animate(name, once) => {
-                if let Some(kind) = self.kind.filter(|k| !self.all.kinds[*k].clips.is_empty()) {
+            What::StopAnimation => {
+                let Some(kind) = self.kind.filter(|k| !self.all.kinds[*k].animations().is_empty()) else {
+                    return fail(at, "Only a berry with clips or tracks can stop its animation");
+                };
+                let column = |name: &str| column_of(&self.all.kinds[kind], name).expect("every berry with clips has it");
+                let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
+                Do::If(always, vec![Do::Me(column("clip loop"), Num::Const(-1.0)), Do::Me(column("clip once"), Num::Const(-1.0))], Vec::new())
+            }
+            What::Animate(_, true, true) => return fail(at, "Write once, or stay. After \"once\" it goes back to the one before, with \"stay\" it stays at its end"),
+            What::Animate(name, once, stay) => {
+                let bones = |k: usize| matches!(self.all.kinds[k].picture, Picture::Bones(_));
+                if let Some(kind) = self.kind.filter(|k| {
+                    let names = self.all.kinds[*k].animations();
+                    // A character with bones can have tracks too. Every other name is one of its bones.
+                    !names.is_empty() && (!bones(*k) || names.contains(&name.as_str()))
+                }) {
                     let info = &self.all.kinds[kind];
-                    let Some(place) = info.clips.iter().position(|c| c.name == *name) else {
-                        let hint = guess(name, info.clips.iter().map(|c| c.name.as_str()));
-                        return fail(at, format!("{} has no clip called \"{name}\"{hint}", info.name));
+                    let Some(place) = info.animations().iter().position(|n| n == name) else {
+                        let hint = guess(name, info.animations().into_iter());
+                        return fail(at, format!("{} has no animation called \"{name}\"{hint}", info.name));
                     };
                     let column = column_of(info, if *once { "clip once" } else { "clip loop" });
-                    return Ok(Do::Me(column.expect("every berry with clips has it"), Num::Const(place as f32)));
+                    return Ok(Do::Me(column.expect("every berry with clips has it"), Num::Const(place as f32 + if *stay { 0.5 } else { 0.0 })));
+                }
+                if *stay {
+                    return fail(at, "Only clips and tracks can stay at their end");
                 }
                 let kind = self.kind.filter(|k| matches!(self.all.kinds[*k].picture, Picture::Bones(_)));
                 let Some(kind) = kind else {
-                    return fail(at, "Only a berry with bones or clips can do this. Give it a character, like: bones \"hero.ost\". Or say which pictures it means, like: clip \"run\" 4 to 9 speed 12");
+                    return fail(at, "Only a berry with bones or clips can do this. Give it a character, like: bones \"hero.ost\". Or say which pictures it means, like: clip \"run\" 4 to 9 speed 12. Or move it with keys, like: track \"run\" y 0 at 0, 20 at 0.5, 0 at 1");
                 };
                 let known = self.all.animations.iter().position(|a| a.kind == kind && a.name == *name);
                 let place = known.unwrap_or_else(|| {
@@ -1868,6 +1892,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         // A setting that needs a body, and whether it must be one that moves.
         let mut bodily: Option<(At, &String, bool)> = None;
         let mut pivot = None;
+        let mut autoplay = None;
         // Values that come with light and other things for the eye.
         let mut eye = Vec::new();
         for (at, name, setting) in &part.settings {
@@ -1971,6 +1996,16 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     kind.clips.push(clip.clone());
                 }
                 ("clip", _) => return fail(*at, "Write which pictures it means, like: clip \"run\" 4 to 9 speed 12"),
+                ("track", Setting::Track(track)) => {
+                    if kind.tracks.iter().any(|t| (&t.name, &t.value) == (&track.name, &track.value)) {
+                        return fail(*at, format!("There are two tracks for {} in \"{}\"", track.value, track.name));
+                    }
+                    kind.tracks.push(track.clone());
+                }
+                ("track", _) => return fail(*at, "Write how much a value is at which second, like: track \"open\" angle 0 at 0, 90 at 0.5"),
+                ("autoplay", Setting::Words(w)) if matches!(w[..], [ref w] if w == "off") => autoplay = Some((*at, None)),
+                ("autoplay", Setting::Text(name)) => autoplay = Some((*at, Some(name))),
+                ("autoplay", _) => return fail(*at, "Write which animation plays by itself, like: autoplay \"idle\". Or: autoplay off"),
                 ("states", Setting::Words(w)) => kind.states = w.clone(),
                 ("states", _) => return fail(*at, "Write the names of the states, like: states idle run jump"),
                 ("fixed", Setting::Words(w)) if !w.is_empty() => {
@@ -2075,7 +2110,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
-                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot",
+                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -2187,18 +2222,35 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 kind.columns.push((name.into(), value));
             }
         }
-        let own: [(bool, &[(&str, f32)]); 7] = [
+        let bones = matches!(kind.picture, Picture::Bones(_));
+        let own: [(bool, &[(&str, f32)]); 8] = [
             (kind.press.is_some(), &[("held", 0.0)]),
             // A finger must find all of a text.
             (kind.press.is_some() && kind.text.is_some(), &[("text wide", 0.0)]),
             (kind.corner.is_some(), &[("corner x", 0.0), ("corner y", 0.0)]),
-            (!kind.clips.is_empty(), &CLIPS),
+            (!kind.clips.is_empty() || !kind.tracks.is_empty(), if bones { &CLIPS[1..] } else { &CLIPS }),
+            (!kind.tracks.is_empty(), &TRACKS),
             (!kind.states.is_empty(), &[("state", 0.0), ("lasted", 0.0), ("state before", 0.0)]),
             (kind.machine, &[(crate::states::INSIDE, -1.0)]),
             (kind.choice, &[("chosen", 0.0)]),
         ];
         for (_, columns) in own.into_iter().filter(|o| o.0) {
             kind.columns.extend(columns.iter().map(|(name, value)| (name.to_string(), *value)));
+        }
+        if let Some((at, name)) = autoplay {
+            let names = kind.animations();
+            if names.is_empty() {
+                return fail(at, "It has no animation. Make one first, like: track \"open\" angle 0 at 0, 90 at 0.5");
+            }
+            let place = match name {
+                None => -1.0,
+                Some(name) => match names.iter().position(|n| n == name) {
+                    Some(place) => place as f32,
+                    None => return fail(at, format!("It has no animation called \"{name}\"{}", guess(name, names.into_iter()))),
+                },
+            };
+            let first = column_of(&kind, "clip loop").expect("just made");
+            kind.columns[first].1 = place;
         }
         if let Some(animate) = kind.columns.iter_mut().find(|c| c.0 == "animate" && !kind.clips.is_empty()) {
             // The clips know their own speed.
@@ -2236,12 +2288,18 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
         let given = |name: &str| STRETCH.iter().any(|s| s.0 == name);
-        let stretches = added.contains(&Missing::Stretch(name.clone())) || part.values.iter().any(|v| given(&v.1));
+        let stretches = added.contains(&Missing::Stretch(name.clone())) || part.values.iter().any(|v| given(&v.1)) || kind.tracks.iter().any(|t| given(&t.value));
         if stretches {
             kind.columns.extend(STRETCH.iter().map(|(name, value)| (name.to_string(), *value)));
         }
         let turns_around = |name: &str| PIVOT[..2].iter().any(|p| p.0 == name);
-        let pivots = pivot.is_some() || added.contains(&Missing::Pivot(name.clone())) || part.values.iter().any(|v| turns_around(&v.1));
+        let pivots = pivot.is_some() || added.contains(&Missing::Pivot(name.clone())) || part.values.iter().any(|v| turns_around(&v.1)) || kind.tracks.iter().any(|t| turns_around(&t.value));
+        let colored = |name: &str| TINT.iter().any(|t| t.0 == name);
+        let tints = added.contains(&Missing::Tint(name.clone())) || part.values.iter().any(|v| colored(&v.1)) || kind.tracks.iter().any(|t| colored(&t.value));
+        if tints {
+            let color = kind.color.map(|c| c as f32);
+            kind.columns.extend(TINT.iter().zip([1.0, color[0], color[1], color[2]]).map(|((name, _), value)| (name.to_string(), value)));
+        }
         if pivots {
             // Its place is another column from now on, so that is the one that every script finds.
             kind.columns.iter_mut().zip(crate::MIDDLE).for_each(|(c, middle)| c.0 = middle.into());
@@ -2268,7 +2326,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 Some(c) if kind.body == Body::Physics && PHYSICS.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
                 Some(c) if kind.body == Body::Physics && kind.turns && name == SPIN => kind.columns[c].1 = value,
                 Some(c) if more.iter().any(|m| m.0 == name) => kind.columns[c].1 = value,
-                Some(c) if stretches && given(name) => kind.columns[c].1 = value,
+                Some(c) if (stretches && given(name)) || (tints && colored(name)) => kind.columns[c].1 = value,
                 Some(c) if pivots && PIVOT.iter().any(|p| p.0 == name) => {
                     if turns_around(name) && pivot.is_some() {
                         return fail(*at, "Its pivot is already given. Take out this line or the one with: pivot");
@@ -2281,6 +2339,29 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 Some(_) => return fail(*at, format!("\"{name}\" is already there")),
                 None => kind.columns.push((name.clone(), value)),
             }
+        }
+        let names = kind.animations().len();
+        for (i, track) in kind.tracks.clone().iter().enumerate() {
+            let at = part.settings.iter().find(|s| matches!(&s.2, Setting::Track(t) if t == track)).map_or(part.at, |s| s.0);
+            let pictures = !kind.clips.is_empty() && ["frame", "row", "animate"].contains(&track.value.as_str());
+            let column = match column_of(&kind, &track.value) {
+                Some(_) if pictures => return fail(at, "Its pictures are chosen by the clips. Give the clip and the track the same name, then they play together"),
+                Some(Z) => return fail(at, "What is in front can not move. Other values can, like: y, angle, scale or opacity"),
+                Some(c) if kind.is_text(c) => return fail(at, format!("\"{}\" is words. Only numbers can move", track.value)),
+                Some(c) => c,
+                None => {
+                    let known = kind.columns.iter().map(|c| c.0.as_str()).chain(STRETCH.iter().chain(&TINT).chain(&PIVOT).map(|s| s.0));
+                    return fail(at, format!("{name} has no value called \"{}\"{}", track.value, guess(&track.value, known)));
+                }
+            };
+            let place = kind.animations().iter().position(|n| *n == track.name).expect("it is one of them");
+            let tracked = kind.tracked.iter().position(|t| t.column == column).unwrap_or_else(|| {
+                let usual = if crate::tracks::begins_at_0(&track.value) { 0.0 } else { kind.columns[column].1 };
+                kind.tracked.push(crate::tracks::Tracked { column, moved: kind.columns.len(), usual, tracks: vec![None; names] });
+                kind.columns.push((format!("{} moved", track.value), usual));
+                kind.tracked.len() - 1
+            });
+            kind.tracked[tracked].tracks[place] = Some(i);
         }
         debug_assert!(kind.columns.len() >= OWN);
         for one in added {

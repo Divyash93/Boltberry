@@ -56,7 +56,7 @@ fn rename_animate(text: &str, [first, last]: [usize; 2], old: &str, new: &str) -
 
 impl Draft {
     /// A berry and all pieces that it uses, also through others.
-    fn family(&self, name: &str) -> Vec<String> {
+    pub(super) fn family(&self, name: &str) -> Vec<String> {
         let mut all = vec![name.to_string()];
         let mut i = 0;
         while i < all.len() {
@@ -97,13 +97,28 @@ impl Draft {
         if old == clip.name {
             return Ok(());
         }
-        // Everybody who has this clip plays it by its new name.
+        self.rename_animates(&owner, old, &clip.name)?;
+        for (owner, line, track) in self.tracks_of(berry, old) {
+            // What moves together with it keeps doing that.
+            let (path, part) = self.part(Some(&owner))?;
+            self.with(&path, |text| part.change_setting(text, "track", &line, &boltberry_script::tracks::Track { name: clip.name.clone(), ..track }.text()))?;
+        }
+        Ok(())
+    }
+
+    /// How a clip is in the script.
+    pub(super) fn clip_of(&self, berry: &str, name: &str) -> Option<Clip> {
+        Clip::from_text(&self.clip_line(berry, name)?.1)
+    }
+
+    /// Everybody who has an animation of this berry or piece plays it by its new name.
+    pub(super) fn rename_animates(&mut self, owner: &str, old: &str, new: &str) -> Done {
         let named = |(_, text): (&PathBuf, &String)| parts(text).unwrap_or_default().into_iter().filter(|p| !p.level && !p.effect).filter_map(|p| p.name).collect::<Vec<_>>();
         let all: Vec<String> = self.texts.iter().flat_map(named).collect();
-        for user in all.into_iter().filter(|n| self.family(n).contains(&owner)).collect::<Vec<_>>() {
+        for user in all.into_iter().filter(|n| self.family(n).contains(&owner.to_string())).collect::<Vec<_>>() {
             for name in self.family(&user) {
                 let (path, part) = self.part(Some(&name))?;
-                self.with(&path, |text| rename_animate(text, part.lines, old, &clip.name))?;
+                self.with(&path, |text| rename_animate(text, part.lines, old, new))?;
             }
         }
         Ok(())

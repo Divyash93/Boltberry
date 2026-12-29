@@ -388,6 +388,18 @@ impl Editor {
                 e.new_piece(g);
             })),
             (Sign::Sides, "Hide or show the sides", "Tab", "panels full", Box::new(|e, _| e.alone = !e.alone)),
+            (Sign::Clock, "Timeline: animate over time", "Command", "animation keys keyframes track record move position rotation scale shear opacity fade color tween easing dopesheet", Box::new(|e, _| e.open_keys())),
+            (Sign::Plus, "New animation", "Command", "keyframes timeline track clip add", Box::new(|e, _| {
+                e.open_keys();
+                e.new_animation();
+            })),
+            (Sign::Magnet, "Line up the left sides", "Command", "align arrange chosen berries", Box::new(|e, g| e.arrange(g, arrange::Order::Line(0, -1.0)))),
+            (Sign::Magnet, "Line up the right sides", "Command", "align arrange chosen berries", Box::new(|e, g| e.arrange(g, arrange::Order::Line(0, 1.0)))),
+            (Sign::Magnet, "Line up the tops", "Command", "align arrange chosen berries", Box::new(|e, g| e.arrange(g, arrange::Order::Line(1, 1.0)))),
+            (Sign::Magnet, "Line up the bottoms", "Command", "align arrange chosen berries", Box::new(|e, g| e.arrange(g, arrange::Order::Line(1, -1.0)))),
+            (Sign::Magnet, "The same room between them, sideways", "Command", "distribute spread space evenly align arrange", Box::new(|e, g| e.arrange(g, arrange::Order::Spread(0)))),
+            (Sign::Magnet, "The same room between them, up and down", "Command", "distribute spread space evenly align arrange", Box::new(|e, g| e.arrange(g, arrange::Order::Spread(1)))),
+            (Sign::Unlocked, "Unlock all berries", "Command", "lock click choose scene", Box::new(|e, _| e.locked.clear())),
             (Sign::Package, "Build the game", "Ctrl+B", "export finish share friends", Box::new(|e, _| e.open_build(None))),
             (Sign::Package, "Build for Windows (.exe)", "Command", "export finish share friends program make a game file", Box::new(|e, _| e.open_build(Some(Target::Windows)))),
             (Sign::Package, "Build a web page (.html)", "Command", "export browser online link share friends upload itch html5 internet make", Box::new(|e, _| e.open_build(Some(Target::Web)))),
@@ -506,7 +518,8 @@ impl Editor {
         if let Some(name) = kind {
             let hidden = self.hidden.contains(&name);
             let n = || name.clone();
-            let (a, b, c, d, h) = (n(), n(), n(), n(), n());
+            let (a, b, c, d, h, l) = (n(), n(), n(), n(), n(), n());
+            let locked = self.locked.contains(&name);
             all.push(Some((Sign::Code, "Open its script".into(), "", Box::new(move |e, _| e.open_part(&a)))));
             if self.can_be_drawn(&name) {
                 all.push(Some((Sign::Brush, "Draw its picture".into(), "", Box::new(move |e, _| e.open_drawing(b)))));
@@ -515,6 +528,7 @@ impl Editor {
             all.push(Some((Sign::Front, "Bring to front".into(), "", Box::new(move |e, _| e.to_front(&c, true)))));
             all.push(Some((Sign::Down, "Send to back".into(), "", Box::new(move |e, _| e.to_front(&d, false)))));
             all.push(Some((if hidden { Sign::Eye } else { Sign::Hidden }, if hidden { "Show it" } else { "Hide it here" }.into(), "", Box::new(move |e, _| e.hide(h)))));
+            all.push(Some((if locked { Sign::Unlocked } else { Sign::Locked }, if locked { "Unlock it" } else { "Lock it" }.into(), "", Box::new(move |e, _| e.lock(l)))));
             if let About::Placed = about {
                 all.push(Some((Sign::Search, "Look at it".into(), "F", Box::new(|e, _| e.look_at_chosen()))));
             }
@@ -527,7 +541,8 @@ impl Editor {
                 if self.selected.iter().any(|i| self.shown[*i].parent.is_some()) {
                     all.push(Some((Sign::Cross, "Let it go".into(), "", Box::new(|e, g| e.stick_chosen(g, None)))));
                 }
-                all.push(Some((Sign::Copy, "Copy".into(), "Ctrl+D", Box::new(|e, g| e.copy_selected(g)))));
+                all.push(Some((Sign::Copy, "Make a second one".into(), "Ctrl+D", Box::new(|e, g| e.copy_selected(g)))));
+                all.push(Some((Sign::Copy, "Copy".into(), "Ctrl+C", Box::new(|e, _| { e.keep_chosen(); }))));
                 all.push(Some((Sign::Trash, "Remove".into(), "Del", Box::new(|e, g| e.remove_selected(g)))));
             } else {
                 let mine = self.group_name(&name);
@@ -565,6 +580,7 @@ impl Editor {
                 all.push(Some((Sign::Drop, "Place the chosen one here".into(), "", Box::new(move |e, g| e.place_new(g, &name, p.round())))));
             }
             all.push(None);
+            all.push(Some((Sign::Drop, "Paste here".into(), "Ctrl+V", Box::new(move |e, g| e.put_kept(g, p)))));
             all.push(Some((Sign::Area, "Choose all".into(), "Ctrl+A", Box::new(|e, _| e.choose_all()))));
             if !self.hidden.is_empty() {
                 all.push(Some((Sign::Eye, "Show all hidden".into(), "", Box::new(|e, _| e.hidden.clear()))));

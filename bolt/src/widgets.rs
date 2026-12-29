@@ -414,6 +414,7 @@ impl World {
                 if table.stretches.is_some() || !table.tried.is_empty() {
                     begins.push((count(berries), place, angle, table.stretch(row)));
                 }
+                let tone = super::color_of(info, table, row);
                 let chosen = info.choice && self.own(berries, kind, row, "chosen") != 0.0;
                 let bright = |color: [u8; 4]| if chosen { mix(color, 255, 0.16) } else { color };
                 // A bar or a slider is round at its ends, everything else a bit at its corners.
@@ -422,12 +423,12 @@ impl World {
                     _ => f32::MAX,
                 });
                 let Some(widget) = &info.widget else {
-                    Brush { table: berries.table_mut(shapes), place, angle }.round(Vec2::ZERO, size, radius, bright(info.color));
+                    Brush { table: berries.table_mut(shapes), place, angle }.round(Vec2::ZERO, size, radius, bright(tone));
                     continue;
                 };
                 let value = self.source(berries, kind, row, widget.value);
                 let part = part_of(value, widget.ends.map(|e| self.source(berries, kind, row, e)));
-                let dark = mix(info.color, 24, 0.78);
+                let dark = mix(tone, 24, 0.78);
                 match widget.what {
                     Tool::Bar => {
                         let mut brush = Brush { table: berries.table_mut(shapes), place, angle };
@@ -436,7 +437,7 @@ impl World {
                         }
                         // Always as high as the bar, so a small part is not a flat drop.
                         let wide = (size.x * part).max(if part > 0.0 { size.y.min(size.x) } else { 0.0 });
-                        brush.round(Vec2::new((wide - size.x) * 0.5, 0.0), Vec2::new(wide, size.y), radius, info.color);
+                        brush.round(Vec2::new((wide - size.x) * 0.5, 0.0), Vec2::new(wide, size.y), radius, tone);
                     }
                     Tool::Slider => {
                         let mut brush = Brush { table: berries.table_mut(shapes), place, angle };
@@ -447,9 +448,9 @@ impl World {
                             brush.round(Vec2::ZERO, Vec2::new(way + line, line), radius, dark);
                         }
                         let wide = way * part + line;
-                        brush.round(Vec2::new((wide - way - line) * 0.5, 0.0), Vec2::new(wide, line), radius, bright(info.color));
+                        brush.round(Vec2::new((wide - way - line) * 0.5, 0.0), Vec2::new(wide, line), radius, bright(tone));
                         let knob = size.y * if chosen { 0.92 } else { 0.78 };
-                        brush.round(Vec2::new(x, 0.0), Vec2::splat(knob), radius, [255, 255, 255, info.color[3]]);
+                        brush.round(Vec2::new(x, 0.0), Vec2::splat(knob), radius, [255, 255, 255, tone[3]]);
                     }
                     Tool::Switch => {
                         let on = (value != 0.0) as u8 as f32;
@@ -459,23 +460,23 @@ impl World {
                         self.set_own(berries, kind, row, "switch at", at);
                         let mut brush = Brush { table: berries.table_mut(shapes), place, angle };
                         if info.drawn {
-                            let color = std::array::from_fn(|i| (dark[i] as f32 + (info.color[i] as f32 - dark[i] as f32) * at) as u8);
+                            let color = std::array::from_fn(|i| (dark[i] as f32 + (tone[i] as f32 - dark[i] as f32) * at) as u8);
                             brush.round(Vec2::ZERO, size, radius, bright(color));
                         }
                         let knob = size.y * 0.74;
                         let way = (size.x - size.y).max(0.0);
-                        brush.round(Vec2::new(way * (at - 0.5), 0.0), Vec2::splat(knob), radius, [255, 255, 255, info.color[3]]);
+                        brush.round(Vec2::new(way * (at - 0.5), 0.0), Vec2::splat(knob), radius, [255, 255, 255, tone[3]]);
                     }
                     Tool::Field => {
                         let typing = self.own(berries, kind, row, "typing") != 0.0;
                         let mut brush = Brush { table: berries.table_mut(shapes), place, angle };
                         if info.drawn {
-                            let line = if light(info.color) { 0 } else { 255 };
-                            brush.round(Vec2::ZERO, size + 3.0, radius + 1.5, mix(info.color, line, if typing { 0.55 } else { 0.14 }));
-                            brush.round(Vec2::ZERO, size, radius, if typing { info.color } else { bright(info.color) });
+                            let line = if light(tone) { 0 } else { 255 };
+                            brush.round(Vec2::ZERO, size + 3.0, radius + 1.5, mix(tone, line, if typing { 0.55 } else { 0.14 }));
+                            brush.round(Vec2::ZERO, size, radius, if typing { tone } else { bright(tone) });
                         }
                         let words = words_of(value);
-                        let ink = if light(info.color) { [28, 26, 38, info.color[3]] } else { [255, 255, 255, info.color[3]] };
+                        let ink = if light(tone) { [28, 26, 38, tone[3]] } else { [255, 255, 255, tone[3]] };
                         let view = views[info.fixed as usize];
                         let font = info.font.map_or(Font::Plain, |i| Font::Own(i as u8));
                         let high = (size.y * 0.45).max(6.0);

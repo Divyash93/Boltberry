@@ -282,6 +282,51 @@ impl Scene {
         new
     }
 
+    /// The lines of these berries and their children, to be put somewhere else with [`Self::put`].
+    pub fn take(&self, text: &str, all: &[(usize, f32, f32)]) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let tops = self.tops(&all.iter().map(|a| a.0).collect::<Vec<_>>());
+        let mut new = String::new();
+        for one in all.iter().filter(|a| tops.contains(&a.0)) {
+            let block = self.block(&lines, *one);
+            let space = space_of(&block[0]);
+            for line in &block {
+                new += line.strip_prefix(space.as_str()).unwrap_or(line.trim_start());
+                new.push('\n');
+            }
+        }
+        new
+    }
+
+    /// The text with berries from [`Self::take`], their middle at this place, and the numbers of the new ones.
+    pub fn put(&self, text: &str, block: &str, at: [f32; 2]) -> (String, Vec<usize>) {
+        let place = |line: &str| {
+            let (kind, rest) = line.strip_prefix("make ")?.split_once(" at ")?;
+            let (x, y) = rest.split('#').next()?.split_once(',')?;
+            Some((kind.to_string(), x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
+        };
+        let places: Vec<_> = block.lines().filter_map(place).collect();
+        let edge = |of: fn(&(String, f32, f32)) -> f32| {
+            let all = places.iter().map(of);
+            (all.clone().fold(f32::MAX, f32::min) + all.fold(f32::MIN, f32::max)) * 0.5
+        };
+        let by = [at[0] - edge(|p| p.1), at[1] - edge(|p| p.2)];
+        let before = self.placed.len();
+        let (mut lines, mut numbers, mut count) = (Vec::new(), Vec::new(), 0);
+        for line in block.lines() {
+            let line = match place(line) {
+                Some((kind, x, y)) => {
+                    numbers.push(before + count);
+                    format!("make {kind} at {}, {}{}", tidy((x + by[0]).round()), tidy((y + by[1]).round()), comment_of(line))
+                }
+                None => line.to_string(),
+            };
+            count += line.trim_start().starts_with("make ") as usize;
+            lines.push(if line.trim().is_empty() { line } else { format!("{}{line}", self.space) });
+        }
+        if numbers.is_empty() { (text.into(), numbers) } else { (self.insert(text, lines), numbers) }
+    }
+
     /// The text with a second berry like each of these, at other places. They come right after
     /// the last one of these with the same parent. Their children are copied too. The answer has also the
     /// numbers of the new ones.
@@ -664,6 +709,20 @@ berry Coin
             assert_eq!(two, one.replace("a.mp3", "b.ogg"));
             assert_eq!(scene(&two).set_music(&two, None), text);
         }
+    }
+
+    #[test]
+    fn berries_are_taken_to_another_level() {
+        let text = "game\n  start\n    make A at 1, 1\n    make A at 11, 21  # high\n      v = 3\n      make A at 0, 5\n\nlevel Cave\n  make A at 5, 5\n\nberry A\n  v = 1\n";
+        let block = scene(text).take(text, &[(0, 1.0, 1.0), (1, 11.0, 21.0), (2, 11.0, 26.0)]);
+        assert_eq!(block, "make A at 1, 1\nmake A at 11, 21  # high\n  v = 3\n  make A at 0, 5\n");
+        let cave = Scene::read_level(text, Some("Cave")).unwrap().unwrap();
+        let (new, numbers) = cave.put(text, &block, [105.0, 10.0]);
+        assert_eq!(numbers, [1, 2]);
+        assert!(new.contains("  make A at 5, 5\n  make A at 100, 0\n  make A at 110, 20  # high\n    v = 3\n    make A at 0, 5\n"), "{new}");
+        let after = Scene::read_level(&new, Some("Cave")).unwrap().unwrap();
+        assert_eq!((after.placed.len(), after.placed[3].parent), (4, Some(2)));
+        assert_eq!(cave.put(text, "what is this", [0.0, 0.0]), (text.to_string(), vec![]));
     }
 
     #[test]

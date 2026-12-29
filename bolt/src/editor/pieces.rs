@@ -95,7 +95,7 @@ impl Editor {
             // Those with a space count the time of an `every 1 seconds`. The first four are x, y, z and angle.
             for (name, value) in piece.columns.iter().skip(FIRST_OWN) {
                 let known = part.values.iter().any(|v| v.0 == *name) || all.iter().any(|v| v.0 == *name);
-                if !known && !name.contains(' ') && !["vx", "vy", "ground", "animate", "frame", "row", "flip", "scale", "scalex", "scaley", "shear"].contains(&name.as_str()) {
+                if !known && !name.contains(' ') && !["vx", "vy", "ground", "animate", "frame", "row", "flip", "scale", "scalex", "scaley", "shear", "opacity", "red", "green", "blue"].contains(&name.as_str()) {
                     all.push((name.clone(), *value));
                 }
             }

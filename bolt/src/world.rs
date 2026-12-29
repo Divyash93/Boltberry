@@ -5,7 +5,7 @@ use crate::chase::{self, Chase};
 use crate::areas::Areas;
 use crate::bindings::Bindings;
 use crate::costs::{Costs, Part};
-use crate::{glide, menu};
+use crate::{glide, keys, menu};
 use crate::knots::{Eyes, Knots};
 use crate::touch::Touched;
 use crate::why::{Cause, Watch};
@@ -163,6 +163,13 @@ pub fn half_of(info: &KindInfo, table: &boltberry::Table, row: usize) -> Vec2 {
     table.stretch(row).map_or(half, |s| half * s.scale.abs())
 }
 
+/// The colour of one berry. Its kind says it, if it has no values for that.
+pub fn color_of(info: &KindInfo, table: &boltberry::Table, row: usize) -> [u8; 4] {
+    let Some(first) = info.tint() else { return info.color };
+    let part = |i: usize| table.column(first + i)[row];
+    [part(1) as u8, part(2) as u8, part(3) as u8, (info.color[3] as f32 * part(0).clamp(0.0, 1.0)).round() as u8]
+}
+
 /// With what a berry touches.
 pub fn shape_of(k: &KindInfo) -> Shape {
     match k.half {
@@ -288,7 +295,7 @@ fn find_moving(program: &Program, p: &Pictures) -> Vec<Option<Moving>> {
         };
         let frame = k.frames.map(|_| ["frame", "row", "animate"].map(|n| column(n).expect("always there")));
         let mine: Vec<usize> = frame.into_iter().flatten().chain(flip).collect();
-        let by_script = !k.clips.is_empty() || program.blocks.iter().any(|b| {
+        let by_script = !k.clips.is_empty() || !k.tracks.is_empty() || program.blocks.iter().any(|b| {
             let changes = |kind: Option<usize>, columns: &[usize]| kind == Some(i) && columns.iter().any(|c| mine.contains(c));
             let other = if let Happens::Touch(other) = b.happens { Some(other) } else { None };
             changes(b.kind, &b.changes_me) || changes(other, &b.changes_other)
@@ -629,6 +636,7 @@ impl World {
             let awake: Vec<bool> = self.program.kinds.iter().enumerate().map(|(i, k)| k.always && !self.is_talk_kind(i)).collect();
             self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| awake[k]));
             glide::step(&self.program, &self.kinds, berries, dt, true);
+            keys::step(&self.program, &self.kinds, berries, dt, true);
             self.put_middles(berries);
             self.saw(berries, Cause::Glide(None));
             self.travel(berries);
@@ -642,6 +650,7 @@ impl World {
         self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| !talks[k]));
         glide::step_shared(&self.program, &mut self.ctx.host.shared, dt);
         glide::step(&self.program, &self.kinds, berries, dt, false);
+        keys::step(&self.program, &self.kinds, berries, dt, false);
         self.put_middles(berries);
         self.saw(berries, Cause::Glide(None));
         let start = self.timer();
@@ -1169,14 +1178,25 @@ impl World {
                 let [frame, busy, again, once, now, at] = berries.table_mut(*kind).columns_mut(columns);
                 for i in 0..frame.len() {
                     let wanted = if once[i] >= 0.0 { once[i] } else { again[i] };
-                    let Some(mut clip) = info.clips.get(wanted.max(0.0) as usize) else { continue };
+                    let found = if wanted >= 0.0 { info.clips.get(wanted as usize) } else { None };
+                    let Some(mut clip) = found else {
+                        // Nothing plays, or only tracks.
+                        now[i] = wanted;
+                        if info.tracks.is_empty() {
+                            busy[i] = 0.0;
+                        }
+                        continue;
+                    };
                     if now[i] != wanted {
                         (now[i], at[i]) = (wanted, 0.0);
                     } else {
                         at[i] += clip.speed * dt;
                     }
                     if at[i] >= clip.frames.len() as f32 {
-                        if once[i] >= 0.0 {
+                        if wanted.fract() != 0.0 || (once[i] >= 0.0 && !info.tracks.is_empty()) {
+                            // It stays at its end, or waits for its tracks.
+                            at[i] = clip.frames.len() as f32;
+                        } else if once[i] >= 0.0 {
                             // Back to the one that goes on and on.
                             (once[i], at[i], now[i]) = (-1.0, 0.0, again[i]);
                             clip = info.clips.get(again[i].max(0.0) as usize).unwrap_or(clip);
@@ -1184,8 +1204,20 @@ impl World {
                             at[i] %= clip.frames.len() as f32;
                         }
                     }
-                    busy[i] = (once[i] >= 0.0) as u8 as f32;
+                    if info.tracks.is_empty() {
+                        let stays = wanted.fract() != 0.0 && at[i] < clip.frames.len() as f32;
+                        busy[i] = (once[i] >= 0.0 || stays) as u8 as f32;
+                    }
                     frame[i] = clip.frames[(at[i] as usize).min(clip.frames.len() - 1)] as f32;
+                }
+            }
+        }
+        for (kind, info) in self.kinds.iter().zip(&self.program.kinds).filter(|k| k.1.tint().is_some()) {
+            let table = berries.table_mut(*kind);
+            for row in 0..table.len() {
+                let color = color_of(info, table, row);
+                if table.looks()[row].color != color {
+                    table.looks_mut()[row].color = color;
                 }
             }
         }
@@ -1247,12 +1279,13 @@ impl World {
                 if from.is_leaving(row) {
                     continue;
                 }
+                let tone = color_of(info, from, row);
                 let mut writing = Writing {
                     text: &host.words[words],
                     place: Vec2::new(from.column(X)[row], from.column(Y)[row]),
                     angle: from.column(ANGLE)[row],
                     size: info.size[0],
-                    color: info.color,
+                    color: tone,
                     align: match info.text {
                         Some(boltberry_script::Align::Left) => Align::Left,
                         Some(boltberry_script::Align::Right) => Align::Right,
@@ -1263,10 +1296,10 @@ impl World {
                 };
                 if info.label {
                     // Half as high as the berry, and dark on something light.
-                    let [r, g, b, _] = info.color.map(|c| c as u32);
+                    let [r, g, b, _] = tone.map(|c| c as u32);
                     let light = r * 3 + g * 6 + b > 1500;
                     writing.size = (info.size[1].abs() * 0.5).max(8.0);
-                    writing.color = if light { [28, 26, 38, info.color[3]] } else { [255, 255, 255, info.color[3]] };
+                    writing.color = if light { [28, 26, 38, tone[3]] } else { [255, 255, 255, tone[3]] };
                 }
                 let view = if info.fixed { screen } else { view };
                 let stretch = from.stretch(row).unwrap_or(Stretch::NONE);
@@ -1886,6 +1919,55 @@ mod tests {
         t.world.ctx.host.keys[KEYS.iter().position(|k| *k == "k").unwrap()] = 1;
         t.step(0.1);
         assert_eq!((t.shared("n"), t.world.ctx.host.key_names[0].as_str()), (2.0, "K"));
+    }
+
+    #[test]
+    fn tracks_move_values_and_leave_the_rest_to_the_script() {
+        let mut t = Test::new("game\n  what = 0\n  start\n    make A at 100, 50\n    make B at 0, 0\n      opacity = 0.5\nberry A\n  size 10\n  track \"idle\" y 0 at 0, 10 at 1 straight, 0 at 2 straight\n  \
+             track \"hit\" scale 1 at 0, 3 at 1 straight\n  track \"open\" angle 0 at 0, 90 at 1 straight\n  done = 0\n  every frame\n    x += 10 * dt\n    if what == 1\n      animate \"hit\" once\n    if what == 2\n      animate \"open\" stay\n    if what == 3\n      stop animation\n    done = busy\n\
+             berry B\n  size 10\n  color 200 100 50 100\n  track \"go\" red 200 at 0, 0 at 1 straight\n  autoplay off\n");
+        let kind = t.world.program().kinds[0].clone();
+        let see = |t: &Test, name: &str| t.berries.table(t.world.kinds()[0]).column(kind.columns.iter().position(|c| c.0 == name).unwrap())[0];
+        let say = |t: &mut Test, what: f32| {
+            let place = t.world.program.shared.iter().position(|s| s.0 == "what").unwrap();
+            t.world.ctx.host.shared[place] = what;
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}");
+        t.step(0.1);
+        for _ in 0..5 {
+            t.step(0.1);
+        }
+        near(see(&t, "y"), 55.0);
+        near(see(&t, "x"), 106.0);
+        // Nothing of B plays, and it is half as visible as its kind.
+        assert_eq!(t.berries.table(t.world.kinds()[1]).looks()[0].color, [200, 100, 50, 50]);
+        say(&mut t, 1.0);
+        t.step(0.1);
+        say(&mut t, 0.0);
+        for _ in 0..5 {
+            t.step(0.1);
+        }
+        near(see(&t, "y"), 50.0);
+        near(see(&t, "scale"), 2.0);
+        near(see(&t, "busy"), 1.0);
+        for _ in 0..5 {
+            t.step(0.1);
+        }
+        // Over: it plays the first one again.
+        near(see(&t, "scale"), 1.0);
+        near(see(&t, "busy"), 0.0);
+        say(&mut t, 2.0);
+        t.step(0.1);
+        say(&mut t, 0.0);
+        for _ in 0..30 {
+            t.step(0.1);
+        }
+        near(see(&t, "angle"), 90.0);
+        near(see(&t, "busy"), 0.0);
+        say(&mut t, 3.0);
+        t.step(0.1);
+        near(see(&t, "angle"), 0.0);
+        near(see(&t, "y"), 50.0);
     }
 
     #[test]

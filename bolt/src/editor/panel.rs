@@ -3,7 +3,7 @@
 use super::body::Form;
 use super::ready;
 use super::*;
-use boltberry_script::{Align as Side, Body, KindInfo, PIVOT, Press, STRETCH};
+use boltberry_script::{Align as Side, Body, KindInfo, PIVOT, Press, STRETCH, TINT};
 
 #[path = "effects_part.rs"]
 pub(super) mod effects_part;
@@ -181,8 +181,11 @@ impl Editor {
         if count == 0 {
             return;
         }
-        let title = if count == 1 { "Only this one".into() } else { format!("{count} berries") };
+        let title = if count == 1 { "Only this one".into() } else { format!("{count} berries chosen") };
         self.small_title(f, &title);
+        if count > 1 {
+            self.order_part(f);
+        }
         self.transform_part(f, kind);
         if let [i] = self.selected[..] {
             let values = self.shown[i].values.clone();
@@ -190,7 +193,7 @@ impl Editor {
             // Hidden values, like the time of an `every 1 seconds`, have a space in the name.
             let own = kind.columns.iter().enumerate().filter(|(c, (name, _))| {
                 let physics = kind.body == Body::Physics && PHYSICS.contains(&name.as_str());
-                *c > ANGLE && !name.contains(' ') && !physics && !STRETCH.iter().chain(&PIVOT).any(|s| s.0 == *name)
+                *c > ANGLE && !name.contains(' ') && name != "busy" && !physics && !STRETCH.iter().chain(&PIVOT).chain(&TINT).any(|s| s.0 == *name)
             });
             for (column, (name, _)) in own {
                 let mut own_words = self.scene.placed[i].words.iter();
@@ -229,16 +232,7 @@ impl Editor {
         if let ([i], Body::Physics) = (&self.selected[..], kind.body) {
             self.first_speed(f, *i, kind);
         }
-        let r = f.row(ROW);
-        if self.ui.over(r) {
-            self.hint = "Ctrl+D copies, Del removes".into();
-        }
-        if self.ui.sign_button(r.column(0, 2), Some(Sign::Copy), "Copy", Style::Plain) {
-            self.later(|e, g| e.copy_selected(g));
-        }
-        if self.ui.sign_button(r.column(1, 2), Some(Sign::Trash), "Remove", Style::Plain) {
-            self.later(|e, g| e.remove_selected(g));
-        }
+        self.chosen_buttons(f);
         self.small_title(f, &format!("For every {}", kind.name));
     }
 
@@ -1311,13 +1305,6 @@ impl Editor {
         }
         if self.ui.over(r) {
             self.hint = "How this game was some minutes, hours or days ago. You can go back to it".into();
-        }
-        let r = f.row(ROW);
-        if self.ui.sign_button(r, Some(Sign::Package), "Build the game", Style::Plain) {
-            self.open_build(None);
-        }
-        if self.ui.over(r) {
-            self.hint = "For Windows, browsers, Android and Google Play (Ctrl+B)".into();
         }
     }
 

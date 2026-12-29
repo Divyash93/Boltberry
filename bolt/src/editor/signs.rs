@@ -11,6 +11,8 @@ const THICK: f32 = 1.15;
 pub enum Sign {
     Play,
     Stop,
+    Locked,
+    Unlocked,
     Undo,
     Redo,
     Grid,
@@ -99,7 +101,7 @@ pub enum Sign {
 pub const ALL: &[Sign] = {
     use Sign::*;
     &[
-        Play, Stop, Undo, Redo, Grid, Plus, Minus, Cross, Copy, Trash,
+        Play, Stop, Locked, Unlocked, Undo, Redo, Grid, Plus, Minus, Cross, Copy, Trash,
         Home, Scene, Code, Settings, Folder, Music, File, Eye, Values, Bolt,
         More, Drop, Keys, Screen, Down, Bounce, Turn, Follow, Collect, Destroyed,
         Shoot, Repeat, Clock, Back, Search, Book, Body, Keep, Jump, Mouse,
@@ -349,6 +351,14 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
             Line(&[(6.5, 8.3), (6.5, 10.8)]),
             Line(&[(3.2, 7.5), (2.0, 9.6)]),
             Line(&[(9.8, 7.5), (11.0, 9.6)]),
+        ],
+        Sign::Locked => vec![
+            Line(&[(2.5, 6.0), (10.5, 6.0), (10.5, 11.5), (2.5, 11.5), (2.5, 6.0)]),
+            Line(&[(4.2, 6.0), (4.2, 3.4), (5.2, 1.9), (7.8, 1.9), (8.8, 3.4), (8.8, 6.0)]),
+        ],
+        Sign::Unlocked => vec![
+            Line(&[(2.5, 6.0), (10.5, 6.0), (10.5, 11.5), (2.5, 11.5), (2.5, 6.0)]),
+            Line(&[(4.2, 6.0), (4.2, 3.4), (5.2, 1.9), (7.8, 1.9), (8.8, 3.4)]),
         ],
         Sign::Pointer => vec![Line(&[(3.5, 1.5), (3.5, 10.3), (6.0, 8.0), (10.3, 8.0), (3.5, 1.5)])],
         Sign::Move => vec![

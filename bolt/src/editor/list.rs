@@ -276,9 +276,14 @@ impl Editor {
             None => self.ui.text("Aa", x + 14.0, middle, SMALL, faint(kind.color), Align::Center),
         }
         let eye = Rect::new(row.end().x - 21.0, row.at.y, 20.0, row.size.y);
-        let name = self.ui.fit(&kind.name, SMALL, row.size.x - 50.0);
+        let locked = self.locked.contains(&kind.name);
+        let name = self.ui.fit(&kind.name, SMALL, row.size.x - if locked || over { 70.0 } else { 50.0 });
         let color = if about || brush { LEMON } else if hidden { FAINT } else { TEXT };
         self.ui.text(&name, x + 28.0, middle, SMALL, color, Align::Left);
+        if locked || over {
+            let r = Rect::new(eye.at.x - 19.0, eye.at.y, 19.0, eye.size.y);
+            self.lock_button(r, &kind.name);
+        }
         if hidden || over {
             if self.ui.over(eye) {
                 self.hint = if hidden { "Show it in the scene again" } else { "Hide it while you build. In the game it is always there" }.into();

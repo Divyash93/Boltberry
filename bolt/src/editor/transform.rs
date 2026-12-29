@@ -51,6 +51,16 @@ impl Editor {
     /// Writes down how big and slanted these berries are now.
     /// `angles` are for those that are turned a bit differently because their parent leans or is flat.
     pub(in crate::editor) fn write_stretch(&mut self, engine: &mut Engine, group: &str, message: &str, all: &[(usize, [f32; 4])], angles: &[(usize, f32)]) {
+        if self.records() {
+            for (i, stretch) in all {
+                self.shown[*i].local.stretch = *stretch;
+            }
+            for (i, angle) in angles {
+                self.shown[*i].local.angle = *angle;
+            }
+            all.iter().for_each(|(i, _)| self.put_local(*i));
+            return self.record(group);
+        }
         let mut new = Vec::new();
         for (i, stretch) in all {
             for ((name, _), to) in STRETCH.iter().zip(lines(self.usual_stretch(*i), *stretch)) {
@@ -75,6 +85,7 @@ impl Editor {
 
     /// Writes down which point these berries turn around. They and their children stay where they are.
     pub(in crate::editor) fn write_pivots(&mut self, engine: &mut Engine, group: &str, new: &[(usize, Vec2)]) {
+        self.end_record();
         let moved = self.show_pivots(new);
         let places: Vec<_> = moved.iter().map(|i| (*i, self.shown[*i].local.at.x, self.shown[*i].local.at.y)).collect();
         let mut lines = Vec::new();
@@ -190,6 +201,13 @@ impl Editor {
             places.iter_mut().for_each(|p| *(if half == 0 { &mut p.1 } else { &mut p.2 }) = to);
             let message = format!("{what}: {} = {}", ["x", "y"][half], number_text(to));
             self.later(move |e, g| {
+                if e.records() {
+                    places.iter().for_each(|(i, x, y)| {
+                        e.shown[*i].local.at = Vec2::new(*x, *y);
+                        e.put_local(*i);
+                    });
+                    return e.record("place");
+                }
                 e.apply(g, "place", &message, false, |d| d.shift(&places));
             });
         }
@@ -203,6 +221,13 @@ impl Editor {
         if back || to.is_some() {
             let (all, message) = (all.clone(), if back { format!("{what}: not turned") } else { format!("{what}: angle = {}", number_text(to.unwrap_or(0.0))) });
             self.later(move |e, g| {
+                if e.records() {
+                    all.iter().for_each(|i| {
+                        e.shown[*i].local.angle = to.unwrap_or(0.0);
+                        e.put_local(*i);
+                    });
+                    return e.record("this angle");
+                }
                 e.apply(g, "this angle", &message, false, |d| all.iter().try_for_each(|i| d.own_value(*i, "angle", to)));
             });
         }
@@ -288,6 +313,7 @@ impl Editor {
             let message = format!("{what}: shear = {}", number_text(new[0].1[3]));
             self.later(move |e, g| e.write_stretch(g, "this shear", &message, &new, &[]));
         }
+        self.tint_part(f, kind, &what);
     }
 }
 

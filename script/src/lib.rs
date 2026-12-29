@@ -8,6 +8,7 @@
 
 mod check;
 mod clips;
+pub mod tracks;
 mod compile;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "native.rs"]
@@ -57,6 +58,9 @@ pub const OWN: usize = 4;
 /// How big one berry is, how wide and how high, and how slanted in degrees. A kind only has these
 /// if anybody uses one of them.
 pub const STRETCH: [(&str, f32); 4] = [("scale", 1.0), ("scalex", 1.0), ("scaley", 1.0), ("shear", 0.0)];
+
+/// How much one berry can be seen, from 0 to 1, and its own colour from 0 to 255. Only for kinds that use one of them.
+pub const TINT: [(&str, f32); 4] = [("opacity", 1.0), ("red", 255.0), ("green", 255.0), ("blue", 255.0)];
 
 /// The point that one berry turns and grows around, seen from its middle, and then where that point is. A kind
 /// only has these if anybody uses one of the first two. Its x and y are here then, and the first columns say
@@ -353,6 +357,10 @@ pub struct KindInfo {
     pub letters: Option<f32>,
     /// Its animations made of single pictures.
     pub clips: Vec<Clip>,
+    /// Its animations made of keys.
+    pub tracks: Vec<tracks::Track>,
+    /// The values that they move.
+    pub tracked: Vec<tracks::Tracked>,
     /// Its states. The value `state` counts through them.
     pub states: Vec<String>,
     /// All ways from one state to another. Empty if the script changes the state itself.
@@ -410,6 +418,23 @@ impl KindInfo {
     /// The first column of [`STRETCH`], if it has them.
     pub fn stretch(&self) -> Option<usize> {
         self.columns.windows(STRETCH.len()).position(|all| all.iter().zip(&STRETCH).all(|(a, b)| a.0 == b.0))
+    }
+
+    /// The first column of [`TINT`], if it has them.
+    pub fn tint(&self) -> Option<usize> {
+        self.columns.windows(TINT.len()).position(|all| all.iter().zip(&TINT).all(|(a, b)| a.0 == b.0))
+    }
+
+    /// The names of its animations out of pictures and keys. The value `clip loop` counts through them: first
+    /// all clips, then the tracks that have no clip. Half a number more means that it stays at its end.
+    pub fn animations(&self) -> Vec<&str> {
+        let mut all: Vec<&str> = self.clips.iter().map(|c| c.name.as_str()).collect();
+        for track in &self.tracks {
+            if !all.contains(&track.name.as_str()) {
+                all.push(&track.name);
+            }
+        }
+        all
     }
 
     /// The first column of [`PIVOT`], if it has them.
@@ -525,6 +550,8 @@ impl Default for KindInfo {
             wide: None,
             letters: None,
             clips: Vec::new(),
+            tracks: Vec::new(),
+            tracked: Vec::new(),
             states: Vec::new(),
             rules: Vec::new(),
             machine: false,

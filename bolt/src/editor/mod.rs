@@ -20,6 +20,8 @@ mod finder;
 mod home;
 pub mod import;
 mod kept;
+mod arrange;
+mod keys_part;
 mod list;
 mod lists_part;
 mod machine;
@@ -151,6 +153,10 @@ pub struct Editor {
     /// Both sides of the scale change alone.
     scale_free: bool,
     hidden: HashSet<String>,
+    /// The same for those that can not be clicked in the scene.
+    locked: HashSet<String>,
+    /// Lines that a dragged berry holds on to: one at an x, one at a y.
+    guides: [Option<f32>; 2],
     selected: Vec<usize>,
     /// The berry that the right side shows. None is the game itself.
     about: Option<String>,
@@ -225,6 +231,8 @@ pub struct Editor {
     /// chosen in a window.
     find_file: String,
     carry: Option<drawer::Carry>,
+    /// The timeline with keys, for the berry on the right side.
+    keys: keys_part::Keys,
     picks: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     /// Why the game stopped, the newest first, and if the mistake in the script was put away.
     problems: Vec<String>,
@@ -298,6 +306,8 @@ impl Editor {
             folded: HashSet::new(),
             scale_free: false,
             hidden: HashSet::new(),
+            locked: HashSet::new(),
+            guides: [None; 2],
             selected: Vec::new(),
             about: None,
             brush: None,
@@ -345,6 +355,7 @@ impl Editor {
             machine: machine::Machine::default(),
             find_file: String::new(),
             carry: None,
+            keys: Default::default(),
             picks: None,
             problems: Vec::new(),
             mistake_seen: false,
@@ -401,6 +412,7 @@ impl Editor {
         self.find_file.clear();
         self.problems.clear();
         self.hidden.clear();
+        self.locked.clear();
         (self.code, self.thumbs) = (Code::default(), HashMap::new());
         self.painter = Painter::default();
         self.message.clear();
@@ -524,6 +536,7 @@ impl Editor {
         if !brush {
             self.brush = None;
         }
+        self.show_pose();
     }
 
     /// Changes the scripts. A change that would break the game is not made, and the message
@@ -827,11 +840,9 @@ impl Editor {
                         self.open_rig(&file);
                     }
                     None => {
-                        // Pictures are animated on the page where they are drawn.
-                        self.go_to(engine, Page::Draw);
-                        if self.page == Page::Draw {
-                            self.message = "Add frames and clips here. For a character with bones: + Add something, in the scene".into();
-                        }
+                        // Everything else is animated where it stands.
+                        self.open_keys();
+                        self.message = "Animate the chosen berry here: move, turn, scale, fade and color it over time".into();
                     }
                 }
             }
@@ -886,7 +897,8 @@ impl Editor {
         if self.ui.sign_button(play, Some(Sign::Play), "Play", Style::Main) {
             self.later(|e, g| e.start_playing(g));
         }
-        let build = Rect::new(play.end().x + 5.0, Y, if wide < 1150.0 { 24.0 } else { 56.0 }, HIGH);
+        let long = if wide < 1150.0 { 24.0 } else { 56.0 };
+        let build = Rect::new(wide - 60.0 - long, Y, long, HIGH);
         if self.ui.over(build) {
             self.hint = "Build the finished game: for Windows, browsers and Android (Ctrl+B)".into();
         }
@@ -920,7 +932,7 @@ impl Editor {
             (Page::Scene, Sign::Scene, "Scene", "Place and change your berries"),
             (Page::Script, Sign::Code, "Script", "Write what berries do"),
             (Page::Draw, Sign::Brush, "Draw", "Draw the picture of the chosen berry, and its frames"),
-            (Page::Bones, Sign::Bones, "Animate", "Make clips out of frames, or move a character with bones"),
+            (Page::Bones, Sign::Bones, "Animate", "Move, turn, scale, fade and color a berry over time, or move a character with bones"),
         ];
         if self.page == Page::Shader {
             pages.push((Page::Shader, Sign::Piece, "Shader", "Make a shader out of blocks"));
@@ -948,7 +960,7 @@ impl Editor {
             }
         }
         if wide > 820.0 {
-            let r = Rect::new(wide - 214.0, Y, 150.0, HIGH);
+            let r = Rect::new(build.at.x - 156.0, Y, 150.0, HIGH);
             let over = self.ui.over(r);
             if over {
                 self.hint = "Finds berries, settings, scripts, files and commands".into();
@@ -1146,7 +1158,7 @@ impl Editor {
         if !engine.is_in_front() {
             return true;
         }
-        if self.ui.down || self.brush.is_some() || self.ui.is_lit() {
+        if self.ui.down || self.brush.is_some() || self.ui.is_lit() || self.keys.playing {
             return false;
         }
         let Some(program) = self.play.world.as_ref().map(|w| w.program()) else { return true };

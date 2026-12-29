@@ -34,6 +34,7 @@ mod files;
 mod areas;
 mod bindings;
 mod glide;
+mod keys;
 mod menu;
 mod monitor;
 mod knots;

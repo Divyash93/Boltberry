@@ -18,7 +18,7 @@ pub enum Tab {
 pub const TABS: [(Tab, Sign, &str, &str); 4] = [
     (Tab::Files, Sign::Folder, "Files", "Pictures, sounds and characters of this game. Drag them into the scene"),
     (Tab::Mistakes, Sign::Bolt, "Mistakes", "What is wrong in the script, and why the game stopped"),
-    (Tab::Moves, Sign::Video, "Animation", "The animations of the chosen berry"),
+    (Tab::Moves, Sign::Video, "Animation", "Move, turn, scale, fade and color the chosen berry over time"),
     (Tab::States, Sign::Machine, "States", "What the chosen berry can do, like stand, walk and jump, and when it changes"),
 ];
 
@@ -32,12 +32,6 @@ pub struct Carry {
 const TILE: Vec2 = Vec2::new(78.0, 66.0);
 /// The most runtime problems that are kept.
 const MOST: usize = 20;
-
-/// Which picture of a clip is shown at this time.
-fn frame_at(frames: &[u32], speed: f32, time: f32) -> Option<u32> {
-    let i = (time * speed.max(0.0)) as usize % frames.len().max(1);
-    frames.get(i).copied()
-}
 
 impl Editor {
     /// What is open at the bottom. A new mistake shows itself.
@@ -74,6 +68,9 @@ impl Editor {
             if self.ui.sign_button(r, Some(sign), &name, if now == Some(tab) { Style::On } else { Style::Ghost }) {
                 self.mistake_seen = true;
                 self.desk.tab = (now != Some(tab)).then_some(tab);
+                if self.desk.tab == Some(Tab::Moves) {
+                    self.open_keys();
+                }
                 if self.desk.tab == Some(Tab::States) {
                     self.open_states();
                 }
@@ -94,6 +91,7 @@ impl Editor {
 
     pub(super) fn drawer(&mut self, engine: &mut Engine) {
         self.take_chosen_files(engine);
+        self.tick_keys();
         let (low, size) = (self.low(), self.ui.size);
         if low > 0.0 {
             let r = Rect::new(self.side(), size.y - BAR - low, (size.x - self.side() - self.wide()).max(40.0), low);
@@ -337,73 +335,50 @@ impl Editor {
             self.ui.text("Choose a berry to see its animations", r.middle().x, r.middle().y - 4.0, SMALL, DIM, Align::Center);
             return;
         };
-        let bones = if let boltberry_script::Picture::Bones(i) = kind.picture { self.play.pictures.puppets.get(i) } else { None };
-        // Name, words under it, and the picture that is shown now.
-        let mut all: Vec<(String, String, Option<Icon>)> = Vec::new();
-        if let Some(puppet) = bones {
-            let project = &puppet.rig.skeleton;
-            all.extend(project.animation_names().map(|n| (n.to_string(), "bones".into(), None)));
-        } else if let boltberry_script::Picture::File(i) = kind.picture
-            && let Some(sheet) = self.play.pictures.files.get(i)
-        {
-            for clip in &kind.clips {
-                let part = frame_at(&clip.frames, clip.speed, self.clock).and_then(|f| sheet.frames.parts.get(f as usize));
-                let icon = part.map(|uv| Icon { texture: sheet.texture, uv: *uv, size: kind.size.into() });
-                all.push((clip.name.clone(), super::timeline::how_many(clip.frames.len()), icon));
-            }
+        if self.has_keys(&kind) {
+            return self.keys_page(r, &kind);
         }
-        let has_bones = bones.is_some();
-        let can = has_bones || self.can_be_drawn(&kind.name);
+        let bones = if let boltberry_script::Picture::Bones(i) = kind.picture { self.play.pictures.puppets.get(i) } else { None };
+        let all: Vec<String> = bones.map_or(Vec::new(), |p| p.rig.skeleton.animation_names().map(|n| n.to_string()).collect());
         self.ui.strong(&kind.name, r.at.x, r.at.y + 9.0, SMALL, TEXT, Align::Left);
-        if can {
-            let edit = Rect::new(r.end().x - 122.0, r.at.y, 118.0, ROW);
-            if self.ui.sign_button(edit, Some(if has_bones { Sign::Bones } else { Sign::Brush }), "Open to animate", Style::Plain) {
-                self.later(move |e, g| e.go_to(g, if has_bones { Page::Bones } else { Page::Draw }));
-            }
+        let edit = Rect::new(r.end().x - 122.0, r.at.y, 118.0, ROW);
+        if self.ui.sign_button(edit, Some(Sign::Bones), "Open to animate", Style::Plain) {
+            self.later(|e, g| e.go_to(g, Page::Bones));
+        }
+        let keys = Rect::new(edit.at.x - 122.0, r.at.y, 118.0, ROW);
+        if self.ui.over(keys) {
+            self.hint = "Moves, turns, scales, fades or colors the whole character over time, together with its bones".into();
+        }
+        if self.ui.sign_button(keys, Some(Sign::Plus), "Add keys", Style::Plain) {
+            self.new_animation();
         }
         let list = Rect::new(r.at.x, r.at.y + ROW + 5.0, r.size.x, r.size.y - ROW - 5.0);
         if all.is_empty() {
-            let words = if can { "It has no animations yet. Press \"Open to animate\"" } else { "This berry can not have animations" };
-            self.ui.text(words, list.middle().x, list.middle().y, SMALL, DIM, Align::Center);
+            self.ui.text("It has no animations yet. Press \"Open to animate\"", list.middle().x, list.middle().y, SMALL, DIM, Align::Center);
             return;
         }
         let across = ((list.size.x / TILE.x) as usize).max(1);
         let down = self.ui.scroll("low moves", list, all.len().div_ceil(across) as f32 * TILE.y);
         self.ui.only_in(list);
-        for (i, (name, words, icon)) in all.into_iter().enumerate() {
+        for (i, name) in all.into_iter().enumerate() {
             let at = list.at + TILE * Vec2::new((i % across) as f32, (i / across) as f32) - Vec2::new(0.0, down);
             let r = Rect { at, size: TILE - 5.0 };
             let over = self.ui.over(r);
             self.ui.framed(r, if over { BUTTON } else { DEEP }, LINE);
             let inner = Rect::new(r.at.x + 5.0, r.at.y + 5.0, r.size.x - 10.0, r.size.y - 22.0);
-            match icon {
-                Some(icon) => self.ui.icon(inner, icon, kind.color),
-                None => self.ui.sign(Sign::Bones, inner.middle().x, inner.middle().y, false, DIM),
-            }
+            self.ui.sign(Sign::Bones, inner.middle().x, inner.middle().y, false, DIM);
             let short = self.ui.fit(&name, TINY, r.size.x - 6.0);
             self.ui.text(&short, r.middle().x, r.end().y - 9.0, TINY, if over { TEXT } else { DIM }, Align::Center);
             if over {
-                self.hint = format!("{name}, {words}. Click to change it. In the script: animate \"{name}\"");
+                self.hint = format!("{name}. Click to change it. In the script: animate \"{name}\"");
             }
             if self.ui.take_pressed(r) {
                 self.later(move |e, g| {
-                    e.go_to(g, if has_bones { Page::Bones } else { Page::Draw });
+                    e.go_to(g, Page::Bones);
                     e.show_animation(name);
                 });
             }
         }
         self.ui.free();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clip_goes_round() {
-        assert_eq!([0.0, 0.1, 0.25, 0.3].map(|t| frame_at(&[4, 5, 6], 10.0, t)), [Some(4), Some(5), Some(6), Some(4)]);
-        assert_eq!(frame_at(&[], 10.0, 1.0), None);
-        assert_eq!(frame_at(&[7], -3.0, 1.0), Some(7));
     }
 }
