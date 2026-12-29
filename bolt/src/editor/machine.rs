@@ -198,8 +198,10 @@ impl Editor {
 
     /// Opens the tab, high enough to see something.
     pub(super) fn open_states(&mut self) {
-        self.desk.tab = Some(drawer::Tab::States);
-        self.desk.low = self.desk.low.max(250.0);
+        if !self.is_out(docks::Part::Low(drawer::Tab::States)) {
+            self.desk.tab = Some(drawer::Tab::States);
+            self.desk.low = self.desk.low.max(250.0);
+        }
         self.alone = false;
         self.desk.save();
     }

@@ -143,6 +143,10 @@ pub struct Ui {
     /// How big the letters of scripts are.
     pub code_size: f32,
     pub size: Vec2,
+    /// The windows of tabs that were pulled out, right of this one. In points, like everything.
+    pub others: Vec<(u32, Rect)>,
+    /// The window that is drawn in now, if it is not the first one.
+    pub home: Option<Rect>,
     clip: Option<Rect>,
     /// Where 0, 0 is on the screen and how much bigger everything is, and where the mouse really is.
     lens: Option<(Vec2, f32, Vec2)>,
@@ -450,7 +454,7 @@ impl Ui {
         if self.flash.as_ref().is_some_and(|f| f.1 < self.time) {
             self.flash = None;
         }
-        self.clip = None;
+        (self.clip, self.home) = (None, None);
         self.lens = None;
         if !std::mem::take(&mut self.seen) {
             self.leave_field();
@@ -571,8 +575,24 @@ impl Ui {
         out
     }
 
+    /// The window that is drawn in now.
+    fn window(&self) -> Rect {
+        self.home.unwrap_or(Rect { at: Vec2::ZERO, size: self.size })
+    }
+
+    /// The window of a pulled out tab at this place.
+    pub fn other_at(&self, at: Vec2) -> Option<Rect> {
+        self.others.iter().map(|w| w.1).find(|w| w.has(at))
+    }
+
+    /// Where a box of this size can be, so that it is in the same window as this place.
+    pub fn fits_at(&self, at: Vec2, size: Vec2) -> Vec2 {
+        let window = self.other_at(at).unwrap_or(Rect { at: Vec2::ZERO, size: self.size });
+        at.min(window.end() - size - 4.0).max(window.at).round()
+    }
+
     fn shape(&mut self, shape: Shape) {
-        let clip = self.clip.unwrap_or(Rect { at: Vec2::ZERO, size: self.size });
+        let clip = self.clip.unwrap_or(self.window());
         let Some((from, zoom, _)) = self.lens else { return self.shapes.push((clip, shape, self.on_top)) };
         let place = |p: Vec2| from + p * zoom;
         let area = |r: Rect| Rect { at: place(r.at), size: r.size * zoom };
@@ -647,7 +667,7 @@ impl Ui {
     /// A line in any direction.
     pub fn line(&mut self, a: Vec2, b: Vec2, thick: f32, color: Color) {
         // Turned boxes can not be cut off later, so it is done here.
-        let clip = self.clip.unwrap_or(Rect { at: Vec2::ZERO, size: self.size });
+        let clip = self.clip.unwrap_or(self.window());
         let (mut from, mut to) = (0.0f32, 1.0f32);
         for (a, way, low, high) in [(a.x, b.x - a.x, clip.at.x, clip.end().x), (a.y, b.y - a.y, clip.at.y, clip.end().y)] {
             if way.abs() < 1e-6 {

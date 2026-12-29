@@ -138,15 +138,18 @@ fn step_of(value: f32) -> f32 {
 impl Editor {
     pub(super) fn panel(&mut self) {
         let size = self.ui.size;
-        if self.alone {
-            return;
-        }
-        let r = Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR);
+        let out = self.is_out(docks::Part::Side);
+        let r = match self.window_of(docks::Part::Side).filter(|_| out) {
+            Some(window) => Rect::new(window.at.x, window.at.y, window.size.x, window.size.y - BAR),
+            None if self.alone || out => return,
+            None => Rect::new(size.x - self.wide(), TOP, self.wide(), size.y - TOP - BAR),
+        };
         self.ui.rect(r, PANEL);
         self.ui.rect(Rect::new(r.at.x, r.at.y, 1.0, r.size.y), LINE);
+        let r = self.side_head(docks::Part::Side, r);
         let down = self.ui.scroll("panel", r, self.panel_high);
         self.ui.only_in(r);
-        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: self.wide() - 24.0 };
+        let mut f = Flow { x: r.at.x + 12.0, y: r.at.y + 9.0 - down, wide: r.size.x - 24.0 };
         let top = f.y;
         if self.panel_of != self.about {
             // What was open belongs to another berry.

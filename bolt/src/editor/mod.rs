@@ -32,6 +32,7 @@ mod ready;
 mod rig;
 mod rig_page;
 mod ruler;
+mod docks;
 mod scene;
 mod settings;
 mod shortcuts;
@@ -202,6 +203,8 @@ pub struct Editor {
     /// Lines on the right side that were added and that the script does not say yet.
     wanted: Vec<&'static str>,
     desk: desk::Desk,
+    /// A tab that is being pulled out or put back.
+    pull: Option<docks::Pull>,
     /// Only the middle is shown.
     alone: bool,
     unsaved_desk: bool,
@@ -339,6 +342,7 @@ impl Editor {
             panel_of: None,
             wanted: Vec::new(),
             desk,
+            pull: None,
             alone: false,
             unsaved_desk: false,
             finder: Default::default(),
@@ -1177,7 +1181,7 @@ impl Editor {
             Page::Scene => {
                 screen.shader.is_none() && (screen.noise == 0.0 || screen.noise_seed == 0.0)
                     && !self.shown.iter().chain(&self.always).any(|b| moving(b.kind))
-                    && !(self.desk.tab == Some(drawer::Tab::Files) && program.kinds.iter().any(|k| !k.clips.is_empty()))
+                    && !(self.sees_tab(drawer::Tab::Files) && program.kinds.iter().any(|k| !k.clips.is_empty()))
             }
             _ => false,
         }
@@ -1318,6 +1322,7 @@ impl Game for Editor {
 
         if !self.playing {
             self.fit_size(engine);
+            self.tend_docks(engine);
             self.ui.begin(engine, dt);
             if !self.ui.down
                 && let Some((berry, color)) = self.painting.take()
@@ -1337,6 +1342,8 @@ impl Game for Editor {
             self.take_answers();
             let page = self.page;
             self.edges();
+            // Before everything else, like the right side.
+            self.show_docks(engine);
             match page {
                 Page::Home => {
                     self.home.take_covers(engine);
@@ -1344,10 +1351,11 @@ impl Game for Editor {
                 }
                 Page::Scene => {
                     // The right side first: clicking anywhere else finishes its fields.
-                    self.panel();
-                    self.berry_list();
-                    if let Some(about) = self.list_over.take().filter(|_| self.broken.is_none()) {
-                        self.right_click(engine, |_| Some(about));
+                    if !self.is_out(docks::Part::Side) {
+                        self.panel();
+                    }
+                    if !self.is_out(docks::Part::List) {
+                        self.list_part(engine);
                     }
                     self.drawer(engine);
                     self.rulers();
@@ -1359,6 +1367,7 @@ impl Game for Editor {
                 Page::Shader => self.shader_page(engine),
             }
             if page != Page::Home {
+                self.show_pull();
                 self.top_bar();
                 self.bottom_bar();
             }
@@ -1395,6 +1404,7 @@ impl Game for Editor {
                     engine.set_pointer(self.pointer);
                 }
                 self.ui.draw(engine, self.tables.as_mut().unwrap(), eye);
+                self.send_docks(engine, eye);
                 self.scene_effects(engine, page == Page::Scene && self.page == page);
                 engine.most = None;
                 if self.is_calm(engine) {
@@ -1419,5 +1429,9 @@ impl Game for Editor {
         }
         self.save_rig();
         self.save();
+        if self.desk.pull {
+            // Where the windows of the tabs were.
+            self.desk.save();
+        }
     }
 }

@@ -2,6 +2,7 @@
 //! of the right side that all pages share.
 
 use super::panel::{COLORS, Flow, ROW};
+use super::docks::{Dock, PARTS, Part};
 use super::drawer::{TABS, Tab};
 use super::*;
 
@@ -32,12 +33,16 @@ pub struct Desk {
     /// Where games are kept, if it is not the usual place.
     pub games: Option<PathBuf>,
     pub keys: Shortcuts,
+    /// Tabs can be pulled out into windows of their own, and those that were.
+    pub pull: bool,
+    pub docks: Vec<Dock>,
 }
 
 impl Default for Desk {
     fn default() -> Self {
         Self { side: 150.0, wide: 236.0, low: 124.0, tab: Some(Tab::Files), folds: HashMap::new(),
-            size: 100, letters: 12, lines: true, rulers: true, snap: 0, last: false, games: None, keys: Shortcuts::default() }
+            size: 100, letters: 12, lines: true, rulers: true, snap: 0, last: false, games: None, keys: Shortcuts::default(),
+            pull: false, docks: Vec::new() }
     }
 }
 
@@ -62,6 +67,16 @@ impl Desk {
                 "grid" => desk.lines = rest != "off",
                 "rulers" => desk.rulers = rest != "off",
                 "start" => desk.last = rest == "last game",
+                "pull" => desk.pull = rest == "on",
+                "tab" => {
+                    let mut words = rest.split(' ');
+                    let part = words.next().and_then(|w| PARTS.into_iter().find(|p| p.name() == w));
+                    let out = words.next() == Some("out");
+                    let numbers: Vec<i32> = words.filter_map(|n| n.parse().ok()).collect();
+                    if let Some(part) = part.filter(|p| desk.docks.iter().all(|d| d.part != *p)) {
+                        desk.docks.push(Dock { part, out, place: numbers.try_into().ok() });
+                    }
+                }
                 "key" => desk.keys.read(rest),
                 "games" => desk.games = Some(rest.into()),
                 _ => {}
@@ -78,6 +93,11 @@ impl Desk {
         let mut text = format!("left {}\nright {}\nlow {}\nbottom {tab}\n", self.side, self.wide, self.low);
         text += &format!("size {}\nletters {}\nsnap {}\n", self.size, self.letters, self.snap);
         text += &format!("grid {}\nrulers {}\nstart {}\n", on(self.lines), on(self.rulers), if self.last { "last game" } else { "home page" });
+        text += &format!("pull {}\n", on(self.pull));
+        for dock in &self.docks {
+            let place = dock.place.map_or(String::new(), |p| p.map(|n| format!(" {n}")).concat());
+            text += &format!("tab {} {}{place}\n", dock.part.name(), if dock.out { "out" } else { "in" });
+        }
         text += &self.games.as_ref().map_or(String::new(), |g| format!("games {}\n", g.display()));
         text + &self.keys.text() + &folds.concat()
     }
@@ -181,11 +201,13 @@ impl Editor {
         let high = size.y - TOP - BAR;
         let (left, right) = (self.side(), size.x - self.wide());
         if !self.alone {
-            if let Some(x) = self.ui.edge("left side", Rect::new(left - 3.0, TOP, 5.0, high), true) {
+            if left > 0.0
+                && let Some(x) = self.ui.edge("left side", Rect::new(left - 3.0, TOP, 5.0, high), true)
+            {
                 self.desk.side = x.round().clamp(SIDES[0], SIDES[1]);
             }
             // The words on the right of the script are as wide as the left side.
-            if self.page != Page::Script
+            if self.page != Page::Script && right < size.x
                 && let Some(x) = self.ui.edge("right side", Rect::new(right - 2.0, TOP, 5.0, high), true)
             {
                 self.desk.wide = (size.x - x).round().clamp(PANELS[0], PANELS[1]);
@@ -209,11 +231,11 @@ impl Editor {
 
     /// How wide the left and the right side are. 0 while they are hidden.
     pub(super) fn side(&self) -> f32 {
-        if self.alone { 0.0 } else { self.desk.side }
+        if self.alone || self.page == Page::Scene && self.is_out(Part::List) { 0.0 } else { self.desk.side }
     }
 
     pub(super) fn wide(&self) -> f32 {
-        if self.alone { 0.0 } else { self.desk.wide }
+        if self.alone || self.page == Page::Scene && self.is_out(Part::Side) { 0.0 } else { self.desk.wide }
     }
 
     /// The first line of a part of the right side. A click folds it. The answer says if it is
@@ -401,12 +423,16 @@ mod tests {
     fn the_desk_stays_as_it_was() {
         let mut desk = Desk { side: 180.0, wide: 300.0, low: 200.0, tab: None, ..Desk::default() };
         (desk.size, desk.letters, desk.snap, desk.lines, desk.rulers, desk.last) = (125, 16, 20, false, false, true);
+        desk.pull = true;
+        desk.docks.push(Dock { part: Part::Side, out: true, place: Some([-1920, 40, 300, 700]) });
+        desk.docks.push(Dock { part: Part::Low(Tab::Moves), out: false, place: None });
         desk.games = Some("D:/My games".into());
         desk.folds.insert("Screen effects".into(), true);
         desk.folds.insert("World".into(), false);
         assert_eq!(Desk::read(&desk.text()), desk);
-        let strange = Desk::read("left NaN\nright 99999\nsize 0\nletters x\nsnap -5\nwhat is this\nopen\n\n");
+        let strange = Desk::read("tab Files out 1 2 x\ntab Nothing out\nleft NaN\nright 99999\nsize 0\nletters x\nsnap -5\nwhat is this\nopen\n\n");
         assert_eq!((strange.size, strange.letters, strange.snap), (100, 12, 0));
+        assert_eq!(strange.docks, [Dock { part: Part::Low(Tab::Files), out: true, place: None }]);
         assert_eq!((strange.side, strange.wide, strange.folds.len()), (150.0, PANELS[1], 0));
     }
 }

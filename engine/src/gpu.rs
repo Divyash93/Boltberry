@@ -185,7 +185,21 @@ struct BatchBuffers {
     mesh: Option<MeshBuffers>,
 }
 
+/// What a second window is drawn on.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Glass {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    depth: wgpu::TextureView,
+    camera: (wgpu::Buffer, wgpu::BindGroup),
+}
+
 pub(crate) struct Gpu {
+    /// For second windows.
+    #[cfg(not(target_arch = "wasm32"))]
+    maker: (wgpu::Instance, wgpu::Adapter),
+    /// These kinds are needed whole, also what the camera does not see: a second window shows them.
+    pub whole: Vec<crate::KindId>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -369,6 +383,9 @@ impl Gpu {
                 present_mode: format!("{:?}", config.present_mode),
                 direct_upload: direct,
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            maker: (instance, adapter),
+            whole: Vec::new(),
             surface,
             device,
             queue,
@@ -606,7 +623,7 @@ impl Gpu {
                 continue;
             }
             // Shaders have more values for each berry, and what is far away is drawn more than once.
-            let plain = table.far.is_none() && !eye.shaded.iter().any(|s| s.kind.0 as usize == number);
+            let plain = table.far.is_none() && !self.whole.iter().any(|k| k.0 as usize == number) && !eye.shaded.iter().any(|s| s.kind.0 as usize == number);
             let near = plain && self.near.gather(table, shows[table.kind.fixed as usize], &mut buffers.far);
             let was = buffers.near.is_some();
             buffers.near = near.then_some(self.near.looks.len() as u32);
@@ -748,6 +765,86 @@ impl Gpu {
         self.queue.present(frame);
         // Hands back finished upload buffers. Does not wait.
         let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Gpu {
+    /// Gets a second window ready to be drawn on.
+    pub fn glass(&self, window: Arc<Window>) -> Result<Glass, String> {
+        let size = window.inner_size();
+        let surface = self.maker.0.create_surface(window).map_err(|e| e.to_string())?;
+        let mut config = surface
+            .get_default_config(&self.maker.1, size.width.max(1), size.height.max(1))
+            .ok_or("this graphics card cannot draw to a second window")?;
+        let caps = surface.get_capabilities(&self.maker.1);
+        if !caps.formats.contains(&self.config.format) {
+            return Err("a second window has other colors on this graphics card".into());
+        }
+        config.format = self.config.format;
+        // The first window already waits for its screen. Waiting twice would make everything slower.
+        config.present_mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
+            .into_iter()
+            .find(|m| caps.present_modes.contains(m))
+            .unwrap_or(wgpu::PresentMode::Fifo);
+        surface.configure(&self.device, &config);
+        let depth = depth_view(&self.device, &config);
+        Ok(Glass { surface, config, depth, camera: new_camera(&self.device, &self.camera_layout) })
+    }
+
+    pub fn resize_glass(&self, glass: &mut Glass, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            (glass.config.width, glass.config.height) = (width, height);
+            glass.surface.configure(&self.device, &glass.config);
+            glass.depth = depth_view(&self.device, &glass.config);
+        }
+    }
+
+    /// Draws these kinds into the second window, right after [`Gpu::draw`] sent them to the card.
+    pub fn draw_glass(&self, glass: &Glass, clear: [f64; 3], view: &crate::SideView, tables: &[Table]) {
+        use wgpu::CurrentSurfaceTexture as Next;
+        let frame = match glass.surface.get_current_texture() {
+            Next::Success(frame) | Next::Suboptimal(frame) => frame,
+            Next::Outdated | Next::Lost => return glass.surface.configure(&self.device, &glass.config),
+            Next::Timeout | Next::Occluded | Next::Validation => return,
+        };
+        self.queue.write_buffer(&glass.camera.0, 0, bytemuck::bytes_of(&view.camera.matrix));
+        let mut order: Vec<usize> = view.kinds.iter().map(|k| k.0 as usize).filter(|i| *i < tables.len()).collect();
+        order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer).then(a.cmp(&b)));
+        let target = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.format), ..Default::default() });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let background = wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("second window"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &glass.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.soft);
+            pass.set_bind_group(0, &glass.camera.1, &[]);
+            for i in order {
+                let (table, buffers) = (&tables[i], &self.batches[i]);
+                let Some(looks) = buffers.looks.as_ref().filter(|_| !table.is_empty() && table.kind.visible) else { continue };
+                pass.set_bind_group(1, &self.textures[table.kind.texture.0 as usize].1, &[]);
+                for (column, stream) in buffers.places.iter().enumerate() {
+                    pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
+                }
+                pass.set_vertex_buffer(OWN as u32, looks.slice(..));
+                pass.draw(0..4, 0..table.len() as u32);
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
     }
 }
 

@@ -295,8 +295,8 @@ impl Editor {
         self.program().kinds.iter().find(|k| Some(&k.name) == self.about.as_ref()).cloned()
     }
 
-    fn sees_keys(&self) -> bool {
-        self.page == Page::Scene && self.broken.is_none() && self.desk.tab == Some(drawer::Tab::Moves) && self.low() > 0.0
+    pub(super) fn sees_keys(&self) -> bool {
+        self.broken.is_none() && self.sees_tab(drawer::Tab::Moves)
     }
 
     /// Opens the tab, high enough to see something.
@@ -309,8 +309,10 @@ impl Editor {
         }
         self.brush = None;
         (self.page, self.alone, self.mistake_seen) = (Page::Scene, false, true);
-        self.desk.tab = Some(drawer::Tab::Moves);
-        self.desk.low = self.desk.low.max(240.0);
+        if !self.is_out(docks::Part::Low(drawer::Tab::Moves)) {
+            self.desk.tab = Some(drawer::Tab::Moves);
+            self.desk.low = self.desk.low.max(240.0);
+        }
         self.desk.save();
     }
 

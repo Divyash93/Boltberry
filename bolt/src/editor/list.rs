@@ -62,21 +62,32 @@ impl Editor {
         (open, added)
     }
 
-    pub fn berry_list(&mut self) {
-        self.list_over = None;
-        let wide = self.side();
-        if wide == 0.0 {
-            return;
+    /// The list, and the menu of its right button.
+    pub(super) fn list_part(&mut self, engine: &mut Engine) {
+        self.berry_list();
+        if let Some(about) = self.list_over.take().filter(|_| self.broken.is_none()) {
+            self.right_click(engine, |_| Some(about));
         }
-        let r = Rect::new(0.0, TOP, wide, self.ui.size.y - TOP - BAR);
+    }
+
+    fn berry_list(&mut self) {
+        self.list_over = None;
+        let out = self.is_out(docks::Part::List);
+        let r = match self.window_of(docks::Part::List).filter(|_| out) {
+            Some(window) => Rect::new(window.at.x, window.at.y, window.size.x, window.size.y - BAR),
+            None if self.side() == 0.0 => return,
+            None => Rect::new(0.0, TOP, self.side(), self.ui.size.y - TOP - BAR),
+        };
         self.ui.rect(r, PANEL);
-        self.ui.rect(Rect::new(wide - 1.0, TOP, 1.0, r.size.y), LINE);
-        let line = |y: f32, high: f32| Rect::new(7.0, y, wide - 15.0, high);
-        if self.ui.row(line(TOP + 7.0, HIGH - 1.0), Some(Sign::Settings), "Project settings", self.about.is_none() && !self.painter.on) {
+        self.ui.rect(Rect::new(r.end().x - 1.0, r.at.y, 1.0, r.size.y), LINE);
+        let r = self.side_head(docks::Part::List, r);
+        let (wide, start) = (r.size.x, r.at.y);
+        let line = |y: f32, high: f32| Rect::new(r.at.x + 7.0, y, wide - 15.0, high);
+        if self.ui.row(line(start + 7.0, HIGH - 1.0), Some(Sign::Settings), "Project settings", self.about.is_none() && !self.painter.on) {
             self.later(|e, _| e.show_game());
         }
         // What is looked for.
-        let field = line(TOP + 32.0, ROW);
+        let field = line(start + 32.0, ROW);
         let find = self.find.clone();
         if let Some(typed) = self.ui.field("find berry", field, &find, false) {
             self.find = if typed.done && !typed.enter && typed.text == find { find.clone() } else { typed.text };
@@ -92,7 +103,7 @@ impl Editor {
             }
         }
 
-        let list = Rect::new(0.0, TOP + 57.0, wide - 1.0, r.size.y - 57.0 - 34.0);
+        let list = Rect::new(r.at.x, start + 57.0, wide - 1.0, r.size.y - 57.0 - 34.0);
         let down = self.ui.scroll("berries", list, self.list_high);
         self.ui.only_in(list);
         let top = list.at.y - down;

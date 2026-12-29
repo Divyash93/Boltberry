@@ -31,11 +31,12 @@ pub const LETTERS: [u32; 6] = [10, 11, 12, 14, 16, 18];
 pub const SNAPS: [u32; 6] = [0, 5, 10, 20, 50, 100];
 
 /// All settings, and more words that find them.
-pub const ALL: [(&str, Tab, &str); 10] = [
+pub const ALL: [(&str, Tab, &str); 11] = [
     ("Size of the editor", Tab::General, "ui scale zoom bigger smaller font interface preferences"),
     ("When it starts", Tab::General, "open last project start page home"),
     ("Games folder", Tab::General, "where projects are kept path location"),
     ("Sides and parts", Tab::General, "reset layout panels windows"),
+    ("Pull out tabs", Tab::General, "dock undock float detach panels own window two second screens monitor"),
     ("Grid", Tab::Scene, "lines hide show viewport"),
     ("Line up", Tab::Scene, "snap grid step magnet"),
     ("Rulers", Tab::Scene, "hide show viewport"),
@@ -332,8 +333,13 @@ impl Editor {
             let usual = Desk::default();
             (self.desk.side, self.desk.wide, self.desk.low) = (usual.side, usual.wide, usual.low);
             (self.desk.tab, self.desk.folds) = (usual.tab, usual.folds);
+            self.all_back();
             self.alone = false;
             self.ui.light_up("Sides and parts");
+        }
+        let place = self.setting(r, y, "Pull out tabs", "Drag a tab out into its own window");
+        if self.ui.switch(Rect::new(place.end().x - 20.0, place.at.y, 20.0, 22.0), None, "", self.desk.pull) {
+            self.switch_pull();
         }
         *y += 8.0;
         if self.ui.sign_button(Rect::new(r.end().x - 160.0, *y, 160.0, 22.0), Some(Sign::Undo), "All settings as usual", Style::Ghost) {

@@ -236,6 +236,9 @@ Good to know:
 - **New berry**: the button at the bottom left. Or drop a .png file into the window.
 - **At the bottom** are Files, Mistakes and Animation. Drag a picture from Files into the scene and it is
   a berry. Drag a sound there and it plays from the start. A click plays it once.
+- **Tabs can be pulled out**, for example to a second screen. Switch on *Pull out tabs* in the settings of the
+  editor (`Ctrl`+`,`). Then drag Berries, Settings, Files, Mistakes, Animation or States out into its own window.
+  Drag its tab back into the big window, or close its window, to put it back. Switched off, all stay in place.
 - **Right click** a berry to open its script, bring it to the front, copy, hide or remove it.
 - **More room**: drag the edges of the sides. Tab hides them, and shows them again.
 - **+ Add something**: on the right side of a berry. A light, a trail, or something to do: one click

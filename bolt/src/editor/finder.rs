@@ -392,6 +392,8 @@ impl Editor {
                 e.new_piece(g);
             })),
             (Sign::Sides, "Hide or show the sides", "Tab", "panels full", Box::new(|e, _| e.alone = !e.alone)),
+            (Sign::Screen, "Pull out tabs, or keep them in place", "Command", "dock undock float detach tabs panels own window two second screens monitor", Box::new(|e, _| e.switch_pull())),
+            (Sign::Undo, "Put all tabs back", "Command", "dock float windows reset", Box::new(|e, _| e.all_back())),
             (Sign::Clock, "Timeline: animate over time", "Command", "animation keys keyframes track record move position rotation scale shear opacity fade color tween easing dopesheet", Box::new(|e, _| e.open_keys())),
             (Sign::Plus, "New animation", "Command", "keyframes timeline track clip add", Box::new(|e, _| {
                 e.open_keys();
@@ -614,8 +616,10 @@ impl Editor {
         const GAP: f32 = 7.0;
         let high = all.iter().map(|a| if a.is_some() { HIGH } else { GAP }).sum::<f32>() + 8.0;
         let size = Vec2::new(190.0, high);
-        let at = at.min(self.ui.size - size - 4.0).max(Vec2::ZERO).round();
+        let at = self.ui.fits_at(at, size);
         let r = Rect { at, size };
+        // It can be in the window of a tab.
+        self.ui.home = self.ui.other_at(at);
         self.ui.cover_texts(r);
         self.ui.framed(r, PANEL, LIT);
         let mut y = at.y + 4.0;
@@ -640,6 +644,7 @@ impl Editor {
                 self.menu = None;
             }
         }
+        self.ui.home = None;
         if self.ui.press.is_some() && !r.has(self.ui.mouse) {
             self.menu = None;
         }

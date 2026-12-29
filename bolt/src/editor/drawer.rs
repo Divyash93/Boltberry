@@ -5,6 +5,7 @@ use std::sync::mpsc::channel;
 use super::home::{Media, kind_of};
 use super::list::fits;
 use super::panel::ROW;
+use super::docks::Part;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,7 +37,13 @@ const MOST: usize = 20;
 impl Editor {
     /// What is open at the bottom. A new mistake shows itself.
     fn low_tab(&self) -> Option<Tab> {
-        if self.broken.is_some() && !self.mistake_seen { Some(Tab::Mistakes) } else { self.desk.tab }
+        let new = self.broken.is_some() && !self.mistake_seen && !self.is_out(Part::Low(Tab::Mistakes));
+        if new { Some(Tab::Mistakes) } else { self.desk.tab.filter(|t| !self.is_out(Part::Low(*t))) }
+    }
+
+    /// Is this shown now, at the bottom or in its own window?
+    pub(super) fn sees_tab(&self, tab: Tab) -> bool {
+        self.page == Page::Scene && (self.is_out(Part::Low(tab)) || self.low_tab() == Some(tab) && self.low() > 0.0)
     }
 
     /// How high it is. 0 while nothing is open.
@@ -56,12 +63,16 @@ impl Editor {
         let count = self.broken.is_some() as usize + self.problems.len();
         let mut x = 5.0;
         for (tab, sign, name, help) in TABS {
+            if self.is_out(Part::Low(tab)) {
+                continue;
+            }
             let name = if tab == Tab::Mistakes && count > 0 { format!("{name} {count}") } else { name.to_string() };
             let r = Rect::new(x, self.ui.size.y - BAR + 2.0, self.ui.width(&name, SMALL) + signs::BIG + 15.0, BAR - 4.0);
             x = r.end().x + 2.0;
             if self.ui.over(r) {
-                self.hint = help.into();
+                self.hint = if self.desk.pull { format!("{help}. Drag it to pull it out") } else { help.into() };
             }
+            self.can_pull(Part::Low(tab), r);
             if tab == Tab::Mistakes && count > 0 {
                 self.ui.round(r, RED, ROUND);
             }
@@ -98,15 +109,21 @@ impl Editor {
             self.ui.rect(r, PANEL);
             self.ui.rect(Rect::new(r.at.x, r.at.y, r.size.x, 1.0), LINE);
             let inside = Rect::new(r.at.x + 8.0, r.at.y + 6.0, r.size.x - 14.0, r.size.y - 7.0);
-            match self.low_tab() {
-                Some(Tab::Files) => self.files_part(inside),
-                Some(Tab::Mistakes) => self.mistakes_part(inside),
-                Some(Tab::Moves) => self.moves_part(inside),
-                Some(Tab::States) => self.states_part(inside),
-                None => {}
+            if let Some(tab) = self.low_tab() {
+                self.low_part(tab, inside);
             }
         }
         self.carry_file();
+    }
+
+    /// One of the tabs, at the bottom or in its own window.
+    pub(super) fn low_part(&mut self, tab: Tab, r: Rect) {
+        match tab {
+            Tab::Files => self.files_part(r),
+            Tab::Mistakes => self.mistakes_part(r),
+            Tab::Moves => self.moves_part(r),
+            Tab::States => self.states_part(r),
+        }
     }
 
     // ---- files

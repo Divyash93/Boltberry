@@ -681,7 +681,7 @@ impl Editor {
                 (_, Some(Does::Copy)) => self.copy_selected(engine),
                 (Some(Key::Delete | Key::Backspace), _) if self.remove_chosen_key() => {}
                 (Some(Key::Delete | Key::Backspace), _) => self.remove_selected(engine),
-                (Some(Key::Space), _) if self.desk.tab == Some(drawer::Tab::Moves) => self.play_keys(),
+                (Some(Key::Space), _) if self.sees_keys() => self.play_keys(),
                 _ if self.ui.held.ctrl && press.letter == Some('c') => _ = self.keep_chosen(),
                 _ if self.ui.held.ctrl && press.letter == Some('x') => {
                     if self.keep_chosen() {

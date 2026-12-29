@@ -1,4 +1,7 @@
 use crate::{Berries, Camera, Sight, Filter, Gamepad, GpuInfo, Letters, Picture, ShaderId, Speaker, TextureId, gpu::Gpu, letters::SHEET, pace::Pace};
+use crate::{Place, SideView, side::Wish};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::side::Side;
 use glam::Vec2;
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,6 +129,16 @@ pub struct Engine {
     zones_now: Vec<Zone>,
     fingers: Vec<Finger>,
     touches: bool,
+    /// What the second window shows. It is empty again after each picture, and then the mouse does
+    /// nothing over that window, and it keeps its last picture.
+    pub side_views: Vec<SideView>,
+    /// The same for the last picture.
+    side_now: Vec<SideView>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sides: Vec<Side>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    side_wishes: Vec<Wish>,
+    side_ended: Vec<(u32, String)>,
     gpu: Gpu,
     window: Arc<Window>,
     keys: HashSet<Key>,
@@ -270,6 +283,10 @@ impl Engine {
     /// Changes how the mouse looks over the window.
     pub fn set_pointer(&self, pointer: winit::window::CursorIcon) {
         self.window.set_cursor(pointer);
+        #[cfg(not(target_arch = "wasm32"))]
+        for side in &self.sides {
+            side.window.set_cursor(pointer);
+        }
     }
 
     /// Shows or hides the mouse over the window.
@@ -299,7 +316,90 @@ impl Engine {
 
     /// Is this the window that gets the keys?
     pub fn is_in_front(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.sides.iter().any(|s| s.window.has_focus()) {
+            return true;
+        }
         self.window.has_focus()
+    }
+
+    /// Opens one more window soon, if there is none with this number. Without a place it comes on another
+    /// screen, if there is one. Not in a browser. What it shows is in [`Engine::side_views`].
+    pub fn open_side(&mut self, id: u32, title: &str, place: Option<Place>, size: [i32; 2]) {
+        if self.side_size(id).is_none() && self.side_wishes.iter().all(|w| w.id != id) {
+            self.side_wishes.push(Wish { id, title: title.into(), place, size });
+        }
+    }
+
+    pub fn close_side(&mut self, id: u32) {
+        self.side_wishes.retain(|w| w.id != id);
+        self.side_now.retain(|v| v.id != id);
+        self.side_views.retain(|v| v.id != id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sides.retain(|s| s.id != id);
+    }
+
+    /// How big this window is, in pixels. None if it is not open.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub fn side_size(&self, id: u32) -> Option<Vec2> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.sides.iter().find(|s| s.id == id).map(|s| Vec2::new(s.window.inner_size().width as f32, s.window.inner_size().height as f32));
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// Where this window is, to open it there again.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub fn side_place(&self, id: u32) -> Option<Place> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.sides.iter().find(|s| s.id == id)?.place();
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// Moves this window: its left upper corner on all screens together.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub fn move_side(&self, id: u32, to: Vec2) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(side) = self.sides.iter().find(|s| s.id == id) {
+            side.window.set_outer_position(winit::dpi::PhysicalPosition::new(to.x as i32, to.y as i32));
+        }
+    }
+
+    /// Where a place of the first window is on all screens together.
+    pub fn on_screens(&self, at: Vec2) -> Option<Vec2> {
+        self.window.inner_position().ok().map(|p| Vec2::new(p.x as f32, p.y as f32) + at)
+    }
+
+    /// A window that the user closed, with an empty text, or one that could not be opened, and why.
+    /// Tells each of them once.
+    pub fn side_ended(&mut self) -> Option<(u32, String)> {
+        self.side_ended.pop()
+    }
+
+    /// Where the mouse is, if it is here in this window. None if that window does not listen now.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn place_of(&self, window: WindowId, at: Vec2) -> Option<Vec2> {
+        // All windows that listen, and where their corners are for the game.
+        let all = || std::iter::once((&self.window, Vec2::ZERO)).chain(self.side_now.iter().filter_map(|v| {
+            Some((&self.sides.iter().find(|s| s.id == v.id)?.window, v.from))
+        }));
+        let (this, from) = all().find(|w| w.0.id() == window)?;
+        let inside = |at: Vec2, w: &Window| {
+            let size = w.inner_size();
+            at.cmpge(Vec2::ZERO).all() && at.cmplt(Vec2::new(size.width as f32, size.height as f32)).all()
+        };
+        if !self.side_now.iter().any(|v| v.crosses) || inside(at, this) {
+            return Some(from + at);
+        }
+        // Windows sends the mouse to the window where the button went down, wherever it is now.
+        let corner = |w: &Window| w.inner_position().ok().map(|p| Vec2::new(p.x as f32, p.y as f32));
+        let on_screens = corner(this)? + at;
+        let there = all().filter(|w| w.0.id() != window).find_map(|(w, from)| {
+            let at = on_screens - corner(w)?;
+            inside(at, w).then_some(from + at)
+        });
+        Some(there.unwrap_or(from + at))
     }
 
     pub fn times(&self) -> FrameTimes {
@@ -401,13 +501,23 @@ impl<G: Game> App<G> {
             for p in engine.letters.painted.drain(..) {
                 engine.gpu.update_texture(sheet, p.at, p.size, &p.rgba);
             }
+            engine.gpu.whole.clear();
+            for view in &engine.side_views {
+                engine.gpu.whole.extend(&view.kinds);
+            }
             engine.gpu.draw(frame, engine.background, [&engine.camera, &engine.screen], &mut engine.berries.tables, &mut engine.eye);
+            #[cfg(not(target_arch = "wasm32"))]
+            for view in &engine.side_views {
+                let Some(side) = engine.sides.iter().find(|s| s.id == view.id && s.window.inner_size().width > 0) else { continue };
+                engine.gpu.draw_glass(&side.glass, engine.background, view, &engine.berries.tables);
+            }
             engine.letters.new_frame();
             engine.frames += 1;
         } else {
             #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        engine.side_now = std::mem::take(&mut engine.side_views);
         engine.times.update = (updated - start).as_secs_f32();
         engine.times.wait = (ready - updated).as_secs_f32();
         engine.times.draw = ready.elapsed().as_secs_f32();
@@ -434,6 +544,12 @@ impl<G: Game> App<G> {
             touches: crate::page::touches(),
             #[cfg(not(target_arch = "wasm32"))]
             touches: false,
+            side_views: Vec::new(),
+            side_now: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sides: Vec::new(),
+            side_wishes: Vec::new(),
+            side_ended: Vec::new(),
             gpu,
             window,
             keys: HashSet::new(),
@@ -566,9 +682,30 @@ impl<G: Game> ApplicationHandler for App<G> {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if !matches!(event, WindowEvent::RedrawRequested) {
             self.pace.happened(Instant::now());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(engine) = &mut self.engine
+            && id != engine.window.id()
+        {
+            let Some(side) = engine.sides.iter_mut().find(|s| s.window.id() == id) else { return };
+            match event {
+                WindowEvent::CloseRequested => {
+                    let id = side.id;
+                    engine.close_side(id);
+                    engine.side_ended.push((id, String::new()));
+                    return;
+                }
+                WindowEvent::Resized(size) => return engine.gpu.resize_glass(&mut side.glass, size.width, size.height),
+                // It is drawn together with the first window.
+                WindowEvent::RedrawRequested => return,
+                WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_)
+                    if engine.side_now.is_empty() => return,
+                _ => {}
+            }
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -615,7 +752,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(engine) = &mut self.engine {
-                    engine.mouse = Vec2::new(position.x as f32, position.y as f32);
+                    let at = Vec2::new(position.x as f32, position.y as f32);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let Some(at) = engine.place_of(id, at) else { return };
+                    engine.mouse = at;
                     engine.finger(MOUSE, engine.mouse, false, false);
                 }
             }
@@ -630,6 +770,8 @@ impl<G: Game> ApplicationHandler for App<G> {
                 let Some(engine) = &mut self.engine else { return };
                 engine.touches = true;
                 let at = Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                #[cfg(not(target_arch = "wasm32"))]
+                let Some(at) = engine.place_of(id, at) else { return };
                 let up = matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled);
                 if engine.finger(touch.id, at, touch.phase == TouchPhase::Started, up) {
                     return;
@@ -686,6 +828,16 @@ impl<G: Game> ApplicationHandler for App<G> {
 
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(engine) = &mut self.engine {
+            for wish in std::mem::take(&mut engine.side_wishes) {
+                let icon = self.config.icon.as_ref().and_then(|p| winit::window::Icon::from_rgba(p.rgba.clone(), p.width, p.height).ok());
+                match Side::open(event_loop, &engine.window, &engine.gpu, &wish, icon) {
+                    Ok(side) => engine.sides.push(side),
+                    Err(e) => engine.side_ended.push((wish.id, e)),
+                }
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(until) = self.pace.wait(Instant::now()) {
             return event_loop.set_control_flow(ControlFlow::WaitUntil(until));
