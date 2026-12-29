@@ -43,7 +43,8 @@ impl Pack {
     pub fn bytes(&self) -> Vec<u8> {
         let mut all = Vec::new();
         let mut put = |kind: u8, path: &Path, data: &[u8]| {
-            let name = path.to_string_lossy();
+            // Browsers and phones know only this kind of line between folders.
+            let name = path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
             all.push(kind);
             all.extend((name.len() as u32).to_le_bytes());
             all.extend(name.as_bytes());
@@ -440,6 +441,15 @@ mod tests {
         // Bigger than any buffer on the way.
         pack.media.insert("song.mp3".into(), (0..5_000_003u32).map(|i| (i.wrapping_mul(i) >> 7) as u8).collect());
         pack
+    }
+
+    #[test]
+    fn folders_have_names_that_every_system_knows() {
+        let mut pack = Pack::default();
+        pack.media.insert(["hero", "arms", "a.png"].iter().collect(), vec![1]);
+        let bytes = pack.bytes();
+        assert!(bytes.windows(15).any(|w| w == b"hero/arms/a.png"));
+        assert_eq!(Pack::find(&mut Cursor::new(bytes)).unwrap().unwrap(), pack);
     }
 
     /// The smallest thing that looks like a Windows program.

@@ -72,6 +72,9 @@ pub struct Rig {
 
 /// Takes out points that say nothing, so that the same file always has the same name.
 fn plain(path: &Path) -> PathBuf {
+    // On Windows both lines are fine between folders, so scripts can have both.
+    #[cfg(not(windows))]
+    let path = &PathBuf::from(path.to_string_lossy().replace('\\', "/"));
     path.components().filter(|c| *c != Component::CurDir).collect()
 }
 
@@ -191,7 +194,7 @@ fn take<K: Eq + std::hash::Hash, V: Clone>(
     make: impl FnOnce(Vec<u8>) -> Result<V, String>,
 ) -> Result<V, String> {
     if let Some(files) = packed {
-        return make(files.get(path).ok_or_else(|| format!("there is no file {}", path.display()))?.clone());
+        return make(files.get(&plain(path)).ok_or_else(|| format!("there is no file {}", path.display()))?.clone());
     }
     let time = saved(path).ok_or_else(|| format!("there is no file {}", path.display()))?;
     if let Some((_, known)) = shelf.get(&key).filter(|(t, _)| *t == time) {
