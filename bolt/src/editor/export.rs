@@ -1,7 +1,7 @@
 //! The buttons that make a finished game out of the scripts.
 
 use super::*;
-use crate::{pack, web};
+use crate::{android, pack, web};
 
 impl Editor {
     /// One line of the game's settings.
@@ -33,6 +33,15 @@ impl Editor {
         }
         if self.ui.over(r) {
             self.hint = "One file that plays in a browser. Upload it, for example to itch.io, and friends only need the link".into();
+        }
+    }
+
+    pub(super) fn android_button(&mut self, r: Rect) {
+        if self.ui.sign_button(r, Some(Sign::Screen), "Make an Android app (.apk)", Style::Plain) {
+            self.later(|e, g| e.export_android(g));
+        }
+        if self.ui.over(r) {
+            self.hint = "One file for Android phones and tablets. Send it to a phone and open it there. It needs no permissions".into();
         }
     }
 
@@ -69,6 +78,23 @@ impl Editor {
                 message
             }
             Err(e) => format!("No web page. {}", in_one_line(&e)),
+        };
+    }
+
+    pub(super) fn export_android(&mut self, engine: &mut Engine) {
+        if !self.ready_to_export(engine) {
+            return;
+        }
+        self.message = match android::export(&self.play.place, None) {
+            Ok(made) => {
+                let more = if made.videos { web::NO_VIDEOS } else if self.program().game.phone.is_empty() {
+                    "It has no buttons for fingers yet: see \"On a phone\" in Project settings"
+                } else {
+                    "Send it to an Android phone and open it there"
+                };
+                format!("{} ({}) is in your game's folder now. {more}", self.name_of(&made.file), made.size())
+            }
+            Err(e) => format!("No Android app. {}", in_one_line(&e)),
         };
     }
 }

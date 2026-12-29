@@ -15,6 +15,8 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 mod actors;
+#[cfg(not(target_arch = "wasm32"))]
+mod android;
 #[cfg(target_arch = "wasm32")]
 #[path = "no_video.rs"]
 mod boltberry_video;
@@ -97,7 +99,8 @@ fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let mut said = |word: &str| words.iter().position(|w| w == word).map(|i| words.remove(i)).is_some();
     let (only_check, edit, export, web, phone) = (said("check"), said("edit"), said("export"), said("web"), said("phone"));
-    if edit || words.is_empty() && !only_check && !export && !web {
+    let android = said("android");
+    if edit || words.is_empty() && !only_check && !export && !web && !android {
         let released = pack::released().is_some();
         if released {
             std::panic::set_hook(Box::new(|e| pack::say("The editor stopped", &format!("Something went wrong. Your work is saved.\nThere is a report in Settings, About, Crash reports.\n\n{e}"))));
@@ -144,6 +147,21 @@ fn main() {
             Ok(made) => {
                 println!("{} is ready ({}).", made.file.display(), made.size());
                 println!("A double click plays it. You can upload it as it is, for example to itch.io or GitHub Pages.");
+                if made.videos {
+                    println!("{}.", web::NO_VIDEOS);
+                }
+            }
+            Err(e) => {
+                println!("\n{e}\n");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if android && let [place, to @ ..] = &words[..] {
+        match android::export(&PathBuf::from(place), to.first().map(PathBuf::from)) {
+            Ok(made) => {
+                println!("{} is ready ({}). Send it to an Android phone and open it there.", made.file.display(), made.size());
                 if made.videos {
                     println!("{}.", web::NO_VIDEOS);
                 }

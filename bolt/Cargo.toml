@@ -18,6 +18,10 @@ web-time = "1.1.0"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { version = "3.7.0", default-features = false }
 boltberry-video = { path = "../video" }
+# Android only starts apps that are signed.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2 = "0.11"
+getrandom = "0.4"
 rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

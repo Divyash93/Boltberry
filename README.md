@@ -43,6 +43,14 @@ Or make a web page out of it. Everybody can play it from a link, without a downl
 The first line is only needed once, and after changes of the engine. It makes the player for browsers and says
 what is missing for it.
 
+Or make an app for Android phones:
+
+    python tools/make_android.py
+    cargo run --release -p bolt -- android games/hills
+
+Here too the first line is only needed once. It needs Android Studio and Java, and the web player from above. Making
+apps with a finished Boltberry needs neither.
+
 Watch 50,000 berries bounce, in 30 lines of script:
 
     cargo run --release -p bolt -- games/storm
@@ -1274,6 +1282,23 @@ any web page as it is, for example on itch.io or GitHub Pages.
 - **Not there**: videos stay black, and only one CPU core is used.
 - Tested in Edge and Chrome on Windows. Not yet in Firefox, Safari or on real phones.
 
+### On Android
+
+"Make an Android app (.apk)" in "Project settings" makes one file for Android phones and tablets. Send it to a phone and
+open it there. Android asks once if it may install apps from this place.
+
+- **It is your game**: with its title, icon and version from "Project settings". A wide game is shown wide, a tall one tall.
+- **It asks for nothing**: the app has no permissions, not even for the internet.
+- **For fingers**, choose [buttons on the screen](#buttons-and-a-stick-for-phones), like in Hills.
+- **Newer versions** take the place of the old one, and saved values stay, as long as title and author stay the same.
+- **Keep your key**: all your apps are signed with a key that is made once. It is `android.key` in the folder
+  `%APPDATA%\Boltberry`. Make a copy of it and give it to nobody. Without it, phones do not take newer versions of your games.
+- It plays what a browser plays, inside of an app: one CPU core, and videos stay black. It needs Android 7 or newer, with an
+  up to date "Android System WebView".
+- Google Play wants another kind of file (.aab) for new apps. That is not there yet, but itch.io and your own page take the .apk.
+
+Tested on a virtual phone with Android 17, not yet on a real one.
+
 ### Not there yet
 
 What professional 2D engines have and Boltberry does not have yet:
@@ -1284,7 +1309,7 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.
-- **Making games**: apps for phones, Mac and Linux. In a browser a game uses one CPU core, and videos stay black.
+- **Making games**: apps for iPhones, Mac and Linux, and files for Google Play. In a browser and on Android a game uses one CPU core, and videos stay black.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.
 

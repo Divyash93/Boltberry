@@ -30,8 +30,9 @@ def run(*words):
 
 
 run(sys.executable, "-B", "tools/make_licences.py")
-# It goes into the program, so that it can make web pages.
+# It goes into the program, so that it can make web pages and Android apps.
 run(sys.executable, "-B", "tools/make_web.py")
+run(sys.executable, "-B", "tools/make_android.py")
 # Without this, the folders of the person who builds it, with their name, are inside the program.
 BUILD = ROOT / "target" / "for-release"
 HOME = pathlib.Path(os.environ.get("CARGO_HOME") or pathlib.Path.home() / ".cargo")

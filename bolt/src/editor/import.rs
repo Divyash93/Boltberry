@@ -226,7 +226,7 @@ struct Packed {
     at: usize,
 }
 
-struct Zip {
+pub struct Zip {
     bytes: Vec<u8>,
     files: Vec<Packed>,
 }
@@ -240,7 +240,7 @@ impl Zip {
         Self::new(std::fs::read(path).map_err(wrong)?)
     }
 
-    fn new(bytes: Vec<u8>) -> Result<Self, String> {
+    pub fn new(bytes: Vec<u8>) -> Result<Self, String> {
         let files = Self::list(&bytes).ok_or("This .zip file is damaged, or it is of a kind that I do not know. Unpack it, and import the folder")?;
         if files.len() > MOST_FILES || files.iter().map(|f| f.size as u64).sum::<u64>() > MOST_BYTES {
             return Err("This .zip file is too big for one game".into());
@@ -276,7 +276,11 @@ impl Zip {
         Some(files)
     }
 
-    fn read(&self, i: usize) -> Result<Vec<u8>, String> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|f| &*f.name)
+    }
+
+    pub fn read(&self, i: usize) -> Result<Vec<u8>, String> {
         let file = &self.files[i];
         if file.secret {
             return Err("This .zip file has a password. Unpack it, and import the folder".into());

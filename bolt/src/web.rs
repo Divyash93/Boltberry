@@ -45,7 +45,7 @@ impl Made {
     }
 }
 
-pub const NO_VIDEOS: &str = "Videos do not work in the browser yet, so they stay black there";
+pub const NO_VIDEOS: &str = "Videos do not work in web pages and Android apps yet, so they stay black there";
 
 /// Makes one .html out of a game. Without `to` it is put into the game's folder.
 pub fn export(place: &Path, to: Option<PathBuf>) -> Result<Made, String> {
@@ -82,6 +82,11 @@ fn is_ours(file: &Path) -> bool {
     let mut start = Vec::new();
     let read = std::fs::File::open(file).and_then(|f| f.take(200).read_to_end(&mut start));
     read.is_ok() && String::from_utf8_lossy(&start).contains(MARK)
+}
+
+/// The page alone, for an app. None if this program has no web player.
+pub fn page_of(pack: &Pack, game: &GameInfo) -> Option<String> {
+    (!PLAYER.code.is_empty() && !PLAYER.program.is_empty()).then(|| page(&PLAYER, pack, game, None))
 }
 
 fn page(player: &Player, pack: &Pack, game: &GameInfo, icon: Option<&[u8]>) -> String {

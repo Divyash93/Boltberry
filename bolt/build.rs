@@ -1,17 +1,19 @@
 //! Puts Microsoft's small C library into the program. Without this, a finished game would only
 //! start on computers where somebody installed it ("VCRUNTIME140.dll was not found").
 //!
-//! It also takes the player for web pages, if `tools/make_web.py` made it.
+//! It also takes the players for web pages and Android, if `tools/make_web.py` and
+//! `tools/make_android.py` made them.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-/// Copies the web player to where the program finds it. Without one the files are empty, and
+/// Copies the players to where the program finds them. Without one the files are empty, and
 /// everything else still works.
-fn web_player() {
+fn players() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
-    let (from, out) = (folder("CARGO_MANIFEST_DIR").join("../target/web"), folder("OUT_DIR"));
-    for name in ["player.js", "player.wasm.gz"] {
+    let (from, out) = (folder("CARGO_MANIFEST_DIR").join("../target"), folder("OUT_DIR"));
+    for (kind, name) in [("web", "player.js"), ("web", "player.wasm.gz"), ("android", "player.apk")] {
+        let from = from.join(kind);
         let file = from.join(name);
         // Cargo builds again and again while a file that it should watch is missing, so there is
         // an empty one. It is very old, or Cargo would think that it was changed just now.
@@ -28,7 +30,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // The player does not make web pages, and it can not have itself inside.
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
-        web_player();
+        players();
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;

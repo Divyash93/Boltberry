@@ -18,7 +18,7 @@ mod held;
 mod hints;
 mod finder;
 mod home;
-mod import;
+pub mod import;
 mod kept;
 mod list;
 mod lists_part;
