@@ -31,7 +31,7 @@ Open the editor to change it, or to make your own game (see "The editor" below):
 
 While a game runs, open `games/catch/player.berry`, change a number and save. The game changes at once.
 
-Make one .exe file out of a game, to give to friends. In the editor, "Build" next to "Play" does this and all of the following:
+Make one .exe file out of a game, to give to friends. In the editor, "Build" at the top right does this and all of the following:
 
     cargo run --release -p bolt -- export games/catch
 
@@ -197,13 +197,13 @@ You never have to leave the window. The pages are always at the top left, and Pl
   be folded.
 - **Script** shows the scripts, with colors. While you write, the game is tried again and again. A
   mistake turns red and says what is wrong. The buttons on the right add ready lines.
-- **Draw** is a small pixel editor, and **Animate** moves characters with bones.
+- **Draw** is a small pixel editor. **Animate** opens the timeline of the chosen berry, or the bones of a character.
 - **Play** starts the game in the same window. Pause and Stop show up when the mouse is at the top. Esc
   comes back.
 
 Good to know:
 
-- **Build the finished game**: "Build" next to "Play", or Ctrl+B. Choose Windows, web page, Android or Google Play, look at
+- **Build the finished game**: "Build" at the top right, or Ctrl+B. Choose Windows, web page, Android or Google Play, look at
   title, icon and version, and press Build. It also says what is still missing, like buttons for fingers.
 - **Search everything**: press Ctrl+K and write what you want, like "gravity", "coin" or "jump". Enter
   goes there, and the setting lights up.
@@ -295,7 +295,7 @@ Good to know:
 
 | Do this | And this happens |
 |---|---|
-| Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G) |
+| Drag a berry | Moves it. It holds on to the sides and middles of others; hold Ctrl to stop that. Hold Shift for steps of 20, or switch on the magnet (Shift+G) |
 | Q, W, E, R, Y | Choose, move, turn, scale, shear. All these keys can be changed in the settings |
 | T, G, F | Paint tiles, show or hide the grid, look at the chosen berry |
 | Ctrl+B | Build the finished game |
@@ -304,7 +304,9 @@ Good to know:
 | Right click | A menu for this berry or place |
 | Drag a box, Ctrl+click, Ctrl+A | Chooses many, or all |
 | Arrow keys | Move by 1, with Shift by 10 |
-| Delete, Ctrl+D | Removes, copies |
+| Delete, Ctrl+D | Removes, makes a second one |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copies berries, also into another level |
+| Space, Delete | While the timeline is open: plays or stops it, removes the chosen key |
 | Ctrl+Z, Ctrl+Y | Undo, and do it again. Works for everything |
 | Mouse wheel, right drag, Home | Closer, look around, back to normal |
 | F5, Esc | Play, back to the editor |
@@ -1048,6 +1050,11 @@ A finger that is on none of them is the mouse with its left button.
 |---|---|
 | `glide y to 100 in 0.5` | Moves a value of this berry there in half a second. At the end, write `straight`, `bounce` or `spring` for another way. It works with every value, also `angle` |
 | `clip "run" 4 to 9 speed 12` | An animation out of the frames 4 to 9, counted from 0 through all lines of the picture. `4 4 5` shows frame 4 longer |
+| `track "idle" y 0 at 0, 20 at 0.5, 0 at 1 bounce` | Moves a value over time: 0 at the beginning, 20 after half a second, and back with a bounce. One line for each value: `x`, `y`, `angle`, `scale`, `scalex`, `scaley`, `shear`, `opacity`, `red`, `green`, `blue`, or your own. The timeline of the editor writes these lines. All tracks and the clip with the same name play together |
+| `soft`, `straight`, `faster`, `slower`, `bounce`, `spring`, `jump` | The way to a key, at the end of it. `glide` knows them too. Without a word it is `soft` |
+| `autoplay "idle"`, `autoplay off` | Which animation plays when the berry is made. Without this line it is the first one |
+| `animate "open" stay`, `stop animation` | Plays once and stays at its end. The other one ends every animation |
+| `opacity = 0.5`, `red = 255` | How see-through this one berry is, from 0 to 1, and its color: `red`, `green` and `blue` from 0 to 255. Also `glide opacity to 0 in 1` |
 | `animate "run"`, `animate "jump" once` | Plays a clip, or an animation of `bones`. The first clip plays by itself. `busy` is 1 while something plays once |
 | `states idle run jump` | Names for what a berry is doing: `state = run`, `if state == jump`. `lasted` is how many seconds it is in this state |
 | `play coin here` | The sound comes from the place of the berry: from the left or right, and quieter far away |
