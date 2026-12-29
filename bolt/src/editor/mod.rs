@@ -200,6 +200,8 @@ pub struct Editor {
     finder: finder::Finder,
     finder_mouse: Vec2,
     menu: Option<finder::Menu>,
+    /// The window that makes finished games.
+    build: export::Build,
     /// The settings of the editor are open.
     settings: Option<settings::Tab>,
     /// What gets a new key with the next press, and why the last one could not be taken.
@@ -236,8 +238,6 @@ pub struct Editor {
     broken: Option<Broken>,
     look_again: f32,
     try_in: Option<f32>,
-    /// The web page that was made last, to try it.
-    web_page: Option<PathBuf>,
 }
 
 fn nothing(play: &mut Play) -> Loaded {
@@ -330,6 +330,7 @@ impl Editor {
             finder: Default::default(),
             finder_mouse: Vec2::ZERO,
             menu: None,
+            build: Default::default(),
             settings: None,
             asking_key: None,
             no_key: String::new(),
@@ -354,7 +355,6 @@ impl Editor {
             broken: None,
             look_again: 0.0,
             try_in: None,
-            web_page: None,
         }
     }
 
@@ -885,6 +885,13 @@ impl Editor {
         }
         if self.ui.sign_button(play, Some(Sign::Play), "Play", Style::Main) {
             self.later(|e, g| e.start_playing(g));
+        }
+        let build = Rect::new(play.end().x + 5.0, Y, if wide < 1150.0 { 24.0 } else { 56.0 }, HIGH);
+        if self.ui.over(build) {
+            self.hint = "Build the finished game: for Windows, browsers and Android (Ctrl+B)".into();
+        }
+        if self.ui.sign_button(build, Some(Sign::Package), if wide < 1150.0 { "" } else { "Build" }, Style::Ghost) {
+            self.open_build(None);
         }
 
         let mut x = 7.0;

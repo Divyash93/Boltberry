@@ -3,8 +3,8 @@
     python tools/make_android.py
 
 Only this needs Java and the Android SDK, which come with Android Studio. Whoever makes games with
-Boltberry does not need them. It writes player.apk into target/android/. That one has no game in it
-and no signature: both come from bolt/src/android.rs.
+Boltberry does not need them. It writes player.apk and player.aab into target/android/, the second one for
+Google Play. They have no game in them and no signature: both come from bolt/src/android.rs.
 """
 import os, pathlib, re, shutil, subprocess, sys, zipfile
 
@@ -56,6 +56,17 @@ def main():
         apk.write(work / "classes.dex", "classes.dex")
         names = apk.namelist()
     shutil.copy(work / "player.apk", OUT / "player.apk")
+
+    # The same once more, in the form and the folders that Google Play wants.
+    run(tools / f"aapt2{exe}", "link", "--proto-format", "-I", android, "--manifest", FROM / "AndroidManifest.xml", "-o", work / "play.apk", work / "res.zip")
+    with zipfile.ZipFile(work / "play.apk") as play, zipfile.ZipFile(OUT / "player.aab", "w", zipfile.ZIP_DEFLATED) as aab:
+        # A message with one field: the version of Google's tool for these files that this is made for.
+        version = b"1.18.1"
+        inside = bytes([0x12, len(version)]) + version
+        aab.writestr("BundleConfig.pb", bytes([0x0A, len(inside)]) + inside)
+        for name in play.namelist():
+            aab.writestr("base/manifest/" + name if name == "AndroidManifest.xml" else "base/" + name, play.read(name))
+        aab.write(work / "classes.dex", "base/dex/classes.dex")
     print(f"The Android player is ready: {(OUT / 'player.apk').stat().st_size / 1000:.0f} KB. Now build Boltberry again.\n  {'  '.join(names)}")
 
 

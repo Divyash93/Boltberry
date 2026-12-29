@@ -90,7 +90,6 @@ machine code, and a change in a script shows in the running game at once. Your f
 <div class="pair">
 <ul>
 <li><strong>Games in the browser:</strong> one button makes a web page out of your game. Put it online and send a link.</li>
-<li><strong>Android apps:</strong> another button makes an app for phones and tablets.</li>
 <li><strong>Phones:</strong> a stick and buttons on the screen, and more than one finger. One line in the script is enough.</li>
 <li><strong>Project settings:</strong> how the window begins, the mouse, and the icon, version and author of your game.</li>
 <li><strong>Settings of the editor:</strong> how big everything is, where your games are kept, and a list of all keys.</li>
@@ -204,7 +203,7 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
@@ -239,10 +238,10 @@ makes berries line up in steps.</p>
 </ul>
 
 {h2(side[7])}
-<p>In Project settings press <strong>Make a game file (.exe)</strong>. You get one file with the whole game in it. Your friends need
+<p>Press <strong>Build</strong> next to Play, or Ctrl+B. Choose <strong>Windows</strong> and press the lemon Build button. You get one file with the whole game in it. Your friends need
 Windows and nothing else. Under Window and game file, also in Project settings, you choose its icon, its version, your name,
 and if it begins on the whole screen. A picture called <code>icon.png</code> in the game's folder becomes the icon by itself.</p>
-<p>Or press <strong>Make a web page (.html)</strong>. You get one file too, and your friends need only a browser. A double click
+<p>Or choose <strong>Web page</strong>. You get one file too, and your friends need only a browser. A double click
 plays it, and <strong>Try it</strong> next to the button opens it. To give your friends a link, put the file on a web site:</p>
 <ul>
 <li><strong>itch.io:</strong> make a new project of the kind HTML, upload the file, and tick "This file will be played in the browser".</li>
@@ -252,9 +251,9 @@ plays it, and <strong>Try it</strong> next to the button opens it. To give your 
 button. For a game with keys, open <strong>On a phone</strong> in Project settings: choose a stick or two arrows, and write which
 buttons you need, like <code>jump</code>. Only people with a touch screen see them. <strong>Try it here</strong> shows them when you press
 Play, and the mouse is the finger. <a href="script.html#buttons-and-a-stick-for-phones">More about it</a>.</p>
-<p>Or press <strong>Make an Android app (.apk)</strong>. Send the file to an Android phone and open it there. It has your title and icon, and
-needs no permissions. It is new and tested only on a virtual phone. Google Play needs another kind of file, which is not there yet.
-Keep a copy of <code>android.key</code> from <code>%APPDATA%\\Boltberry</code>: newer versions of your apps need the same key.</p>
+<p>Or choose <strong>Android</strong>. Send the file to an Android phone and open it there. It has your title and icon, and
+needs no permissions. It is new and tested only on a virtual phone. For Google Play, choose <strong>Google Play</strong> and upload that file in the Google Play Console.
+Keep a copy of <code>android.key</code> and <code>google-play.key</code> from <code>%APPDATA%\\Boltberry</code>: newer versions of your apps need the same key.</p>
 <p>Try <a href="play/catch.html">Catch</a> or <a href="play/hills.html">Hills</a> in your browser, or on your phone.</p>
 <p>You may sell your game. The free libraries in it want their licence texts to come along, and they are already inside the file.
 To read them, start the game with the word <code>licences</code>, or click Licences on the home page of the editor.</p>
@@ -367,7 +366,7 @@ Nothing is written down while you play, so your game does not get slower. The la
 
 {h2("In a browser and on phones")}
 {picture("phone", "The game Hills with two arrow buttons on the left and a jump button on the right", "One finger runs, the other one jumps.")}
-<p>Press <strong>Make a web page (.html)</strong> in Project settings. The whole game is in one file, and it plays in a browser without a
+<p>Press <strong>Build</strong> next to Play and choose <strong>Web page</strong>. The whole game is in one file, and it plays in a browser without a
 download. Your scripts become machine code there too.</p>
 <ul>
 <li>For phones, open <strong>On a phone</strong> in Project settings. Choose a stick or two arrows, and which buttons you need.</li>
@@ -603,7 +602,7 @@ def future():
 {h2("In more places")}
 <ul>
 <li>Games for several players over the internet.</li>
-<li>Apps for iPhones, Mac and Linux, files for Google Play, and gestures with two fingers like a pinch.</li>
+<li>Apps for iPhones, Mac and Linux, and gestures with two fingers like a pinch.</li>
 <li>Videos and all CPU cores in the browser.</li>
 </ul>
 

@@ -154,7 +154,7 @@ fn smaller(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Bytes as letters that are safe everywhere: 3 bytes become 4 letters.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut all = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for three in bytes.chunks(3) {

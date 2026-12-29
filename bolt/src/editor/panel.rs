@@ -1255,16 +1255,7 @@ impl Editor {
         let game = self.program().game.clone();
         f.head(&mut self.ui, "Project settings", TEXT);
         self.level_part(f);
-        let r = f.named(&mut self.ui, "Title");
-        if let Some(typed) = self.ui.field("game title", r, &game.title, false)
-            && typed.text != game.title
-        {
-            if typed.text.contains('"') {
-                self.message = "A title can not have a \" inside".into();
-            } else {
-                self.set(None, "title", Some(format!("\"{}\"", typed.text)));
-            }
-        }
+        self.title_field(f, "game title");
         let r = f.named(&mut self.ui, "Screen");
         for i in 0..2 {
             // Only when it is done: a half written size is a wrong size.
@@ -1321,9 +1312,27 @@ impl Editor {
         if self.ui.over(r) {
             self.hint = "How this game was some minutes, hours or days ago. You can go back to it".into();
         }
-        self.export_button(f.row(ROW));
-        self.web_button(f.row(ROW));
-        self.android_button(f.row(ROW));
+        let r = f.row(ROW);
+        if self.ui.sign_button(r, Some(Sign::Package), "Build the game", Style::Plain) {
+            self.open_build(None);
+        }
+        if self.ui.over(r) {
+            self.hint = "For Windows, browsers, Android and Google Play (Ctrl+B)".into();
+        }
+    }
+
+    pub(super) fn title_field(&mut self, f: &mut Flow, id: &str) {
+        let now = self.program().game.title.clone();
+        let r = f.named(&mut self.ui, "Title");
+        if let Some(typed) = self.ui.field(id, r, &now, false)
+            && typed.text != now
+        {
+            if typed.text.contains('"') {
+                self.message = "A title can not have a \" inside".into();
+            } else {
+                self.set(None, "title", Some(format!("\"{}\"", typed.text)));
+            }
+        }
     }
 
     /// How the game begins, and what the finished .exe says about itself.
@@ -1356,25 +1365,32 @@ impl Editor {
         if let Some(i) = self.ui.choices(r, &["Screen", "30", "60", "120"], paces.iter().position(|p| *p == game.pace), |_| self.hint = help.into()) {
             self.set(None, "pace", paces[i].map(number_text));
         }
+        self.words_part(f, "game");
+    }
+
+    /// Icon, version and author. They are here and in the Build window, so each place has its own `id`.
+    pub(super) fn words_part(&mut self, f: &mut Flow, id: &'static str) {
+        let game = self.program().game.clone();
+        let list = if id == "game" { "icon" } else { "build icon" };
         let pictures: Vec<String> = self.media.iter().filter(|m| home::kind_of(m) == Media::Picture).cloned().collect();
         let own = pictures.iter().any(|p| p == crate::files::ICON);
         let usual = if own { crate::files::ICON } else { "None" };
         let help = "The picture of the finished game, best 256 x 256. A file called icon.png is taken by itself";
-        if let Some(to) = self.pick_or(f, "Icon", "icon", game.icon.as_ref().map(|i| i.1.as_str()), usual, &pictures, help) {
+        if let Some(to) = self.pick_or(f, "Icon", list, game.icon.as_ref().map(|i| i.1.as_str()), usual, &pictures, help) {
             self.set(None, "icon", to.map(|n| format!("\"{n}\"")));
         }
-        if pictures.is_empty() && self.open.list == Some("icon") {
+        if pictures.is_empty() && self.open.list == Some(list) {
             f.note(&mut self.ui, "Drop a .png file into this window.");
         }
         for (label, word, now, help) in [
-            ("Version", "version", &game.version, "Like 1.0. Windows shows it in the properties of the finished game"),
+            ("Version", "version", &game.version, "Like 1.0. Phones and Windows show it, and a newer app needs a higher one"),
             ("Author", "author", &game.author, "Your name. Windows shows it in the properties of the finished game"),
         ] {
             let r = f.named(&mut self.ui, label);
             if self.ui.over(r) {
                 self.hint = help.into();
             }
-            if let Some(typed) = self.ui.field(&format!("game {word}"), r, now, false)
+            if let Some(typed) = self.ui.field(&format!("{id} {word}"), r, now, false)
                 && typed.done
                 && typed.text.trim() != now
             {

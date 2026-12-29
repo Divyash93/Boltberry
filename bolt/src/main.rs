@@ -99,7 +99,8 @@ fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     let mut said = |word: &str| words.iter().position(|w| w == word).map(|i| words.remove(i)).is_some();
     let (only_check, edit, export, web, phone) = (said("check"), said("edit"), said("export"), said("web"), said("phone"));
-    let android = said("android");
+    let google = said("google");
+    let android = said("android") || google;
     if edit || words.is_empty() && !only_check && !export && !web && !android {
         let released = pack::released().is_some();
         if released {
@@ -159,9 +160,10 @@ fn main() {
         return;
     }
     if android && let [place, to @ ..] = &words[..] {
-        match android::export(&PathBuf::from(place), to.first().map(PathBuf::from)) {
+        let (kind, next) = if google { (android::Kind::Aab, "Upload it to Google Play") } else { (android::Kind::Apk, "Send it to an Android phone and open it there") };
+        match android::export(kind, &PathBuf::from(place), to.first().map(PathBuf::from)) {
             Ok(made) => {
-                println!("{} is ready ({}). Send it to an Android phone and open it there.", made.file.display(), made.size());
+                println!("{} is ready ({}). {next}.", made.file.display(), made.size());
                 if made.videos {
                     println!("{}.", web::NO_VIDEOS);
                 }

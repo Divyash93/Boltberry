@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 fn players() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
     let (from, out) = (folder("CARGO_MANIFEST_DIR").join("../target"), folder("OUT_DIR"));
-    for (kind, name) in [("web", "player.js"), ("web", "player.wasm.gz"), ("android", "player.apk")] {
+    for (kind, name) in [("web", "player.js"), ("web", "player.wasm.gz"), ("android", "player.apk"), ("android", "player.aab")] {
         let from = from.join(kind);
         let file = from.join(name);
         // Cargo builds again and again while a file that it should watch is missing, so there is

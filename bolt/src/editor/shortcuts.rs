@@ -11,6 +11,7 @@ pub enum Does {
     Undo,
     Redo,
     Save,
+    Build,
     Settings,
     Sides,
     Full,
@@ -30,12 +31,13 @@ pub enum Does {
 use Does::*;
 
 /// Which one, its word in the file, the usual key, what it does, and if it works on every page.
-pub const ALL_KEYS: [(Does, &str, &str, &str, bool); 19] = [
+pub const ALL_KEYS: [(Does, &str, &str, &str, bool); 20] = [
     (Find, "find", "Ctrl+K", "Search everything", true),
     (Play, "play", "F5", "Play, and stop", true),
     (Undo, "undo", "Ctrl+Z", "Undo", true),
     (Redo, "redo", "Ctrl+Y", "Do it again", true),
     (Save, "save", "Ctrl+S", "Save now. It also saves by itself", true),
+    (Build, "build", "Ctrl+B", "Build the finished game", true),
     (Settings, "settings", "Ctrl+,", "These settings", true),
     (Sides, "sides", "Tab", "Hide or show the sides", true),
     (Full, "full", "F11", "The whole screen", true),

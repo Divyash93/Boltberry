@@ -75,7 +75,7 @@ const KEYS: [(&str, &[(&str, &str)]); 5] = [
 ];
 
 /// Something that should be looked at, but is no mistake.
-const WARN: Color = [236, 164, 92, 255];
+pub const WARN: Color = [236, 164, 92, 255];
 const WIDE: f32 = 580.0;
 const HIGH: f32 = 372.0;
 const LEFT: f32 = 128.0;

@@ -31,7 +31,7 @@ Open the editor to change it, or to make your own game (see "The editor" below):
 
 While a game runs, open `games/catch/player.berry`, change a number and save. The game changes at once.
 
-Make one .exe file out of a game, to give to friends. In the editor it is the button "Make a game file (.exe)":
+Make one .exe file out of a game, to give to friends. In the editor, "Build" next to "Play" does this and all of the following:
 
     cargo run --release -p bolt -- export games/catch
 
@@ -48,7 +48,7 @@ Or make an app for Android phones:
     python tools/make_android.py
     cargo run --release -p bolt -- android games/hills
 
-Here too the first line is only needed once. It needs Android Studio and Java, and the web player from above. Making
+With the word `google` at the end, it makes the file for Google Play instead. Here too the first line is only needed once. It needs Android Studio and Java, and the web player from above. Making
 apps with a finished Boltberry needs neither.
 
 Watch 50,000 berries bounce, in 30 lines of script:
@@ -203,6 +203,8 @@ You never have to leave the window. The pages are always at the top left, and Pl
 
 Good to know:
 
+- **Build the finished game**: "Build" next to "Play", or Ctrl+B. Choose Windows, web page, Android or Google Play, look at
+  title, icon and version, and press Build. It also says what is still missing, like buttons for fingers.
 - **Search everything**: press Ctrl+K and write what you want, like "gravity", "coin" or "jump". Enter
   goes there, and the setting lights up.
 - **The scene** has rulers at the edges, a grid, and two lines through the middle of the world: red goes
@@ -296,6 +298,7 @@ Good to know:
 | Drag a berry | Moves it. Hold Shift for steps of 20, or switch on the magnet (Shift+G) |
 | Q, W, E, R, Y | Choose, move, turn, scale, shear. All these keys can be changed in the settings |
 | T, G, F | Paint tiles, show or hide the grid, look at the chosen berry |
+| Ctrl+B | Build the finished game |
 | Ctrl+K | Search everything |
 | Tab | Hide both sides, or show them |
 | Right click | A menu for this berry or place |
@@ -1284,7 +1287,7 @@ any web page as it is, for example on itch.io or GitHub Pages.
 
 ### On Android
 
-"Make an Android app (.apk)" in "Project settings" makes one file for Android phones and tablets. Send it to a phone and
+"Android" in the Build window (Ctrl+B) makes one file for Android phones and tablets. Send it to a phone and
 open it there. Android asks once if it may install apps from this place.
 
 - **It is your game**: with its title, icon and version from "Project settings". A wide game is shown wide, a tall one tall.
@@ -1295,9 +1298,18 @@ open it there. Android asks once if it may install apps from this place.
   `%APPDATA%\Boltberry`. Make a copy of it and give it to nobody. Without it, phones do not take newer versions of your games.
 - It plays what a browser plays, inside of an app: one CPU core, and videos stay black. It needs Android 7 or newer, with an
   up to date "Android System WebView".
-- Google Play wants another kind of file (.aab) for new apps. That is not there yet, but itch.io and your own page take the .apk.
 
-Tested on a virtual phone with Android 17, not yet on a real one.
+**For Google Play**, choose "Google Play" in the same window. It makes an .aab file, which you upload in the Google Play Console.
+Google makes the apps for all phones out of it.
+
+- Every upload needs a higher version than the one before, like 1.1 after 1.0.
+- This file has another key, `google-play.key` in the same folder. It proves that you are the one who uploads. Keep a copy of it too.
+- Google signs its apps with a key of its own. So an app from Google Play can not take the place of one from your .apk, or the
+  other way round: the player removes the old one first.
+- You need a developer account at Google, which costs money once, and Google has more questions about each app.
+
+Tested on a virtual phone with Android 17, not yet on a real one. The .aab was checked with Google's own bundletool, but none was
+uploaded to Google Play yet.
 
 ### Not there yet
 
@@ -1309,7 +1321,7 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. In menus: lists that open or scroll.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.
-- **Making games**: apps for iPhones, Mac and Linux, and files for Google Play. In a browser and on Android a game uses one CPU core, and videos stay black.
+- **Making games**: apps for iPhones, Mac and Linux. In a browser and on Android a game uses one CPU core, and videos stay black.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.
 

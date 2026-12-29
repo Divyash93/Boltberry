@@ -3,6 +3,7 @@
 
 use super::list::fits;
 use super::tools::Tool;
+use super::export::Target;
 use super::*;
 
 #[derive(Default)]
@@ -152,11 +153,16 @@ impl Editor {
             if self.finder.open { self.finder.open = false } else { self.open_finder() }
             self.ui.presses.clear();
         }
-        self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some() || self.versions.is_some();
+        self.covered = self.finder.open || self.menu.is_some() || self.settings.is_some() || self.versions.is_some() || self.build.open;
         if self.asking_key.is_none() && self.desk.keys.asked(engine, self.ui.held, Does::Settings) {
             if self.settings.is_some() { self.settings = None } else { self.open_settings(Default::default()) }
             self.ui.presses.clear();
             self.covered = self.settings.is_some();
+        }
+        if self.asking_key.is_none() && self.page != Page::Home && self.desk.keys.asked(engine, self.ui.held, Does::Build) {
+            if self.build.open { self.build.closing = true } else { self.open_build(None) }
+            self.ui.presses.clear();
+            self.covered = true;
         }
         self.covered.then(|| Kept {
             mouse: std::mem::replace(&mut self.ui.mouse, Vec2::splat(-9999.0)),
@@ -171,7 +177,7 @@ impl Editor {
         (self.ui.mouse, self.ui.press, self.ui.wheel, self.ui.presses) = (kept.mouse, kept.press, kept.wheel, kept.presses);
         self.ui.pointer = Pointer::Default;
         if engine.key_pressed(Key::Escape) && self.asking_key.take().is_none() {
-            (self.finder.open, self.menu, self.settings, self.versions) = (false, None, None, None);
+            (self.finder.open, self.menu, self.settings, self.versions, self.build.open) = (false, None, None, None, false);
             self.ui.leave_field();
         }
         self.ui.on_top = true;
@@ -183,6 +189,8 @@ impl Editor {
             self.show_settings();
         } else if self.versions.is_some() {
             self.show_versions();
+        } else if self.build.open {
+            self.show_build();
         }
         self.ui.on_top = false;
         // The page gets nothing of it, also not in the scene.
@@ -380,9 +388,11 @@ impl Editor {
                 e.new_piece(g);
             })),
             (Sign::Sides, "Hide or show the sides", "Tab", "panels full", Box::new(|e, _| e.alone = !e.alone)),
-            (Sign::Screen, "Make a game file (.exe)", "Command", "export build finish share friends program", Box::new(|e, g| e.export(g))),
-            (Sign::Screen, "Make a web page (.html)", "Command", "export build browser online link share friends upload itch html5 internet", Box::new(|e, g| e.export_web(g))),
-            (Sign::Screen, "Make an Android app (.apk)", "Command", "export build phone tablet mobile google play install", Box::new(|e, g| e.export_android(g))),
+            (Sign::Package, "Build the game", "Ctrl+B", "export finish share friends", Box::new(|e, _| e.open_build(None))),
+            (Sign::Package, "Build for Windows (.exe)", "Command", "export finish share friends program make a game file", Box::new(|e, _| e.open_build(Some(Target::Windows)))),
+            (Sign::Package, "Build a web page (.html)", "Command", "export browser online link share friends upload itch html5 internet make", Box::new(|e, _| e.open_build(Some(Target::Web)))),
+            (Sign::Package, "Build an Android app (.apk)", "Command", "export phone tablet mobile install make", Box::new(|e, _| e.open_build(Some(Target::Android)))),
+            (Sign::Package, "Build for Google Play (.aab)", "Command", "export android phone app bundle store upload publish make", Box::new(|e, _| e.open_build(Some(Target::Play)))),
             (Sign::Folder, "Open folder", "Command", "files explorer", Box::new(|e, _| e.open_folder())),
             (Sign::Undo, "Older versions", "Command", "backup history restore recover back lost save", Box::new(|e, _| e.open_versions())),
             (Sign::Import, "Import project", "Command", "zip folder game copy bring in", Box::new(|e, g| {

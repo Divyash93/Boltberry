@@ -183,7 +183,8 @@ pub struct Tables {
     boxes: KindId,
     top: KindId,
     text: KindId,
-    icons: HashMap<TextureId, KindId>,
+    /// For each picture, once for the page and once for what is in front of it.
+    icons: HashMap<(TextureId, bool), KindId>,
     /// They stay on the screen when the camera of a game moves.
     fixed: bool,
 }
@@ -1098,8 +1099,8 @@ impl Ui {
                 }
                 Shape::Icon(r, icon, color) => {
                     let (berries, fixed) = (&mut engine.berries, tables.fixed);
-                    let known = tables.icons.entry(icon.texture);
-                    let id = *known.or_insert_with(|| add_table(berries, icon.texture, 995.0, fixed));
+                    let known = tables.icons.entry((icon.texture, on_top));
+                    let id = *known.or_insert_with(|| add_table(berries, icon.texture, if on_top { 998.0 } else { 995.0 }, fixed));
                     let (low, high) = corners(r);
                     let table = berries.table_mut(id);
                     let row = table.add((low.x + high.x) * 0.5, (low.y + high.y) * 0.5);
