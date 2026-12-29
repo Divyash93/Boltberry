@@ -9,6 +9,8 @@ use boltberry_script::{Align as Side, Body, KindInfo, PIVOT, Press, STRETCH, TIN
 pub(super) mod effects_part;
 #[path = "menu_part.rs"]
 mod menu_part;
+#[path = "lens_part.rs"]
+mod lens_part;
 #[path = "transform.rs"]
 pub(super) mod transform;
 
@@ -332,6 +334,7 @@ impl Editor {
             self.pieces_part(f, part);
         }
         self.looks_part(f, part, kind);
+        self.lens_part(f, part, kind);
         self.menu_part(f, part, kind);
         self.body_part(f, part, kind);
         self.water_part(f, part, kind);
@@ -418,14 +421,16 @@ impl Editor {
         // What it is, when there is room for it, and what is written into the script.
         type More = (bool, Sign, &'static str, &'static str, &'static str, Option<(&'static str, &'static str)>);
         let still = kind.body == Body::None;
-        let plain = !is_text && !bones && !matches!(kind.picture, boltberry_script::Picture::Video(_));
+        let lens = kind.lens.is_some();
+        let plain = !is_text && !bones && !lens && !matches!(kind.picture, boltberry_script::Picture::Video(_));
         let grounded = !kind.fixed && !kind.clear && kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
         let free = kind.stands.is_none();
         let is_water = kind.water.is_some();
         let lit = !kind.fixed && !kind.clear;
         let world = kind.parallax == [1.0; 2] && kind.endless == [0.0; 2];
-        let looks: [More; 13] = [
-            (!is_text && !part.piece && part.setting("label").is_none(), Sign::File, "Label", "Words on it, like on a button", "label", Some(("label", "\"Label\""))),
+        let looks: [More; 14] = [
+            (!lens && !part.piece && kind.tool.is_none() && !kind.label, Sign::Camera, "Camera", "It shows what one more camera sees: half of the screen, a small map, or a television", "lens", None),
+            (!is_text && !lens && !part.piece && part.setting("label").is_none(), Sign::File, "Label", "Words on it, like on a button", "label", Some(("label", "\"Label\""))),
             (matches!(kind.picture, boltberry_script::Picture::File(_)) && kind.frames.is_none(), Sign::Video, "Animation", "Its picture has frames side by side", "frames", None),
             (grounded && !is_water && kind.stands.is_none(), Sign::Front, "Stands", "Whoever is lower on the screen is in front. For games seen from above, like a player behind a tree", "stands", Some(("stands", ""))),
             (plain && !is_water && kind.corners_stay.is_none(), Sign::Screen, "Corners", "They keep their size when the picture is stretched. For buttons and boxes", "corners", Some(("corners", "8"))),
@@ -436,25 +441,26 @@ impl Editor {
             (lit && plain && kind.picture != boltberry_script::Picture::Square && kind.relief.is_none(), Sign::Tiles, "Relief", "Lamps shine on it from one side, so it does not look flat", "relief", Some(("relief", ""))),
             (world && kind.trail.is_none(), Sign::Bolt, "Trail", "A smooth line behind it that fades, like behind a sword or a falling star", "trail", Some(("trail", "0.4"))),
             (kind.stream.is_none(), Sign::Sparks, "Particles", "It leaves smoke, fire or something else behind", "stream", None),
-            (!is_water && !part.piece, Sign::Drop, "Water", "A lake with waves. It mirrors what is above it, and who falls into it makes rings", "water", Some(("water", ""))),
-            (!is_water && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
+            (!is_water && !lens && !part.piece, Sign::Drop, "Water", "A lake with waves. It mirrors what is above it, and who falls into it makes rings", "water", Some(("water", ""))),
+            (!is_water && !lens && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
         ];
-        let no_tool = kind.tool.is_none() && !is_text && !is_water && !bones && !part.piece;
+        let no_tool = kind.tool.is_none() && !is_text && !is_water && !bones && !lens && !part.piece;
         let menus: [More; 6] = [
             (no_tool, Sign::Click, "Slider", "The player changes a value with it, by mouse, arrow keys or gamepad", "slider", None),
             (no_tool, Sign::Click, "Switch", "Turns a value on and off: 1 and 0", "switch", None),
             (no_tool, Sign::Click, "Bar", "Shows how big a value is, like health", "bar", None),
             (no_tool, Sign::Click, "Text field", "The player writes words into it, like a name", "field", None),
             (no_tool, Sign::Click, "Options", "The player chooses one of a few, like easy, normal or hard", "options", None),
-            (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
+            (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square | boltberry_script::Picture::Camera(_)), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
         ];
-        let more: [More; 12] = [
+        let more: [More; 13] = [
+            (!lens && !kind.fixed && kind.seen_by.is_empty() && self.program().kinds.iter().any(|k| k.lens.is_some()), Sign::Camera, "Seen by one camera", "Only the cameras that you choose show it, like a mark on a small map", "seen", None),
             (kind.wind.is_none() && free && !is_text, Sign::Follow, "Wind", "It blows everything with physics that is in its box: fans, jump pads, streams of air", "wind", Some(("wind", "900 90"))),
             (kind.magnet.is_none() && free && !is_text, Sign::Magnet, "Magnet", "It pulls everything with physics that is near, or pushes it away", "magnet", Some(("magnet", "1500 200"))),
             (!kind.machine && !part.piece && !is_text, Sign::Machine, "States", "What it can do, like stand, walk and jump, one at a time, and when it changes", "states", None),
             (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
-            (still && free && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
-            (still && free && !is_water && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
+            (still && free && !lens && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
+            (still && free && !lens && !is_water && !is_text && !bones && kind.endless == [0.0; 2], Sign::Repeat, "Without an end", "It is drawn again and again to the left and right, like hills in the background", "place", Some(("endless", ""))),
             (!kind.clear && free && !is_water, Sign::Eye, "Always clear", "The screen effects do not change it, so a score stays sharp and bright", "place", Some(("clear", ""))),
             (!kind.choice, Sign::Click, "In a menu", "It can be chosen with the arrow keys, a gamepad or the mouse. Its script asks: if clicked", "place", Some(("choice", ""))),
             (kind.press.is_none() && !is_water, Sign::Keys, "Button for fingers", "While a finger or the mouse is on it, a key is down, like space. For phones", "place", Some(("press", "space"))),
@@ -477,6 +483,7 @@ impl Editor {
                     "label" | "frames" | "stands" | "corners" => "Looks",
                     "light" | "stream" | "shader" | "shadow" | "relief" | "trail" => "Light and effects",
                     "water" => "Water",
+                    "lens" => "Camera",
                     "slider" | "switch" | "bar" | "field" | "options" | "round" | "wide" | "letters" => "Menu",
                     "wind" | "magnet" => "Physics",
                     "values" => "Values",
@@ -493,6 +500,11 @@ impl Editor {
                 } else if matches!(line, "slider" | "switch" | "bar" | "field" | "options") {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.control(&berry, line));
+                } else if line == "lens" {
+                    let berry = name.clone();
+                    let first = self.program().kinds.iter().find(|k| k.name != name && !k.fixed && !k.built_in && k.text.is_none()).map(|k| k.name.clone());
+                    self.wanted.pop();
+                    self.change("", format!("{name}: {help}"), move |d| d.camera(&berry, first.as_deref().unwrap_or("0 0")));
                 } else if line == "water" {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.water(&berry));
@@ -550,10 +562,12 @@ impl Editor {
             (kind.always, "always", Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1"),
         ];
         let inside = part.setting("inside").map(str::to_string);
-        let count = flags.iter().filter(|f| f.0).count() + far as usize + inside.is_some() as usize;
+        let seen = !kind.seen_by.is_empty() || self.wants("seen");
+        let count = flags.iter().filter(|f| f.0).count() + far as usize + inside.is_some() as usize + seen as usize;
         if count == 0 || !self.section(f, Sign::Screen, "On the screen", true, &count.to_string()) {
             return;
         }
+        self.seen_part(f, part, kind);
         if far {
             self.explained(f, "For backgrounds: 1 moves like the world, 0.3 looks far away, 0 stands still. More than 1 is in front", |e, f| {
                 e.two_numbers(f, Some(part), "Parallax", "parallax", kind.parallax, 0.05, [-10.0, 10.0]);
@@ -649,7 +663,7 @@ impl Editor {
             (_, true) => "text".into(),
             _ => now.trim_matches('"').into(),
         };
-        let word = if kind.water.is_some() { "water".to_string() } else { word };
+        let word = if kind.water.is_some() { "water".to_string() } else if kind.lens.is_some() { "camera".into() } else { word };
         if !self.section(f, Sign::Drop, "Looks", true, &word) {
             return;
         }
@@ -665,7 +679,7 @@ impl Editor {
         match at.and_then(|i| self.icon(i)) {
             Some(icon) => self.ui.icon(view.shrink(5.0), icon, kind.color),
             None if is_text => self.ui.text("Aa", view.middle().x, view.middle().y, 14.0, kind.color, Align::Center),
-            None => self.ui.sign(if part.piece { Sign::Piece } else { Sign::Bones }, view.middle().x, view.middle().y, false, DIM),
+            None => self.ui.sign(if part.piece { Sign::Piece } else if kind.lens.is_some() { Sign::Camera } else { Sign::Bones }, view.middle().x, view.middle().y, false, DIM),
         }
         let side = Rect::new(view.end().x + 6.0, r.at.y, r.size.x - VIEW - 6.0, ROW);
         let choose = self.ui.sign_button(side, Some(if open { Sign::Opened } else { Sign::Folded }), &word, Style::Plain);
@@ -692,7 +706,7 @@ impl Editor {
             if self.ui.sign_button(r, Some(Sign::Brush), "Open in Aseprite", Style::Plain) {
                 self.open_outside(&file);
             }
-        } else if !is_text && kind.water.is_none() && !matches!(kind.picture, boltberry_script::Picture::Video(_)) {
+        } else if !is_text && kind.water.is_none() && !matches!(kind.picture, boltberry_script::Picture::Video(_) | boltberry_script::Picture::Camera(_)) {
             self.draw_button(&mut under, kind);
         }
         if open {
@@ -1587,43 +1601,23 @@ impl Editor {
         }
 
         if !now.is_empty() {
-            let how = &game.follow;
-            // Most games need only some of these.
-            let all = self.wants("camera");
-            let given = |name: &str| all || part.is_some_and(|p| p.setting(name).is_some());
-            self.explained(f, "How fast the camera follows. A small number is soft and slow", |e, f| {
-                e.one_number(f, part, "Speed", "camera.speed", how.speed, 0.5, [0.05, 1000.0]);
-            });
-            if given("camera.ahead") {
-                self.explained(f, "It looks to where the berry will be in so many seconds", |e, f| {
-                    e.one_number(f, part, "Ahead", "camera.ahead", how.ahead, 0.05, [-5.0, 5.0]);
-                });
-            }
-            if given("camera.room") {
-                self.explained(f, "The berry can walk in a place this big before the camera moves", |e, f| {
-                    e.two_numbers(f, part, "Free room", "camera.room", how.room, 10.0, [0.0, 1e5]);
-                });
-            }
-            if given("camera.offset") {
-                self.explained(f, "The camera looks so far next to the berry, and above it", |e, f| {
-                    e.two_numbers(f, part, "Offset", "camera.offset", how.offset, 10.0, [-1e5, 1e5]);
-                });
-            }
-            if given("camera.fit") {
-                self.explained(f, "It goes away until all that it follows is in the picture, with this much around it", |e, f| {
-                    e.one_number(f, part, "Fit all", "camera.fit", how.fit.unwrap_or(0.0), 10.0, [0.0, 1e5]);
-                });
-            }
-            if given("camera.screens") {
-                self.explained(f, "It shows one screen of this size, and moves on when the berry walks into the next one", |e, f| {
-                    e.two_numbers(f, part, "Screens", "camera.screens", how.screens.unwrap_or(game.size), 10.0, [64.0, 1e5]);
-                });
-            }
-            if !all && self.ui.sign_button(f.row(ROW), Some(Sign::More), "More for the camera", Style::Ghost) {
+            self.follow_part(f, part, &game.follow, game.size, "camera");
+            if !self.wants("camera") && self.ui.sign_button(f.row(ROW), Some(Sign::More), "More for the camera", Style::Ghost) {
                 self.wanted.push("camera");
             }
         }
-
+        if !self.program().kinds.iter().any(|k| k.lens.is_some()) {
+            let r = f.named(&mut self.ui, "More");
+            for (i, (name, help)) in [("Two players", "The window shows two cameras side by side, one for each player"), ("Small map", "The whole world, small, in a corner of the screen")].into_iter().enumerate() {
+                let r = r.column(i, 2);
+                if self.ui.over(r) {
+                    self.hint = help.into();
+                }
+                if self.ui.button(r, name, Style::Plain) {
+                    self.new_cameras(i == 1);
+                }
+            }
+        }
         let (r, back) = f.with_cross(&mut self.ui, "Size", game.world.is_some());
         if self.ui.over(r) {
             self.hint = "The camera shows nothing outside of the world".into();
@@ -1650,6 +1644,41 @@ impl Editor {
                 size[i] = new;
                 self.set(None, "world", Some(format!("{} {}", number_text(size[0]), number_text(size[1]))));
             }
+        }
+    }
+
+    /// How a camera goes after its berries. `list` is what the button for more of it has opened.
+    fn follow_part(&mut self, f: &mut Flow, part: Option<&Part>, how: &boltberry_script::Follow, size: [f32; 2], list: &'static str) {
+        // Most games need only some of these.
+        let all = self.wants(list);
+        let given = |name: &str| all || part.is_some_and(|p| p.setting(name).is_some());
+        self.explained(f, "How fast the camera follows. A small number is soft and slow", |e, f| {
+            e.one_number(f, part, "Speed", "camera.speed", how.speed, 0.5, [0.05, 1000.0]);
+        });
+        if given("camera.ahead") {
+            self.explained(f, "It looks to where the berry will be in so many seconds", |e, f| {
+                e.one_number(f, part, "Ahead", "camera.ahead", how.ahead, 0.05, [-5.0, 5.0]);
+            });
+        }
+        if given("camera.room") {
+            self.explained(f, "The berry can walk in a place this big before the camera moves", |e, f| {
+                e.two_numbers(f, part, "Free room", "camera.room", how.room, 10.0, [0.0, 1e5]);
+            });
+        }
+        if given("camera.offset") {
+            self.explained(f, "The camera looks so far next to the berry, and above it", |e, f| {
+                e.two_numbers(f, part, "Offset", "camera.offset", how.offset, 10.0, [-1e5, 1e5]);
+            });
+        }
+        if given("camera.fit") {
+            self.explained(f, "It goes away until all that it follows is in the picture, with this much around it", |e, f| {
+                e.one_number(f, part, "Fit all", "camera.fit", how.fit.unwrap_or(0.0), 10.0, [0.0, 1e5]);
+            });
+        }
+        if given("camera.screens") {
+            self.explained(f, "It shows one screen of this size, and moves on when the berry walks into the next one", |e, f| {
+                e.two_numbers(f, part, "Screens", "camera.screens", how.screens.unwrap_or(size), 10.0, [64.0, 1e5]);
+            });
         }
     }
 

@@ -2,7 +2,7 @@ use crate::berries::{OWN, Table};
 use crate::crowd::{Crowd, Run};
 use crate::near::Near;
 use crate::camera::Camera;
-use crate::eye::{Drawer, Sight, Kit};
+use crate::eye::{Drawer, Kit, Sight, Sized};
 use crate::mesh::{MeshBuffers, MeshPipelines};
 use crate::picture::{FRAME_LEVELS, Picture, dimmed, smaller_and_smaller};
 use crate::shaders::ShaderId;
@@ -173,6 +173,15 @@ impl Stream {
     }
 }
 
+/// Where one more camera draws.
+struct InsetPicture {
+    picture: TextureId,
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    own: Sized,
+}
+
 struct BatchBuffers {
     /// x, y, z and angle.
     places: [Stream; OWN],
@@ -204,6 +213,9 @@ pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    /// How big the picture is that is drawn now: the window, or what another camera sees.
+    size: [u32; 2],
+    insets: Vec<InsetPicture>,
     /// How everything is drawn: light is mixed like real light, and stored as screen colours.
     format: wgpu::TextureFormat,
     depth: wgpu::TextureView,
@@ -376,7 +388,7 @@ impl Gpu {
         let (soft, cutout) = (pipeline(Blend::Soft), pipeline(Blend::Cutout));
 
         Ok(Self {
-            depth: depth_view(&device, &config),
+            depth: depth_view(&device, [config.width, config.height]),
             info: GpuInfo {
                 name: adapter_info.name,
                 backend: format!("{:?}", adapter_info.backend),
@@ -389,6 +401,8 @@ impl Gpu {
             surface,
             device,
             queue,
+            size: [config.width, config.height],
+            insets: Vec::new(),
             config,
             format,
             cameras,
@@ -421,7 +435,8 @@ impl Gpu {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth = depth_view(&self.device, &self.config);
+        self.size = [width, height];
+        self.depth = depth_view(&self.device, self.size);
     }
 
     /// Adds a picture made of red, green, blue, alpha bytes.
@@ -563,7 +578,7 @@ impl Gpu {
             device: &self.device,
             queue: &self.queue,
             format: self.format,
-            size: [self.config.width, self.config.height],
+            size: self.size,
             camera: &self.camera_layout,
             picture: &self.texture_layout,
         }
@@ -584,6 +599,61 @@ impl Gpu {
         tables: &mut [Table],
         eye: &mut Sight,
     ) {
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.format), ..Default::default() });
+        self.paint(&view, clear, cameras, tables, eye);
+        self.queue.present(frame);
+        // Hands back finished upload buffers. Does not wait.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    /// Adds an empty picture for one more camera.
+    pub fn add_inset(&mut self) -> TextureId {
+        let picture = self.add_texture(1, 1, &[0; 4], Filter::Smooth);
+        let view = self.textures[picture.0 as usize].0.create_view(&Default::default());
+        self.insets.push(InsetPicture { picture, size: [0; 2], view, depth: depth_view(&self.device, [1; 2]), own: Sized::default() });
+        picture
+    }
+
+    /// Draws what one more camera sees into its picture. Do it before [`Gpu::draw`], which shows that.
+    pub fn draw_inset(&mut self, clear: [f64; 3], inset: &crate::Inset, tables: &mut [Table], eye: &mut Sight) {
+        let Some(place) = self.insets.iter().position(|i| i.picture == inset.picture) else { return };
+        let most = self.device.limits().max_texture_dimension_2d;
+        let size = inset.size.map(|s| s.clamp(1, most));
+        if self.insets[place].size != size {
+            let kit = self.kit();
+            let view = kit.canvas(size, self.format);
+            let group = kit.picture_group(&view);
+            let depth = depth_view(&self.device, size);
+            self.textures[inset.picture.0 as usize] = (view.texture().clone(), group);
+            let old = &mut self.insets[place];
+            (old.size, old.view, old.depth) = (size, view, depth);
+        }
+        let shows_one = |t: &Table| self.insets.iter().any(|i| i.picture == t.kind.texture);
+        let sun = eye.lights.sun;
+        let hidden = crate::inset::hide(tables, |i, t| t.kind.fixed || shows_one(t) || inset.hidden.iter().any(|k| k.0 as usize == i));
+        if let Some(sun) = &mut eye.lights.sun {
+            let [low, high] = inset.camera.shows();
+            sun.seen = ((low + high) * 0.5, low.distance(high) * 0.5 + 50.0);
+        }
+        // The screen effects come later, over the whole picture.
+        let (screen, expect) = (std::mem::take(&mut eye.screen), std::mem::take(&mut eye.expect));
+        let now = &mut self.insets[place];
+        let window = std::mem::replace(&mut self.size, size);
+        std::mem::swap(&mut self.depth, &mut now.depth);
+        self.drawer.swap(&mut now.own);
+        let view = now.view.clone();
+        // Nothing that is fixed on the screen is there.
+        let nowhere = Camera::flat(Vec2::splat(1e8), Vec2::ONE);
+        self.paint(&view, clear, [&inset.camera, &nowhere], tables, eye);
+        let now = &mut self.insets[place];
+        self.size = window;
+        std::mem::swap(&mut self.depth, &mut now.depth);
+        self.drawer.swap(&mut now.own);
+        (eye.screen, eye.expect, eye.lights.sun) = (screen, expect, sun);
+        crate::inset::show(tables, hidden);
+    }
+
+    fn paint(&mut self, view: &wgpu::TextureView, clear: [f64; 3], cameras: [&Camera; 2], tables: &mut [Table], eye: &mut Sight) {
         let cameras_of_eye = cameras;
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for ((buffer, _), camera) in self.cameras.iter().zip(cameras) {
@@ -662,12 +732,11 @@ impl Gpu {
         order.sort_by(|&a, &b| tables[a].kind.layer.total_cmp(&tables[b].kind.layer).then(stands[a].cmp(&stands[b])));
         self.crowd.gather(tables, &order, &stands, cameras, &eye.shaded);
         self.crowd.send(&self.device, &self.queue, &mut encoder, self.info.direct_upload);
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.format), ..Default::default() });
         let mut drawer = std::mem::take(&mut self.drawer);
         drawer.prepare(&self.kit(), &mut encoder, eye, tables, &order, [&self.cameras[0].1, &self.cameras[1].1], &self.textures);
         let water = drawer.has_water();
         {
-            let target = drawer.target().unwrap_or(&view);
+            let target = drawer.target().unwrap_or(view);
             let background = wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: 1.0 };
             // Water stops drawing for a moment, and then it goes on with what is there.
             let begin = |encoder: &mut wgpu::CommandEncoder, first: bool| {
@@ -692,7 +761,7 @@ impl Gpu {
                 }).forget_lifetime()
             };
             let mut pass = begin(&mut encoder, true);
-            let whole = [0, 0, self.config.width, self.config.height];
+            let whole = [0, 0, self.size[0], self.size[1]];
             // Solid things first, so soft edges blend with what is behind them.
             let mut done = 0;
             for wanted in [Blend::Cutout, Blend::Soft] {
@@ -756,15 +825,12 @@ impl Gpu {
             }
             drawer.after(&mut pass, &mut done, eye, &self.cameras, &self.textures);
         }
-        drawer.finish(&self.kit(), &mut encoder, &view, eye, &self.cameras[0].1);
+        drawer.finish(&self.kit(), &mut encoder, view, eye, &self.cameras[0].1);
         self.drawer = drawer;
         if order.iter().any(|i| over[*i] && !tables[*i].is_empty()) {
-            self.draw_over(&mut encoder, &view, tables, order.iter().copied().filter(|i| over[*i]));
+            self.draw_over(&mut encoder, view, tables, order.iter().copied().filter(|i| over[*i]));
         }
         self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
-        // Hands back finished upload buffers. Does not wait.
-        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 }
 
@@ -788,7 +854,7 @@ impl Gpu {
             .find(|m| caps.present_modes.contains(m))
             .unwrap_or(wgpu::PresentMode::Fifo);
         surface.configure(&self.device, &config);
-        let depth = depth_view(&self.device, &config);
+        let depth = depth_view(&self.device, [config.width, config.height]);
         Ok(Glass { surface, config, depth, camera: new_camera(&self.device, &self.camera_layout) })
     }
 
@@ -796,7 +862,7 @@ impl Gpu {
         if width > 0 && height > 0 {
             (glass.config.width, glass.config.height) = (width, height);
             glass.surface.configure(&self.device, &glass.config);
-            glass.depth = depth_view(&self.device, &glass.config);
+            glass.depth = depth_view(&self.device, [width, height]);
         }
     }
 
@@ -989,13 +1055,13 @@ fn column(attributes: &[wgpu::VertexAttribute]) -> Option<wgpu::VertexBufferLayo
     })
 }
 
-fn depth_view(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
+fn depth_view(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("depth"),
             size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,

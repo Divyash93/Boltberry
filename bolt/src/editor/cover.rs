@@ -164,6 +164,8 @@ pub fn cover(place: &Path) -> Option<Picture> {
             (None, From::Square) => tables.push((world.kinds()[i], &square)),
             (None, From::File(f)) => tables.push((world.kinds()[i], &files[f])),
             (None, From::Video(v)) => tables.push((world.kinds()[i], films[v].as_ref().unwrap_or(&square))),
+            // One sees the world behind it.
+            (None, From::Camera(_)) => {}
             // Its picture is not used.
             (None, From::Bones(_)) => tables.push((world.kinds()[i], &square)),
         }

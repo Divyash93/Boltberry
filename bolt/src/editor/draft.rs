@@ -283,9 +283,33 @@ impl Draft {
         if text { self.setting(Some(berry), "font", None) } else { Ok(()) }
     }
 
+    /// Nothing about a camera of its own is left.
+    fn no_camera(&mut self, berry: &str) -> Done {
+        for other in ["camera", "camera.zoom", "camera.angle", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "camera.hides", "camera.shows", "fills"] {
+            self.setting(Some(berry), other, None)?;
+        }
+        Ok(())
+    }
+
+    /// Shows what one more camera sees. What it looked like before is gone.
+    pub fn camera(&mut self, berry: &str, to: &str) -> Done {
+        self.no_text(berry)?;
+        for other in [
+            "text", "align", "label", "picture", "frames", "corners", "bones", "skin", "blend", "video", "water", "waves", "reflect", "flow", "shader", "relief", "endless",
+            "parallax", "stands", "slider", "switch", "bar", "field", "options", "color",
+        ] {
+            self.setting(Some(berry), other, None)?;
+        }
+        if self.part(Some(berry))?.1.setting("size").is_none_or(|s| s.split_whitespace().count() < 2) {
+            self.setting(Some(berry), "size", Some("240 160"))?;
+        }
+        self.setting(Some(berry), "camera", Some(to))
+    }
+
     /// Makes it a picture: `ball`, `square`, or a file in quotes.
     pub fn picture(&mut self, berry: &str, to: &str) -> Done {
         self.no_text(berry)?;
+        self.no_camera(berry)?;
         self.no_relief_file(berry)?;
         for other in ["text", "align", "bones", "skin", "blend", "video", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
@@ -299,6 +323,7 @@ impl Draft {
     /// Shows a character with bones or a video. `which` is the name of the setting.
     pub fn moving(&mut self, berry: &str, which: &str, file: &str) -> Done {
         self.no_text(berry)?;
+        self.no_camera(berry)?;
         for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "blend", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
         }
@@ -310,6 +335,7 @@ impl Draft {
         if words.contains(['"', '\n']) {
             return Err("A text can not have a \" inside".into());
         }
+        self.no_camera(berry)?;
         for picture_only in ["picture", "frames", "corners", "bones", "skin", "blend", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), picture_only, None)?;
         }
@@ -783,6 +809,11 @@ mod tests {
         let last = t.d.scene_of(None).unwrap().1.placed.len() - 1;
         t.d.own_words(last, "town", "Paris").unwrap();
         assert_eq!(t.d.scene_of(None).unwrap().1.placed[last].words, [("town".into(), "Paris".into())]);
+        t.d.camera("Tool2", "Tool0").unwrap();
+        t.d.put(Some("Tool2"), "fills", Some("left")).unwrap();
+        t.check();
+        t.d.picture("Tool2", "square").unwrap();
+        t.check();
         t.d.new_dialog("Meeting").unwrap();
         t.check();
         // Everything else still finds its parts.

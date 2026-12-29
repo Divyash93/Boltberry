@@ -163,7 +163,8 @@ pub(crate) fn finish(kind: &mut KindInfo, given: &[&str], at: At) -> Result<()> 
         return fail(at, format!("Only a berry with words can have \"{name}\", like: text \"Hello\""));
     }
     let tool = kind.tool;
-    if tool.is_none() && kind.round.is_none() {
+    // The corners of a camera's picture are cut off, it is not drawn out of shapes.
+    if tool.is_none() && (kind.round.is_none() || kind.lens.is_some()) {
         return Ok(());
     }
     let what = NAMES.iter().find(|n| Some(n.1) == tool).map_or("round", |n| n.0);

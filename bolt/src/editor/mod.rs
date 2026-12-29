@@ -814,7 +814,7 @@ impl Editor {
                 (sheet.texture, sheet.frames.parts[0])
             }
             // The first picture that a character is made of is hardly ever all of it.
-            boltberry_script::Picture::Bones(_) => return None,
+            boltberry_script::Picture::Bones(_) | boltberry_script::Picture::Camera(_) => return None,
             boltberry_script::Picture::Video(i) => (*self.play.pictures.videos.get(i)?, all),
         };
         Some(Icon { texture, uv, size: info.size.into() })

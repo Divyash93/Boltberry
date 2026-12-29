@@ -1189,6 +1189,7 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                         })
                         .collect::<Result<_>>()?,
                 ),
+                [] if name == "camera" => return fail(at, "Write which berry the camera follows, like: camera Player"),
                 [] if FLAGS.contains(&name.as_str()) || crate::effects::screen_word(&name).is_some() => Setting::Words(Vec::new()),
                 [] => return fail(at, format!("\"{name}\" needs a value, like: {name} = 5")),
                 _ => {

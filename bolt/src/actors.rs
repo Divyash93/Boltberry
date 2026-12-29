@@ -125,7 +125,7 @@ impl Cast {
     }
 
     /// Moves everybody on by `dt` seconds and makes the triangles of those that can be seen.
-    pub fn step(&mut self, berries: &mut Berries, dt: f32, views: [View; 2], same: bool) {
+    pub fn step(&mut self, berries: &mut Berries, dt: f32, views: [View; 2], more: &[(Vec2, f32)], same: bool) {
         let table = berries.table_mut(self.kind);
         let mut mesh = table.mesh.take().unwrap_or_default();
         // The same bytes under another name, so nothing is copied.
@@ -192,7 +192,9 @@ impl Cast {
             let stretch = table.stretch(row);
             let away = (at - view.center * self.parallax).abs() - far * stretch.map_or(1.0, |s| s.most());
             // A turned camera sees farther to the sides.
-            if away.x > view.width * if view.angle == 0.0 { 0.5 } else { 1.0 } || away.y > view.width {
+            let out = away.x > view.width * if view.angle == 0.0 { 0.5 } else { 1.0 } || away.y > view.width;
+            let most = far * stretch.map_or(1.0, |s| s.most());
+            if out && !more.iter().any(|(eye, reach)| (at - *eye * self.parallax).length() < reach + most) {
                 continue;
             }
             if let Some(foot) = self.foot {

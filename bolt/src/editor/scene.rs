@@ -801,6 +801,13 @@ impl Editor {
             self.draw_tiles(engine, eye);
             // Animations play in the editor too.
             let world = self.play.world.as_mut().unwrap();
+            // Berries with a camera show live what it sees.
+            world.look_through(&mut engine.berries, 0.0, false);
+            let cameras = &self.play.pictures.cameras;
+            let pixels = Vec2::from(world.program().game.size) * eye.zoom;
+            engine.insets = world.insets(pixels, Vec2::ZERO, |i| cameras.get(i).copied());
+            let own: Vec<_> = self.tables.as_ref().unwrap().all().chain([grid, marks]).collect();
+            engine.insets.iter_mut().for_each(|i| i.hidden.extend(&own));
             world.animate(&mut engine.berries, self.clock);
             world.pose(&mut engine.berries, self.passed, [eye.view(); 2], true);
         }
@@ -866,6 +873,10 @@ impl Editor {
             }
         }
         frame(engine, marks, Area::flat(Vec2::ZERO, game * 0.5), LINE, line);
+        // The edge of a camera's picture, because the world around it can look the same.
+        for i in (0..self.shown.len()).filter(|i| program.kinds[self.shown[*i].kind].lens.is_some() && !hidden[self.shown[*i].kind]) {
+            frame(engine, marks, self.area(i), DIM, line);
+        }
         if world_size.is_some() {
             frame(engine, marks, Area::flat(Vec2::ZERO, half), FAINT, line);
         }

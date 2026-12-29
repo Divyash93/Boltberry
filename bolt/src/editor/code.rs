@@ -59,7 +59,7 @@ pub const KNOWN: &[&str] = &[
     "width", "height", "at", "volume", "pitch", "title", "window", "pointer", "pace", "icon", "version", "author", "size", "background", "pixels", "picture", "bones", "skin", "blend", "video", "animate", "once", "chase", "frames", "text",
     "align", "color", "layer", "reach", "random", "min", "max", "clamp", "distance", "count", "abs", "sign", "sqrt",
     "floor", "ceil", "round", "sin", "cos", "solid", "platform", "physics", "fixed", "box", "capsule", "bounce",
-    "friction", "weight", "gravity", "camera", "parallax", "endless", "clear", "ahead", "offset", "fit", "screens", "room", "world", "save", "level", "go", "to", "next", "restart", "mouse",
+    "friction", "weight", "gravity", "camera", "hides", "shows", "seen", "fills", "topleft", "topright", "bottomleft", "bottomright", "parallax", "endless", "clear", "ahead", "offset", "fit", "screens", "room", "world", "save", "level", "go", "to", "next", "restart", "mouse",
     "rightmouse", "wheel", "zoom", "over", "clicked", "vx", "vy", "ground", "chase",
     "tile", "map", "edges", "piece", "use", "glide", "in", "soft", "straight", "spring", "here", "paused", "always",
     "left", "right", "top", "bottom", "label", "choice", "chosen", "clip", "speed", "states", "state", "lasted", "busy",

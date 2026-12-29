@@ -215,7 +215,7 @@ fn fail<T>(at: At, message: impl Into<String>) -> Result<T> {
 }
 
 /// How the camera follows, like `camera.speed 4`. False if it is something else.
-fn follow(to: &mut crate::Follow, at: At, name: &str, setting: &Setting) -> Result<bool> {
+pub(crate) fn follow(to: &mut crate::Follow, at: At, name: &str, setting: &Setting) -> Result<bool> {
     let not_less = |least: f32, values: &[f32], example: &str| match values.iter().all(|v| *v >= least) {
         true => Ok(()),
         false => fail(at, format!("That number is too small, write something like: {example}")),
@@ -946,6 +946,9 @@ impl Scope<'_> {
                         self.hidden("mouse wheel", 0.0)
                     } else if owner == "mouse" {
                         self.mouse(name)
+                    } else if let Some(kind) = self.kind.filter(|k| self.all.kinds[*k].lens.is_some()) {
+                        // Its own camera, and not the one of the game.
+                        Num::Me(column_of(&self.all.kinds[kind], &format!("camera {name}")).expect("every camera has it"))
                     } else {
                         self.hidden(format!("camera {name}"), (name == "zoom") as u8 as f32)
                     }
@@ -1714,7 +1717,7 @@ fn changes(lines: &[Do], mine: &mut Vec<usize>, others: &mut Vec<usize>) {
     }
 }
 
-fn numbers<const N: usize>(at: At, name: &str, setting: &Setting, example: &str) -> Result<[f32; N]> {
+pub(crate) fn numbers<const N: usize>(at: At, name: &str, setting: &Setting, example: &str) -> Result<[f32; N]> {
     if let Setting::Numbers(n) = setting
         && let Ok(n) = <[f32; N]>::try_from(n.as_slice())
     {
@@ -1857,6 +1860,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
     }
     let (mut camera, mut saved, mut chases, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut ignores, mut written, mut insides) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut lens_names, mut no_layer) = (Vec::new(), Vec::new());
     let (mut phone, mut presses) = (Vec::new(), Vec::new());
     for part in parts.iter().filter(|p| p.effect) {
         effects::check_effect(&mut all, part)?;
@@ -1968,6 +1972,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         let mut zone: Vec<(&str, f32)> = Vec::new();
         let mut pivot = None;
         let mut autoplay = None;
+        let mut lens = crate::lenses::Draft::default();
         // Values that come with light and other things for the eye.
         let mut eye = Vec::new();
         for (at, name, setting) in &part.settings {
@@ -2223,12 +2228,14 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     let [value] = numbers(*at, name, setting, "power 2")?;
                     power = Some((*at, value.max(0.0)));
                 }
+                _ if crate::lenses::read(&mut lens, *at, name, setting)? => {}
                 _ if effects::check_berry(&mut kind, &mut eye, *at, name, setting)? => {}
                 ("reach", _) => reach = Some(numbers::<1>(*at, name, setting, "reach 16")?[0]),
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "blend", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
+                        "camera", "camera.zoom", "camera.angle", "camera.speed", "camera.room", "camera.ahead", "camera.offset", "camera.fit", "camera.screens", "camera.hides", "camera.shows", "seen", "fills",
                         "swims", "motor", "power", "wind", "magnet", "inside", "options", "light", "bright", "cone", "aim", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
                     ];
                     let hint = guess(name, known.into_iter());
@@ -2271,6 +2278,11 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             return fail(part.at, "\"corners\" is only for a berry with a picture");
         }
         let given: Vec<&str> = part.settings.iter().map(|s| s.1.as_str()).collect();
+        crate::lenses::finish(&mut lens, &mut kind, &given, all.kinds.iter().filter(|k| k.lens.is_some()).count())?;
+        lens_names.extend(lens.names.drain(..).map(|(at, what, name)| (all.kinds.len(), at, what, name)));
+        if !given.contains(&"layer") {
+            no_layer.push(all.kinds.len());
+        }
         effects::fits(&kind, &given, part.at)?;
         widgets::finish(&mut kind, &given, part.at)?;
         eye.extend(widgets::columns(&kind));
@@ -2432,6 +2444,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             }
         }
         kind.columns.extend(eye.iter().map(|(name, value)| (name.to_string(), *value)));
+        kind.columns.extend(crate::lenses::columns(&lens, &kind));
         let given = |name: &str| STRETCH.iter().any(|s| s.0 == name);
         let stretches = added.contains(&Missing::Stretch(name.clone())) || part.values.iter().any(|v| given(&v.1)) || kind.tracks.iter().any(|t| given(&t.value));
         if stretches {
@@ -2556,6 +2569,31 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             found.extend(if name == "me" { vec![kind] } else { scope.kinds_named(at, name)? });
         }
         all.kinds[kind].ignores.extend(found);
+    }
+    let size = all.game.size;
+    crate::lenses::sort(&mut all.kinds, &no_layer, size);
+    if let Some(kind) = all.kinds.iter().position(|k| k.lens.as_ref().is_some_and(|l| l.whole)).filter(|_| all.game.world.is_none()) {
+        let at = parts.iter().find(|p| p.name.as_ref() == Some(&all.kinds[kind].name)).map_or(At::default(), |p| p.at);
+        return fail(at, "\"camera world\" needs to know how big the world is. Write it under \"game\", like: world 3000 640");
+    }
+    for (kind, at, what, name) in lens_names {
+        use crate::lenses::Wants;
+        let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
+        let found = scope.kinds_named(at, &name)?;
+        if what == Wants::SeenBy {
+            if found.iter().any(|k| all.kinds[*k].lens.is_none()) {
+                return fail(at, format!("{name} has no camera, so nobody can see something in it. It needs a line like: camera Player"));
+            }
+            all.kinds[kind].seen_by.extend(found);
+            continue;
+        }
+        let lens = all.kinds[kind].lens.as_mut().expect("only cameras have such names");
+        let list = match what {
+            Wants::Follows => &mut lens.follows,
+            Wants::Hides => &mut lens.hides,
+            _ => &mut lens.shows,
+        };
+        list.extend(found);
     }
     for (kind, at, name) in insides {
         let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };

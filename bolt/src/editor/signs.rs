@@ -95,6 +95,8 @@ pub enum Sign {
     Slant,
     /// Two parts of a chain: what belongs together.
     Chain,
+    /// A film camera.
+    Camera,
 }
 
 /// All of them, in the same order.
@@ -108,7 +110,7 @@ pub const ALL: &[Sign] = {
         Click, Flag, World, Bones, Video, Light, Sparks,
         Tiles, Piece, Brush, Eraser, Area, Fill, Pick,
         Sign::Line, Choose, Mirror, Onion, Opened, Folded, Pause, Machine, Hidden,
-        Pointer, Move, Size, Front, Sides, Import, Package, Phone, Magnet, Gear, Slant, Chain,
+        Pointer, Move, Size, Front, Sides, Import, Package, Phone, Magnet, Gear, Slant, Chain, Camera,
     ]
 };
 pub const COUNT: usize = ALL.len();
@@ -160,6 +162,10 @@ fn strokes(sign: Sign) -> Vec<Stroke> {
         Sign::Video => vec![
             Line(&[(1.5, 2.5), (11.5, 2.5), (11.5, 10.5), (1.5, 10.5), (1.5, 2.5)]),
             Full(&[(5.0, 4.3), (9.0, 6.5), (5.0, 8.7)]),
+        ],
+        Sign::Camera => vec![
+            Line(&[(1.0, 3.5), (8.0, 3.5), (8.0, 9.5), (1.0, 9.5), (1.0, 3.5)]),
+            Full(&[(8.8, 6.5), (12.2, 4.0), (12.2, 9.0)]),
         ],
         Sign::Plus => vec![Line(&[(6.5, 2.5), (6.5, 10.5)]), Line(&[(2.5, 6.5), (10.5, 6.5)])],
         Sign::Minus => vec![Line(&[(2.5, 6.5), (10.5, 6.5)])],

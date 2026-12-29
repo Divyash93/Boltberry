@@ -9,6 +9,8 @@ use crate::{glide, keys, menu};
 use crate::knots::{Eyes, Knots};
 use crate::touch::Touched;
 use crate::why::{Cause, Watch};
+#[path = "lens.rs"]
+pub mod lens;
 #[path = "widgets.rs"]
 pub mod widgets;
 
@@ -20,7 +22,7 @@ use boltberry::{
     ANGLE, Align, Berries, Blend, Body, Far, Font, Frames, Heir, Kind, KindId, Letters, Look, Moves, OWN, Shape, Stand, Stretch, Stretches, TextureId, Vec2, View, Writing,
     X, Y, Z, cores,
 };
-use boltberry_script::{Body as Acts, Ctx, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
+use boltberry_script::{Body as Acts, Ctx, Follow, Go, Happens, KindInfo, KEYS, Made, Parts, Picture, Program, Tool, number_of, words_of};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -83,6 +85,9 @@ pub struct World {
     chased: Chased,
     /// True when the camera should jump to its berry and not glide there.
     jump: bool,
+    /// The same for all cameras that berries have.
+    jump_all: bool,
+    glasses: Vec<lens::Glass>,
     /// How much of the world the window shows with a normal zoom.
     window: Vec2,
     /// Kind, row and width of every text that was written last.
@@ -108,7 +113,7 @@ pub struct World {
 const WORTH_IT: usize = 200_000;
 const MOST_PARTS: usize = 48;
 
-/// What the camera remembers of the berries that it follows.
+/// What a camera remembers of the berries that it follows.
 #[derive(Clone, Copy)]
 struct Chased {
     last: Vec2,
@@ -258,6 +263,8 @@ pub struct Pictures {
     pub puppets: Vec<Puppet>,
     /// One for each of [`Program::videos`].
     pub videos: Vec<TextureId>,
+    /// One for each berry kind with a camera.
+    pub cameras: Vec<TextureId>,
     /// The relief of every kind, if it has one.
     pub reliefs: Vec<Option<TextureId>>,
 }
@@ -308,6 +315,38 @@ fn find_moving(program: &Program, p: &Pictures) -> Vec<Option<Moving>> {
     program.kinds.iter().enumerate().map(one).collect()
 }
 
+/// Moves a camera after what is between these corners.
+fn go_after(how: &Follow, window: Vec2, eye: &mut Vec2, chased: &mut Chased, [low, high]: [Vec2; 2], jump: bool, dt: f32) {
+    let part = |speed: f32| if jump { 1.0 } else { 1.0 - (-speed * dt).exp() };
+    if let Some(edge) = how.fit {
+        let most = window / (high - low + edge * 2.0).max(Vec2::ONE);
+        let fit = most.min_element().clamp(0.02, 1.0);
+        chased.fit += (fit - chased.fit) * part(how.speed * 0.5);
+    }
+    let middle = (low + high) * 0.5;
+    if how.ahead != 0.0 {
+        let way = middle - chased.last;
+        // Whoever is suddenly somewhere else did not run there.
+        if jump || way.abs().cmpgt(window * 0.25).any() {
+            chased.lead = Vec2::ZERO;
+        } else if dt > 0.0 {
+            let lead = (way / dt * how.ahead).clamp(window * -0.35, window * 0.35);
+            chased.lead += (lead - chased.lead) * part(3.0);
+        }
+        chased.last = middle;
+    }
+    let mut goal = middle + chased.lead + Vec2::from(how.offset);
+    if let Some(size) = how.screens.map(Vec2::from) {
+        goal = (goal / size).round() * size;
+    }
+    let mut away = goal - *eye;
+    if !jump {
+        let room = Vec2::from(how.room) * 0.5;
+        away -= away.clamp(-room, room);
+    }
+    *eye += away * part(how.speed);
+}
+
 /// Tells the engine about every berry in the script.
 fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<KindId> {
     let add = |k: &KindInfo| {
@@ -320,6 +359,8 @@ fn add_kinds(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Kind
                 Picture::File(i) => p.files[i].texture,
                 Picture::Bones(_) => p.square,
                 Picture::Video(i) => p.videos[i],
+                // The editor has worlds without a window.
+                Picture::Camera(i) => p.cameras.get(i).copied().unwrap_or(p.square),
             },
             blend: Blend::Soft,
             layer: k.layer,
@@ -436,6 +477,8 @@ impl World {
             turn: 0.0,
             chased: Chased { last: Vec2::ZERO, lead: Vec2::ZERO, fit: 1.0 },
             jump: true,
+            jump_all: true,
+            glasses: Vec::new(),
             window: program.game.size.into(),
             kinds,
             ctx,
@@ -600,6 +643,7 @@ impl World {
         (new.level, new.first_level) = (self.level, self.first_level);
         (new.eye, new.zoom, new.jump, new.window) = (self.eye, self.zoom, self.jump, self.window);
         (new.turn, new.chased) = (self.turn, self.chased);
+        new.jump_all = self.jump_all;
         *berries = new_berries;
         *self = new;
     }
@@ -651,7 +695,8 @@ impl World {
             self.stay_in_corners(berries);
             self.saw(berries, Cause::Corner);
             self.take_children(berries);
-            return self.look(berries, dt);
+            self.look(berries, dt);
+            return self.look_through(berries, dt, true);
         }
         let talks: Vec<bool> = (0..self.kinds.len()).map(|k| self.is_talk_kind(k)).collect();
         self.run_all(berries, |kind, happens| happens == Happens::Frame && kind.is_none_or(|k| !talks[k]));
@@ -693,6 +738,7 @@ impl World {
         self.took(Part::Animation, start);
         self.saw(berries, Cause::Looks);
         self.look(berries, dt);
+        self.look_through(berries, dt, true);
         self.come_near(berries);
     }
 
@@ -775,7 +821,7 @@ impl World {
     fn come_near(&mut self, berries: &mut Berries) {
         let Some(size) = self.program.game.area.map(Vec2::from) else { return };
         let Some(block) = self.program.blocks.iter().position(|b| b.happens == Happens::Area) else { return };
-        let Some((new, far)) = self.areas.step(self.eye, self.half(), size) else {
+        let Some((new, far)) = self.areas.step(&self.near_eyes(), size) else {
             return;
         };
         if new.len() > MOST_AREAS {
@@ -904,7 +950,7 @@ impl World {
     /// Runs the game's `start`, and the first level.
     fn begin(&mut self, berries: &mut Berries) {
         self.started = true;
-        self.jump = true;
+        (self.jump, self.jump_all) = (true, true);
         self.run_all(berries, |kind, happens| kind.is_none() && happens == Happens::Start);
         for (kind, stays) in self.kinds.iter().zip(&self.places.stays) {
             if let Some(stays) = stays {
@@ -946,7 +992,7 @@ impl World {
         }
         gone.into_iter().for_each(|(kind, row)| self.take_away(berries, kind, row, Cause::Level));
         self.level = level;
-        self.jump = true;
+        (self.jump, self.jump_all) = (true, true);
         self.areas.forget();
         if let Some(place) = self.places.level {
             self.ctx.host.shared[place] = level as f32 + 1.0;
@@ -1005,9 +1051,10 @@ impl World {
         self.zoom = if zoom.is_finite() { zoom.clamp(0.01, 100.0) } else { 1.0 };
         let turn = self.places.camera[3].map_or(0.0, |place| shared[place]);
         self.turn = if turn.is_finite() { turn } else { 0.0 };
-        if let Some([low, high]) = self.followed(berries) {
+        let how = &self.program.game;
+        if let Some(corners) = self.corners_of(berries, &how.camera, how.follow.fit.is_some()) {
             let jump = std::mem::take(&mut self.jump);
-            self.follow(low, high, jump, dt);
+            go_after(&how.follow, self.window, &mut self.eye, &mut self.chased, corners, jump, dt);
         }
         self.zoom = (self.zoom * self.chased.fit).max(0.01);
         if let Some(world) = self.program.game.world {
@@ -1025,53 +1072,19 @@ impl World {
         }
     }
 
-    /// The corners around all berries that the camera follows.
-    fn followed(&self, berries: &Berries) -> Option<[Vec2; 2]> {
-        let game = &self.program.game;
+    /// The corners around all berries that a camera follows. When all of them must fit, all count. Otherwise the
+    /// first one of each kind.
+    fn corners_of(&self, berries: &Berries, kinds: &[usize], fit: bool) -> Option<[Vec2; 2]> {
         let mut found: Option<[Vec2; 2]> = None;
-        for kind in &game.camera {
+        for kind in kinds {
             let table = berries.table(self.kinds[*kind]);
-            // When all must fit, all count. Otherwise the first one of each kind.
-            let count = if game.follow.fit.is_some() { usize::MAX } else { 1 };
+            let count = if fit { usize::MAX } else { 1 };
             for row in (0..table.len()).filter(|row| !table.is_leaving(*row)).take(count) {
                 let at = table.place(row);
                 found = Some(found.map_or([at; 2], |[low, high]| [low.min(at), high.max(at)]));
             }
         }
         found
-    }
-
-    /// Moves the camera after what is between these corners.
-    fn follow(&mut self, low: Vec2, high: Vec2, jump: bool, dt: f32) {
-        let how = &self.program.game.follow;
-        let part = |speed: f32| if jump { 1.0 } else { 1.0 - (-speed * dt).exp() };
-        if let Some(edge) = how.fit {
-            let most = self.window / (high - low + edge * 2.0).max(Vec2::ONE);
-            let fit = most.min_element().clamp(0.02, 1.0);
-            self.chased.fit += (fit - self.chased.fit) * part(how.speed * 0.5);
-        }
-        let middle = (low + high) * 0.5;
-        if how.ahead != 0.0 {
-            let way = middle - self.chased.last;
-            // Whoever is suddenly somewhere else did not run there.
-            if jump || way.abs().cmpgt(self.window * 0.25).any() {
-                self.chased.lead = Vec2::ZERO;
-            } else if dt > 0.0 {
-                let lead = (way / dt * how.ahead).clamp(self.window * -0.35, self.window * 0.35);
-                self.chased.lead += (lead - self.chased.lead) * part(3.0);
-            }
-            self.chased.last = middle;
-        }
-        let mut goal = middle + self.chased.lead + Vec2::from(how.offset);
-        if let Some(size) = how.screens.map(Vec2::from) {
-            goal = (goal / size).round() * size;
-        }
-        let mut away = goal - self.eye;
-        if !jump {
-            let room = Vec2::from(how.room) * 0.5;
-            away -= away.clamp(-room, room);
-        }
-        self.eye += away * part(how.speed);
     }
 
     /// Half of what the window shows of the world. A turned window reaches farther.
@@ -1086,6 +1099,9 @@ impl World {
 
     /// Which place of the world is at this place of the screen.
     fn seen(&self, screen: Vec2) -> Vec2 {
+        if let Some(there) = self.seen_through(screen) {
+            return there;
+        }
         let way = screen / self.zoom;
         self.eye + if self.turn == 0.0 { way } else { Vec2::from_angle(self.turn.to_radians()).rotate(way) }
     }
@@ -1202,8 +1218,9 @@ impl World {
     /// Moves everybody with bones. With `same` the berries are new in every frame, but in the same order: the editor
     /// does that, and nobody should begin again.
     pub fn pose(&mut self, berries: &mut Berries, dt: f32, views: [View; 2], same: bool) {
+        let far = self.far_eyes();
         for cast in &mut self.casts {
-            cast.step(berries, dt, views, same);
+            cast.step(berries, dt, views, &far, same);
         }
     }
 
@@ -2605,6 +2622,53 @@ mod tests {
             t.step(0.1);
         }
         assert_eq!(t.world.eye, Vec2::new(450.0, 20.0), "it shows nothing outside of the world");
+    }
+
+    #[test]
+    fn more_cameras_follow_their_own_berries() {
+        let mut t = Test::new(
+            "game\n  size 200 100\n  world 2000 400\n  start\n    make A at -300, 0\n    make B at 400, 0\n    make Left\n    make Right\n    make Map at 70, 30\n    make M at 0, 0\n\
+             berry A\n  every frame\n    x += 100 * dt\nberry B\n  size 20\n  hit = 0\n  every frame\n    if clicked\n      hit += 1\n\
+             berry M\n  seen Map\nberry Left\n  camera A\n  fills left\nberry Right\n  camera B\n  fills right\nberry Map\n  camera world\n  fixed\n  size 40 8\n",
+        );
+        let window = Vec2::new(400.0, 200.0);
+        t.world.point(window, window * 0.5, 0.0);
+        t.step(0.1);
+        let eyes: Vec<Vec2> = t.world.far_eyes().iter().map(|e| e.0).collect();
+        assert_eq!(eyes[1..], [Vec2::new(400.0, 0.0), Vec2::ZERO]);
+        assert!((eyes[0].x + 290.0).abs() < 0.01, "it begins at its berry: {}", eyes[0]);
+        // Together they fill the window, whatever form it has.
+        assert!(t.world.is_covered());
+        let insets = t.world.insets(window, Vec2::ZERO, |_| Some(TextureId::default()));
+        assert_eq!(insets.iter().map(|i| i.size).collect::<Vec<_>>(), [[200, 200], [200, 200], [80, 16]]);
+        // The mark is only on the map, and the game itself shows nothing of the world.
+        let mark = t.world.kinds()[2];
+        assert!(insets[0].hidden.contains(&mark) && !insets[2].hidden.contains(&mark));
+        let unseen = t.world.unseen();
+        assert!(unseen.contains(&t.world.kinds()[0]) && !unseen.contains(&t.world.kinds()[3]));
+        // The middle of the right half shows B, so a click there is on B.
+        let mouse = boltberry_script::KEYS.iter().position(|k| *k == "mouse").unwrap() + boltberry_script::KEYS.len();
+        t.world.ctx.host.keys[mouse] = 1;
+        t.world.point(window, Vec2::new(300.0, 100.0), 0.0);
+        t.step(0.1);
+        assert_eq!(t.values("B", "hit"), [1.0]);
+        t.world.point(window, Vec2::new(100.0, 100.0), 0.0);
+        t.step(0.1);
+        assert_eq!(t.values("B", "hit"), [1.0], "the left half shows another place");
+    }
+
+    #[test]
+    fn a_camera_of_a_berry_can_be_moved_by_its_script() {
+        let mut t = Test::new(
+            "game\n  size 200 100\n  start\n    make Tv at 50, 0\nberry Tv\n  camera 500 20\n  camera.zoom 2\n  size 40 20\n  every frame\n    camera.x += 10\n    glide camera.angle to 90 in 0.1\n",
+        );
+        t.step(0.1);
+        t.step(0.1);
+        let far = t.world.far_eyes()[0];
+        assert_eq!(far.0, Vec2::new(520.0, 20.0));
+        assert!((far.1 - Vec2::new(10.0, 5.0).length()).abs() < 0.001);
+        assert!(!t.world.is_covered() && t.world.eye == Vec2::ZERO);
+        assert_eq!(t.world.insets(Vec2::new(400.0, 200.0), Vec2::ZERO, |_| Some(TextureId::default()))[0].size, [80, 40]);
     }
 
     /// A game of 200 x 100 with this in its game part, and an A at 0, 0 that goes `vx` to the side.

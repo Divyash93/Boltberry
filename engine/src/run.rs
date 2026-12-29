@@ -132,6 +132,10 @@ pub struct Engine {
     /// What the second window shows. It is empty again after each picture, and then the mouse does
     /// nothing over that window, and it keeps its last picture.
     pub side_views: Vec<SideView>,
+    /// More cameras. Empty again after each picture.
+    pub insets: Vec<crate::Inset>,
+    /// The camera of the window does not see these kinds. Empty again after each picture.
+    pub hidden: Vec<crate::KindId>,
     /// The same for the last picture.
     side_now: Vec<SideView>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -161,6 +165,11 @@ impl Engine {
     /// Shows a picture of a video in the place of an old picture.
     pub fn update_video(&mut self, id: TextureId, picture: &crate::VideoPicture) {
         self.gpu.update_video(id, picture);
+    }
+
+    /// Adds a picture that one more camera draws, see [`Engine::insets`].
+    pub fn add_inset(&mut self) -> TextureId {
+        self.gpu.add_inset()
     }
 
     /// Adds a picture made of red, green, blue, alpha bytes.
@@ -505,7 +514,13 @@ impl<G: Game> App<G> {
             for view in &engine.side_views {
                 engine.gpu.whole.extend(&view.kinds);
             }
+            for inset in std::mem::take(&mut engine.insets) {
+                engine.gpu.draw_inset(engine.background, &inset, &mut engine.berries.tables, &mut engine.eye);
+            }
+            let unseen = std::mem::take(&mut engine.hidden);
+            let unseen = crate::inset::hide(&mut engine.berries.tables, |i, _| unseen.iter().any(|k| k.0 as usize == i));
             engine.gpu.draw(frame, engine.background, [&engine.camera, &engine.screen], &mut engine.berries.tables, &mut engine.eye);
+            crate::inset::show(&mut engine.berries.tables, unseen);
             #[cfg(not(target_arch = "wasm32"))]
             for view in &engine.side_views {
                 let Some(side) = engine.sides.iter().find(|s| s.id == view.id && s.window.inner_size().width > 0) else { continue };
@@ -545,6 +560,8 @@ impl<G: Game> App<G> {
             #[cfg(not(target_arch = "wasm32"))]
             touches: false,
             side_views: Vec::new(),
+            insets: Vec::new(),
+            hidden: Vec::new(),
             side_now: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             sides: Vec::new(),

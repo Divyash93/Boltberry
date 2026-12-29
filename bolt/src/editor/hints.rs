@@ -111,6 +111,14 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("camera.speed |", Game, "How fast it follows. 8 is normal", "smooth damping"),
     ("camera.ahead |", Game, "It looks to where the berry will be", ""),
     ("camera.room |", Game, "Space to walk in before the camera moves", "deadzone"),
+    ("camera |", Berry, "It shows what a camera sees that follows this berry", "split screen monitor"),
+    ("camera world", Berry, "It shows the whole world, like a small map", "minimap"),
+    ("camera.zoom |", Berry, "How close its camera is: 1 is normal", "minimap"),
+    ("camera.angle |", Berry, "How far its camera is turned", "rotation"),
+    ("camera.hides |", Berry, "Its camera does not show this berry", "layer mask"),
+    ("camera.shows |", Berry, "Its camera shows only this berry", "layer mask"),
+    ("fills left", Berry, "It fills this part of the window", "split screen player"),
+    ("seen |", Berry, "Only this camera berry shows it", "minimap marker layer"),
     ("world |", Game, "How big the world is", "bounds limits"),
     ("save |", Game, "Keeps this value when the game is closed", "store load"),
     ("keys |", Game, "Your own name for some keys: keys jump space w", "input action mapping"),
@@ -398,7 +406,7 @@ pub fn hints(text: &str, at: usize, names: &Names, asked: bool) -> Hints {
         }
     } else if last == "key" || last == "pressed" || words[0] == "keys" && words.len() > 1 || words[0] == "press" {
         names_of!(&names.keys, "A key", 0);
-    } else if ["make", "touch", "ignore", "inside", "camera", "chase", "tile"].contains(&words[0]) && words.len() <= 2 || ["to", "all"].contains(&last) && ["stick", "tie", "remove"].contains(&words[0]) {
+    } else if ["make", "touch", "ignore", "inside", "camera", "camera.hides", "camera.shows", "seen", "chase", "tile"].contains(&words[0]) && words.len() <= 2 || ["to", "all"].contains(&last) && ["stick", "tie", "remove"].contains(&words[0]) {
         names_of!(&names.berries, "A berry", 0);
         if words[0] != "make" {
             names_of!(&names.pieces, "Every berry with this piece", 1);

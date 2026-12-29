@@ -59,6 +59,10 @@ impl Editor {
         let s = self.ui.scale;
         let mut found: Option<(f32, _)> = None;
         for (info, kind) in world.program().kinds.iter().zip(world.kinds()) {
+            // One wants what is in the picture, and not the half of the window that shows it.
+            if info.lens.as_ref().is_some_and(|l| l.fills.is_some()) {
+                continue;
+            }
             let eye = self.held_eye_of(info);
             let place = eye.world(mouse * s);
             let table = engine.berries.table(*kind);
@@ -206,7 +210,7 @@ impl Editor {
             self.ui.free();
             return;
         }
-        let gone: Vec<Vec2> = self.why_rows().iter().filter_map(|r| r.place).map(|p| on_screen(self.held_eye(0), p)).collect();
+        let gone: Vec<Vec2> = self.why_rows().iter().filter_map(|r| r.place).map(|p| on_screen(self.held_look(false), p)).collect();
         self.ui.only_in(room);
         for (i, p) in gone.into_iter().enumerate() {
             let color = if self.held.why_over == Some(i) { LEMON } else { OLD_WAY };

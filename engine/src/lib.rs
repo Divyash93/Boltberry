@@ -13,6 +13,7 @@
 mod aseprite;
 mod berries;
 mod camera;
+mod inset;
 pub mod cores;
 mod effects;
 mod eye;
@@ -51,6 +52,7 @@ mod video;
 pub use aseprite::{Aseprite, Tag, is_aseprite};
 pub use berries::{ANGLE, Berries, Berry, Far, Kind, KindId, OWN, Stand, Table, X, Y, Z};
 pub use camera::Camera;
+pub use inset::Inset;
 pub use effects::{Burst, Effect, Effects};
 pub use eye::{Relief, Shade, Sight};
 pub use gamepad::{Gamepad, Pad};

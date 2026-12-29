@@ -278,6 +278,8 @@ Good to know:
   as a window or on the whole screen, if the mouse can be seen, how many pictures it shows each second at most,
   and the icon, version and author of the
   finished .exe. F11 switches the whole screen on and off.
+- **More cameras**: "Two players" and "Small map" in "Project settings" make berries that show what a camera of their
+  own sees. On the right side you choose whom it follows and how close it is.
 - **Keys and fonts**: in "Project settings" you give keys a name, like jump, and choose the font of all texts.
   Drop a .ttf or .otf file into the window first.
 - **Light and effects**: on the right side of a berry you choose its light, what it leaves behind and its
@@ -764,6 +766,74 @@ Heavy things are moved less. Berries that have `ignore Fan` do not feel it.
 | `glide camera.zoom to 2 in 0.5` | Goes closer softly. It works with `x`, `y` and `angle` too, and with every value of the game, like `glide blur to 0 in 1` |
 | `fixed` | This berry stays at its place on the screen, like a score |
 | `clear` | The screen effects do not change this berry. A score stays sharp when everything else is blurred |
+
+### More cameras
+
+A camera can also be a berry. With the line `camera Player`, a berry shows what a camera sees that follows the Player.
+Two of them make a game for two players on one screen:
+
+    game
+      title "Two players"
+      world 3000 540
+      start
+        make One at -300, 0
+        make Two at 300, 0
+        make Left
+        make Right
+        make Map at 0, 230
+        make Mark
+
+    berry One
+      size 60
+      color 120 200 255
+      every frame
+        x += (key d - key a) * 300 * dt
+
+    berry Two
+      size 60
+      color 255 120 90
+      every frame
+        x += (key right - key left) * 300 * dt
+
+    berry Left
+      camera One
+      fills left
+
+    berry Right
+      camera Two
+      fills right
+
+    berry Map
+      camera world
+      fixed top
+      size 300 54
+      round 8
+      color 205 215 230
+
+    berry Mark
+      picture square
+      color 196 240 66
+      size 40 200
+      seen Map
+      every frame
+        x = One.x
+
+| Write | What it does |
+|---|---|
+| `camera Player` | In a berry: it shows what a camera sees that follows the Player. `camera One Two` looks between both |
+| `camera world` | It shows the whole world, like a small map. `world 3000 540` under `game` says how big that is |
+| `camera 500 0` | Its camera stands still and looks at this place |
+| `fills left` | It fills the left half of the window, however big that is. Also `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright` and `all` |
+| `camera.zoom 0.5` | How close its camera is. 1 is like the game, 0.5 shows twice as much |
+| `camera.speed`, `camera.room`, `camera.ahead` | They work like under `game`. So do `camera.offset`, `camera.fit`, `camera.screens` and `camera.angle 90` |
+| `camera.hides Cloud Tree` | This camera does not show these berries |
+| `camera.shows Wall Player` | This camera shows only these |
+| `seen Map` | In any other berry: only the camera of the berry Map shows it, like a mark on the map |
+| `camera.x = 200` | In the script of such a berry, `camera.x`, `camera.y`, `camera.zoom` and `camera.angle` are its own camera. Everywhere else they are the one of the game |
+
+Such a berry is like any other: it has a `size`, it can be hidden, moved, turned and `round`. With `fixed` it stays on the
+screen, and without it, it is a television in the world. The mouse points at what one sees there. Cameras do not show
+`fixed` berries or other cameras. Each one draws the world once more, so a small one costs less than a big one.
 
 ### Backgrounds
 
@@ -1519,7 +1589,7 @@ What professional 2D engines have and Boltberry does not have yet:
 - **Physics**: high piles of things that turn still
   tremble a little.
 - **Looks**: shadows of the sun fall on everything behind, also on the sky, and you can not choose what a lamp shines on. `inside` cuts with straight boxes only. Particles do not feel wind.
-- **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. No small map, and only one camera.
+- **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet.
 - **States**: a berry has one state machine, not two that run side by side. Animations with bones blend by time,
   not yet by a value like the speed.
 - **Making games**: apps for iPhones, Mac and Linux. In a browser and on Android a game uses one CPU core, and videos stay black.

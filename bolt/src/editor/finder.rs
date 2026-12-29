@@ -87,7 +87,9 @@ const GAME: [(&str, &str, &str); 26] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 37] = [
+const BERRY: [(&str, &str, &str, &str); 39] = [
+    ("Camera", "Camera", "second camera split screen minimap map monitor television mirror viewport picture in picture render texture", "camera"),
+    ("Seen by one camera", "On the screen", "culling mask layer visible minimap marker", "seen"),
     ("States", "States", "state machine animator fsm transition behaviour ai idle run jump nested hierarchical sub inside", "states"),
     ("Blend", "Looks", "bones animation crossfade transition fade mix soft time", "bones"),
     ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
@@ -386,6 +388,8 @@ impl Editor {
             (Sign::Undo, "Undo", "Ctrl+Z", "back", Box::new(|e, g| e.undo(g, true))),
             (Sign::Redo, "Do it again", "Ctrl+Y", "redo", Box::new(|e, g| e.undo(g, false))),
             (Sign::Plus, "New berry", "Command", "add object sprite", Box::new(|e, g| e.add_plain_berry(g))),
+            (Sign::Camera, "New: two players on one screen", "Command", "split screen splitscreen cameras viewport coop multiplayer local", Box::new(|e, _| e.new_cameras(false))),
+            (Sign::Camera, "New: small map", "Command", "minimap camera radar overview", Box::new(|e, _| e.new_cameras(true))),
             (Sign::Plus, "New level", "Command", "add scene", Box::new(|e, _| e.new_level())),
             (Sign::Plus, "New dialog", "Command", "talk say conversation characters story npc choose answers", Box::new(|e, _| e.new_dialog())),
             (Sign::Plus, "New piece", "Command", "add component share", Box::new(|e, g| {

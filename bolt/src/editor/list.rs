@@ -288,7 +288,7 @@ impl Editor {
         let faint = |c: Color| if hidden { [c[0], c[1], c[2], c[3] / 3] } else { c };
         match self.icon(i) {
             Some(icon) => self.ui.icon(Rect::new(x + 7.0, middle - 7.5, 15.0, 15.0), icon, faint(kind.color)),
-            None if kind.text.is_none() => self.ui.sign(Sign::Bones, x + 14.0, middle, false, faint(TEXT)),
+            None if kind.text.is_none() => self.ui.sign(if kind.lens.is_some() { Sign::Camera } else { Sign::Bones }, x + 14.0, middle, false, faint(TEXT)),
             None => self.ui.text("Aa", x + 14.0, middle, SMALL, faint(kind.color), Align::Center),
         }
         let eye = Rect::new(row.end().x - 21.0, row.at.y, 20.0, row.size.y);
@@ -480,7 +480,7 @@ impl Editor {
         match self.icon(kind) {
             Some(icon) => self.ui.icon(Rect::new(x + 14.0, y - 6.5, 13.0, 13.0), icon, color),
             None if text => self.ui.text("Aa", x + 20.0, y, SMALL, color, Align::Center),
-            None => self.ui.sign(Sign::Bones, x + 20.0, y, false, TEXT),
+            None => self.ui.sign(if self.program().kinds[kind].lens.is_some() { Sign::Camera } else { Sign::Bones }, x + 20.0, y, false, TEXT),
         }
         let fits = self.ui.fit(&name, SMALL, row.end().x - x - 52.0);
         self.ui.text(&fits, x + 32.0, y, SMALL, if on { LEMON } else { TEXT }, Align::Left);

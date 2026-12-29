@@ -3,7 +3,7 @@
 use crate::shine::{self, Shine};
 use crate::world::{LETTER_VALUES, Pictures, World, shaded_text};
 use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, Shade, ShaderId, Sun, Vec2, View, X, Y};
-use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading, control_place};
+use boltberry_script::{Asked, EffectInfo, LENS, Picture, Program, SCREEN, Shading, control_place};
 
 /// How strongly the camera shakes between `shake on` and `shake off`.
 const SHAKING: f32 = 6.0;
@@ -21,6 +21,8 @@ struct Cover {
 pub struct Show {
     /// The text of every shader of the program, and its name in the engine.
     shaders: Vec<(String, Option<ShaderId>)>,
+    /// Cuts the corners off a camera's picture.
+    round: Option<ShaderId>,
     /// Where the numbers of the screen effects are, in the order of [`SCREEN`].
     places: Vec<Option<usize>>,
     effects: Vec<EffectInfo>,
@@ -123,7 +125,7 @@ fn effect(e: &EffectInfo, gravity: f32, pictures: &Pictures) -> Effect {
             Picture::Ball => pictures.ball,
             Picture::Square => pictures.square,
             Picture::File(i) => pictures.files[i].texture,
-            Picture::Bones(_) | Picture::Video(_) => pictures.ball,
+            Picture::Bones(_) | Picture::Video(_) | Picture::Camera(_) => pictures.ball,
         }),
         glow: e.glow,
         layer: e.layer,
@@ -153,7 +155,7 @@ impl Show {
     pub fn begin(&mut self, engine: &mut Engine) {
         engine.eye = Sight::default();
         let shaders = std::mem::take(&mut self.shaders);
-        *self = Self { shaders, chance: 1, ..Self::default() };
+        *self = Self { shaders, round: self.round, chance: 1, ..Self::default() };
     }
 
     /// Takes over what a new or changed program needs. Gives back what is wrong with a shader.
@@ -164,6 +166,9 @@ impl Show {
         let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some() || self.places[control_place("sun")].is_some();
         engine.eye.expect = [lights, self.places[1..control_place("sun")].iter().any(Option::is_some)];
         self.shine = Shine::new(program, &pictures.reliefs);
+        if self.round.is_none() && program.kinds.iter().any(|k| k.lens.is_some() && k.round.is_some()) {
+            self.round = engine.add_shader(crate::world::lens::ROUND).ok();
+        }
         let mut wrong = None;
         for (i, source) in sources.into_iter().enumerate() {
             if self.shaders.get(i).is_some_and(|s| s.0 == source && s.1.is_some()) {
@@ -193,6 +198,12 @@ impl Show {
                 let own = ["waves", "reflect", "flow"].map(|name| kind.columns.iter().position(|c| c.0 == name));
                 let own = [own[0], own[1], own[2], None];
                 engine.eye.shaded.push(Shade { kind: *id, shader: None, own, corners: [0.0; 4], relief: None, water: Some(water) });
+                continue;
+            }
+            if let (Some(shader), Some(first)) = (self.round.filter(|_| kind.round.is_some()), kind.lens_values()) {
+                // The last three values of a camera: how round, how wide and how high.
+                let own = std::array::from_fn(|i| (i < 3).then_some(first + LENS.len() - 3 + i));
+                engine.eye.shaded.push(Shade { kind: *id, shader: Some(shader), own, corners: [0.0; 4], relief: None, water: None });
                 continue;
             }
             let shader = kind.shader.as_ref().and_then(|s| self.shader(s));
@@ -314,6 +325,7 @@ impl Show {
 
     fn lights(&self, engine: &mut Engine, world: &World, view: &View) {
         let eye = view.center;
+        let more = world.far_eyes();
         let lights = &mut engine.eye.lights;
         lights.shining.iter_mut().for_each(Vec::clear);
         let dark = self.places.first().copied().flatten().map_or(0.0, |p| world.ctx.host.shared[p]);
@@ -330,7 +342,7 @@ impl Show {
             let beam = kind.cone.then(|| [column("cone"), column("aim")]);
             for row in 0..table.len() {
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]) + Vec2::from(kind.drift(eye.into()));
-                if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) && (kind.fixed || shine::sees(view, at, reach[row])) {
+                if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) && (kind.fixed || shine::sees(view, at, reach[row]) || more.iter().any(|(eye, far)| eye.distance(at) < far + 50.0 + reach[row])) {
                     let color = color.map(|c| c * bright[row].min(100.0));
                     let beam = beam.map_or(Light::AROUND, |[wide, aim]| {
                         // Nonsense is no light, and not light everywhere.

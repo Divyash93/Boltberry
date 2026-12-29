@@ -273,6 +273,14 @@ pub(crate) struct Drawer {
     fixed: Vec<bool>,
 }
 
+/// What is as big as the picture, so that every camera needs its own.
+#[derive(Default)]
+pub(crate) struct Sized {
+    water: Option<WaterPainter>,
+    lamps: Option<Lamps>,
+    finisher: Option<Finisher>,
+}
+
 /// Where particles and the dark go. `tables` has the layer and `fixed` of every table that can
 /// be seen, in the order in which they are drawn, and None for the others. `trails` are the places
 /// in that order that each trail comes before, and if it is fixed.
@@ -318,6 +326,13 @@ impl Shading {
 }
 
 impl Drawer {
+    /// Takes these for the next picture, and gives the ones of the last picture back.
+    pub fn swap(&mut self, own: &mut Sized) {
+        std::mem::swap(&mut self.water, &mut own.water);
+        std::mem::swap(&mut self.lamps, &mut own.lamps);
+        std::mem::swap(&mut self.finisher, &mut own.finisher);
+    }
+
     /// Takes over a shader with this number, or a new one. If it has a mistake, the old one stays.
     pub fn set_shader(&mut self, kit: &Kit, sprites: &[Option<wgpu::VertexBufferLayout>], id: Option<ShaderId>, source: &str) -> Result<ShaderId, String> {
         let shading = self.shading.get_or_insert_with(|| Shading::new(kit));

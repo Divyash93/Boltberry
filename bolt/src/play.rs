@@ -324,6 +324,9 @@ impl Play {
         }
         let puppet = |c: &(Arc<Rig>, Vec<TextureId>, Filter)| Puppet { rig: c.0.clone(), textures: c.1.clone() };
         self.pictures.puppets = self.rigs_on_card.iter().map(puppet).collect();
+        while self.pictures.cameras.len() < loaded.program.kinds.iter().filter(|k| k.lens.is_some()).count() {
+            self.pictures.cameras.push(engine.add_inset());
+        }
         for (i, film) in loaded.films.iter().enumerate() {
             let known = self.films_on_card.get(i);
             if known.is_some_and(|(old, _)| Arc::ptr_eq(old, film)) {
@@ -759,9 +762,12 @@ impl Play {
     /// Particles, lights, the camera and all texts.
     fn show_views(&mut self, engine: &mut Engine, views: [View; 2], window: Vec2, dt: f32) -> [View; 2] {
         let world = self.world.as_mut().unwrap();
+        let still = views[0].center;
         let views = self.show.frame(engine, world, views, dt);
         [engine.camera, engine.screen] = views.map(|v| Camera::turned(v.center, v.width * window / window.x, v.angle));
         world.write(&mut engine.berries, &mut engine.letters, views);
+        engine.insets = world.insets(window, views[0].center - still, |i| self.pictures.cameras.get(i).copied());
+        engine.hidden = world.unseen();
         views
     }
 
@@ -998,13 +1004,14 @@ impl Play {
         }
         self.monitor.draw(engine, world, &self.pictures, views);
         self.touch.draw(engine, world, &self.pictures, views[1]);
-        let view = world.views(input.window)[0];
+        let ears = world.ears(input.window);
         let [music, sounds] = world.volumes();
         engine.speaker.set_volumes(music, sounds);
         let [echo, muffle] = ["echo", "muffle"].map(|name| world.program().find(&format!("effect {name}")).map_or(0.0, |place| world.ctx.host.shared[place]));
         engine.speaker.set_room(echo, muffle);
         for (sound, volume, pitch, from) in world.ctx.host.played.drain(..) {
-            let (loud, side) = heard(from.into(), view);
+            // With a camera for each player, the nearest one counts.
+            let (loud, side) = ears.iter().map(|view| heard(from.into(), *view)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((1.0, 0.0));
             engine.speaker.play_from(self.sounds[sound as usize], volume * loud, pitch, side);
         }
         match world.ctx.host.music.take() {

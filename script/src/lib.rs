@@ -20,6 +20,7 @@ mod effects;
 mod corners;
 mod dialogs;
 mod grid;
+mod lenses;
 mod lists;
 mod outside;
 mod parts;
@@ -48,6 +49,7 @@ pub use pieces::alone;
 pub use outside::{Drawing, Given, Land, LandLayer, LandSheet, Outside, Shown, Spot, Thing, asks, is_drawing, is_land};
 pub use read::{At, Glide, Sound, Tying};
 pub use grid::Grid;
+pub use lenses::{FILLS, LENS, Lens};
 pub use lists::ListInfo;
 pub use scene::{Landed, Placed, Scene};
 pub use widgets::{Source, Tool, Widget};
@@ -211,6 +213,8 @@ pub enum Picture {
     Bones(usize),
     /// Place in [`Program::videos`].
     Video(usize),
+    /// What one more camera sees: the place among all of them.
+    Camera(usize),
 }
 
 /// A picture file that a berry uses.
@@ -336,6 +340,10 @@ pub struct KindInfo {
     pub gravity: f32,
     /// It stays in its place on the screen when the camera moves.
     pub fixed: bool,
+    /// It shows what one more camera sees.
+    pub lens: Option<Lens>,
+    /// Only these kinds with a camera show it. Empty if everybody sees it.
+    pub seen_by: Vec<usize>,
     /// How much it moves when the camera moves: 1 is like the world, less is farther away.
     pub parallax: [f32; 2],
     /// It is there again and again in these steps. 0 is only once, less than 0 is its own width.
@@ -552,6 +560,8 @@ impl Default for KindInfo {
             picture: Picture::Ball,
             frames: None,
             color: [255; 4],
+            lens: None,
+            seen_by: Vec::new(),
             size: [32.0; 2],
             wanted: Wanted::Own,
             pivot_side: None,
