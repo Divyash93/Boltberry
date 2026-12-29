@@ -232,6 +232,7 @@ fn find_bodies(program: &Program, kinds: &[KindId]) -> Vec<Body> {
         Some(Body {
             parts: parts_of(k),
             turns: (physics && k.turns).then(|| column("spin")),
+            motor: k.motor.filter(|_| physics && k.turns).map(|_| [column("motor"), column("power")]),
             walks: physics && (k.chase.is_some() || program.blocks.iter().any(runs)),
             ignores: k.ignores.iter().map(|i| kinds[*i]).collect(),
             bounce: k.bounce,
@@ -664,6 +665,7 @@ impl World {
             // What is carried must be where it is now.
             self.take_children(berries);
             let start = self.timer();
+            crate::swim::step(&self.program, &self.kinds, berries, self.ctx.time, dt);
             berries.physics(&self.bodies, self.program.game.gravity, dt);
             self.took(Part::Physics, start);
             self.put_pivots(berries);

@@ -229,6 +229,8 @@ impl Editor {
             Some(_) if dark => {
                 let berry = name.clone();
                 self.change("", format!("{name} does not shine any more"), move |d| {
+                    d.put(Some(&berry), "cone", None)?;
+                    d.put(Some(&berry), "aim", None)?;
                     d.put(Some(&berry), "light", None)?;
                     d.put(Some(&berry), "bright", None)
                 });
@@ -246,6 +248,26 @@ impl Editor {
                     self.set(Some(&name), "light", Some(line(first("light"), [r, g, b])));
                 }
                 self.one_number(f, Some(part), "Bright", "bright", first("bright"), 0.1, [0.0, 100.0]);
+                let r = f.row(ROW);
+                if self.ui.over(r) {
+                    self.hint = "A beam, like from a torch or a street lamp, and not light all around".into();
+                }
+                if self.ui.switch(r, Some(Sign::Light), "Only in one direction", kind.cone) {
+                    let (berry, on) = (name.clone(), kind.cone);
+                    let message = if on { "It shines all around" } else { "It shines in one direction. Aim says where to" };
+                    self.change("", message.into(), move |d| {
+                        d.put(Some(&berry), "aim", None)?;
+                        d.put(Some(&berry), "cone", (!on).then_some("60"))
+                    });
+                }
+                if kind.cone {
+                    self.explained(f, "How many degrees wide the beam is", |e, f| {
+                        e.one_number(f, Some(part), "Width", "cone", first("cone"), 5.0, [1.0, 360.0]);
+                    });
+                    self.explained(f, "Where it shines to: 0 is right, 90 is up, -90 is down. It also turns with the berry", |e, f| {
+                        e.one_number(f, Some(part), "Aim", "aim", first("aim"), 15.0, [-360.0, 360.0]);
+                    });
+                }
             }
         }
     }

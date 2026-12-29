@@ -52,7 +52,7 @@ fn host() -> [HostFunction; 19] {
         ("remove_all", host_remove_all as *const () as usize, &[I32], None),
         ("make", host_make as *const () as usize, &[I32], Some(I32)),
         ("map", host_map as *const () as usize, &[I32, F32, F32], None),
-        ("tie", host_tie as *const () as usize, &[I32, I64, I64, F32, F32, F32, F32], None),
+        ("tie", host_tie as *const () as usize, &[I32, I64, I64, F32, F32, F32, F32, F32, F32, F32, F32, F32], None),
         ("ray", host_ray as *const () as usize, &[I32, I64, F32, F32, F32, F32], Some(F32)),
         ("value", host_value as *const () as usize, &[F32], None),
         ("show", host_show as *const () as usize, &[I32], None),

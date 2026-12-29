@@ -18,7 +18,7 @@ mod turning;
 use crate::berries::{ANGLE, Berries, KindId, X, Y};
 use glam::{Vec2, Vec4, Vec4Swizzles};
 pub use ties::Tie;
-pub(crate) use ties::{Knot, Ties};
+pub(crate) use ties::{Knot, Ties, YOUNG};
 use strips::Strips;
 use turning::{Turn, Turning, is_tilted};
 
@@ -86,6 +86,8 @@ pub struct Body {
     /// For things that move freely and can tip over: the column with their spin, in degrees per
     /// second. Walls always stand like their angle says.
     pub turns: Option<usize>,
+    /// For things that turn: the columns with the speed and the power of its motor. It works on its hinges.
+    pub motor: Option<[usize; 2]>,
     /// True if the game itself sets how fast it goes to the side. It then follows slopes.
     pub walks: bool,
     /// It goes through these kinds.
@@ -99,7 +101,7 @@ pub struct Body {
 impl Body {
     pub fn new(kind: KindId, shape: Shape, moves: Moves) -> Self {
         let (parts, ignores) = (Vec::new(), Vec::new());
-        Self { kind, shape, parts, moves, turns: None, walks: false, ignores, bounce: 0.0, friction: 0.5 }
+        Self { kind, shape, parts, moves, turns: None, motor: None, walks: false, ignores, bounce: 0.0, friction: 0.5 }
     }
 
     /// True if it moves freely but is not simply upright.
@@ -953,6 +955,9 @@ impl Physics {
                 turning.new_speeds(things, h);
             }
         }
+        if tied {
+            ties.tear(steps, h);
+        }
     }
 
     /// Moves everything on by `dt` seconds. `pull` is how fast falling things become faster.
@@ -1024,7 +1029,7 @@ mod tests {
                 look: Look::new(Vec2::ONE),
                 reach: 0.0,
                 half: None,
-                fields: vec![0.0; 4],
+                fields: vec![0.0; 6],
                 visible: true,
                 fixed: false,
             });

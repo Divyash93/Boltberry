@@ -43,6 +43,7 @@ mod pack;
 mod play;
 mod rewind;
 mod shine;
+mod swim;
 mod tiled;
 mod show;
 mod touch;

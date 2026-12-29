@@ -358,8 +358,8 @@ impl Drawer {
             self.painter.get_or_insert_with(|| Painter::new(kit)).send(kit, &mut eye.effects);
         }
         let dark = eye.lights.needed();
-        // Without a lamp, a relief can not be seen.
-        let lit = eye.lights.shining.iter().any(|l| !l.is_empty());
+        // Without a lamp or the sun, a relief can not be seen.
+        let lit = eye.lights.sun.is_some() || eye.lights.shining.iter().any(|l| !l.is_empty());
         let relief = lit && eye.shaded.iter().any(|s| s.relief.is_some() && seen(s.kind));
         let water = eye.shaded.iter().any(|s| s.water.is_some() && seen(s.kind));
         if !eye.trails.parts.is_empty() {

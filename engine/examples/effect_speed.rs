@@ -110,7 +110,7 @@ impl Game for Speed {
                 e.lights.everywhere = [0.05; 3];
                 let one = |i: i32| {
                     let at = Vec2::new((i as f32 + self.clock).sin() * 600.0, (i as f32 * 1.7 + self.clock).cos() * 330.0);
-                    Light { at, reach: 150.0, color: [1.0, 0.7, 0.4] }
+                    Light { at, reach: 150.0, color: [1.0, 0.7, 0.4], beam: Light::AROUND }
                 };
                 e.lights.shining[0] = (0..50).map(one).collect();
             }

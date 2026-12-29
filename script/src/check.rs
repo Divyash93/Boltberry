@@ -116,7 +116,7 @@ pub enum Do {
     RemoveOther,
     RemoveAll(usize),
     /// Place in [`Checked::ties`], length, strength and place. What is not given is no number.
-    Tie(usize, [Num; 4]),
+    Tie(usize, [Num; crate::TIE_NUMBERS]),
     Show(usize, Vec<Num>),
     /// The text of a text berry.
     Write(usize, Vec<Num>),
@@ -1037,7 +1037,7 @@ impl Scope<'_> {
         }
         self.all.sticks.extend(parents.into_iter().map(|p| (who, p)));
         self.all.ties.push(Tie { me: self.kind, other: self.other, new, to: Some(to), how: knot.how });
-        Ok(Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; 4]))
+        Ok(Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; crate::TIE_NUMBERS]))
     }
 
     /// `tie to other rope 80`
@@ -1072,8 +1072,10 @@ impl Scope<'_> {
         self.all.ties.push(Tie { me: self.kind, other: self.other, new, to: Some(to), how: knot.how });
         let place = self.all.ties.len() - 1;
         let [x, y] = knot.at.as_ref().map_or([None, None], |[x, y]| [Some(x), Some(y)]);
-        let mut numbers = [const { Num::Const(f32::NAN) }; 4];
-        for (number, given) in numbers.iter_mut().zip([knot.long.as_ref(), knot.strength.as_ref(), x, y]) {
+        let mut numbers = [const { Num::Const(f32::NAN) }; crate::TIE_NUMBERS];
+        let [r, g, b] = knot.color.as_ref().map_or([None; 3], |[r, g, b]| [Some(r), Some(g), Some(b)]);
+        let all = [knot.long.as_ref(), knot.strength.as_ref(), x, y, knot.breaks.as_ref(), knot.thick.as_ref(), r, g, b];
+        for (number, given) in numbers.iter_mut().zip(all) {
             if let Some(given) = given {
                 *number = self.num(at, given)?;
             }
@@ -1298,7 +1300,7 @@ impl Scope<'_> {
                 }
                 let (me, new) = (if *other { None } else { self.kind }, None);
                 self.all.ties.push(Tie { me, other: self.other, new, to: None, how });
-                Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; 4])
+                Do::Tie(self.all.ties.len() - 1, [const { Num::Const(0.0) }; crate::TIE_NUMBERS])
             }
             What::Remove(who) => match who.as_str() {
                 "me" if self.kind.is_some() => Do::RemoveMe,
@@ -1890,6 +1892,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         }
         let (mut reach, mut picture, mut file, mut frames, mut moving) = (None, None, None, None, None);
         // A setting that needs a body, and whether it must be one that moves.
+        let mut power: Option<(At, f32)> = None;
         let mut bodily: Option<(At, &String, bool)> = None;
         let mut pivot = None;
         let mut autoplay = None;
@@ -2104,13 +2107,35 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 ("clear", _) => return fail(*at, "Write only: clear"),
                 ("chase", Setting::Words(w)) if w.len() == 1 => chases.push((all.kinds.len(), *at, w[0].clone())),
                 ("chase", _) => return fail(*at, "Write which berry it runs after, like: chase Player. How fast: speed = 90"),
+                ("swims", Setting::Words(w)) if w.is_empty() => {
+                    kind.swims = Some(2.0);
+                    bodily = Some((*at, name, true));
+                }
+                ("swims", _) => {
+                    let [swims] = numbers(*at, name, setting, "swims. Or how strongly the water lifts it: swims 2")?;
+                    kind.swims = Some(swims.max(0.0));
+                    bodily = Some((*at, name, true));
+                }
+                ("motor", Setting::Words(w)) if w.is_empty() => {
+                    kind.motor = Some(360.0);
+                    bodily = Some((*at, name, true));
+                }
+                ("motor", _) => {
+                    let [motor] = numbers(*at, name, setting, "motor 360. That is how many degrees it turns each second")?;
+                    kind.motor = Some(motor);
+                    bodily = Some((*at, name, true));
+                }
+                ("power", _) => {
+                    let [value] = numbers(*at, name, setting, "power 2")?;
+                    power = Some((*at, value.max(0.0)));
+                }
                 _ if effects::check_berry(&mut kind, &mut eye, *at, name, setting)? => {}
                 ("reach", _) => reach = Some(numbers::<1>(*at, name, setting, "reach 16")?[0]),
                 _ => {
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
-                        "light", "bright", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
+                        "swims", "motor", "power", "light", "bright", "cone", "aim", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -2194,6 +2219,12 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 return fail(part.at, "The size of a text is one number, like: size 32");
             }
         }
+        if kind.motor.is_some() && !kind.turns {
+            return fail(part.at, "A motor needs something that can turn. Write two more lines: physics, and: turns");
+        }
+        if let Some((at, _)) = power && kind.motor.is_none() {
+            return fail(at, "\"power\" needs one more line: motor 360");
+        }
         if let Some((at, name, moves)) = bodily {
             if kind.body == Body::None {
                 return fail(at, format!("\"{name}\" needs one more line: physics{}", if moves { "" } else { ", or: solid" }));
@@ -2223,7 +2254,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             }
         }
         let bones = matches!(kind.picture, Picture::Bones(_));
-        let own: [(bool, &[(&str, f32)]); 8] = [
+        let own: [(bool, &[(&str, f32)]); 10] = [
             (kind.press.is_some(), &[("held", 0.0)]),
             // A finger must find all of a text.
             (kind.press.is_some() && kind.text.is_some(), &[("text wide", 0.0)]),
@@ -2233,6 +2264,8 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             (!kind.states.is_empty(), &[("state", 0.0), ("lasted", 0.0), ("state before", 0.0)]),
             (kind.machine, &[(crate::states::INSIDE, -1.0)]),
             (kind.choice, &[("chosen", 0.0)]),
+            (kind.swims.is_some(), &[("swims", kind.swims.unwrap_or_default()), ("wet", 0.0)]),
+            (kind.motor.is_some(), &[("motor", kind.motor.unwrap_or_default()), ("power", power.map_or(1.0, |p| p.1))]),
         ];
         for (_, columns) in own.into_iter().filter(|o| o.0) {
             kind.columns.extend(columns.iter().map(|(name, value)| (name.to_string(), *value)));
@@ -2279,6 +2312,9 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         }
         if kind.light.is_some() && !eye.iter().any(|e| e.0 == "bright") {
             eye.push(("bright", 1.0));
+        }
+        if kind.cone && !eye.iter().any(|e| e.0 == "aim") {
+            eye.push(("aim", 0.0));
         }
         let more_eye: [(bool, &[(&'static str, f32)]); 2] = [(kind.water.is_some(), &effects::WATER), (kind.trail.is_some(), &[("thick", 0.0)])];
         for value in more_eye.into_iter().filter(|m| m.0).flat_map(|m| m.1) {

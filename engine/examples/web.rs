@@ -214,7 +214,7 @@ impl Game for Web {
         engine.eye.ripples.clone_from(&self.ripples);
         if self.page == 1 {
             let lights = &mut engine.eye.lights;
-            lights.shining = [vec![Light { at, reach: 350.0, color: [1.4, 1.2, 0.9] }, Light { at: Vec2::new(-250.0, 150.0), reach: 250.0, color: [0.3, 0.5, 1.5] }], vec![]];
+            lights.shining = [vec![Light { at, reach: 350.0, color: [1.4, 1.2, 0.9], beam: Light::AROUND }, Light { at: Vec2::new(-250.0, 150.0), reach: 250.0, color: [0.3, 0.5, 1.5], beam: Light::AROUND }], vec![]];
             lights.blocks.clear();
             for x in [(-150.0, 0.0), (150.0, 40.0)] {
                 lights.blocks.add([(-30.0, -30.0), (30.0, -30.0), (30.0, 30.0), (-30.0, 30.0)].map(|(a, b)| Vec2::new(x.0 + a, x.1 + b)), 1.0);

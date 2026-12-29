@@ -5,7 +5,7 @@
 
 use crate::gpu::{Blend, TextureId};
 use crate::form::{Form, Pose, turn_of};
-use crate::physics::{Body, Knot, Physics, Shape, Tie};
+use crate::physics::{Body, Knot, Physics, Shape, Tie, YOUNG};
 use crate::sprites::Look;
 use crate::stretch::{Stretch, Stretches};
 use crate::touch::Grid;
@@ -503,7 +503,21 @@ impl Berries {
         }
         let long = long.unwrap_or(from.distance(to)).max(0.0);
         let at = (how == Tie::Hinge).then(|| at.unwrap_or((from + to) * 0.5));
-        self.physics.ties.knots.push(Knot { ends: [a, b], how, long, at, arms: [Vec2::ZERO; 2], was: [None; 2] });
+        self.physics.ties.knots.push(Knot { ends: [a, b], how, long, at, arms: [Vec2::ZERO; 2], was: [None; 2], breaks: f32::INFINITY, strain: 0.0, young: YOUNG, look: None });
+    }
+
+    /// For a knot that [`Berries::tie`] made: with which force it breaks, and its colour and thickness if it can be
+    /// seen. A force of 900 holds a berry with a weight of 1.
+    pub fn dress_tie(&mut self, a: Berry, b: Berry, how: Tie, breaks: f32, look: Option<([u8; 4], f32)>) {
+        let kind = |k: &Knot| std::mem::discriminant(&k.how) == std::mem::discriminant(&how);
+        if let Some(knot) = self.physics.ties.knots.iter_mut().find(|k| kind(k) && (k.ends == [a, b] || k.ends == [b, a])) {
+            (knot.breaks, knot.look) = (breaks, look);
+        }
+    }
+
+    /// Everything that is tied and can be seen: who, how, how long it is, its colour and its thickness.
+    pub fn seen_ties(&self) -> impl Iterator<Item = ([Berry; 2], Tie, f32, [u8; 4], f32)> {
+        self.physics.ties.knots.iter().filter_map(|k| k.look.map(|(color, thick)| (k.ends, k.how, k.long, color, thick)))
     }
 
     /// Takes away everything that this berry is tied with.

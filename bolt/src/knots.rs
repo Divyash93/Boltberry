@@ -104,7 +104,7 @@ impl Knots {
                 continue;
             }
             let given = |n: f32| n.is_finite().then_some(n);
-            let [long, strength, x, y] = wish.numbers.map(given);
+            let [long, strength, x, y, breaks, thick, r, g, b] = wish.numbers.map(given);
             let how = match tie.how {
                 Tying::Rope => Tie::Rope,
                 Tying::Rod => Tie::Rod,
@@ -116,6 +116,11 @@ impl Knots {
                 at = wheel(berries, program, kinds, who);
             }
             berries.tie(who, to, how, long, at);
+            // What holds a berry with a weight of 1 here. Without gravity it is the usual one.
+            let one = if program.game.gravity == 0.0 { 900.0 } else { program.game.gravity.abs() };
+            let color = r.zip(g).zip(b).map(|((r, g), b)| [r as u8, g as u8, b as u8, 255]);
+            let look = color.map(|c| (c, thick.unwrap_or(4.0).clamp(0.0, 1000.0)));
+            berries.dress_tie(who, to, how, breaks.map_or(f32::INFINITY, |n| n.max(0.0) * one), look);
         }
         if let Some(last) = (0..self.made.len()).rev().find(|i| !children.contains(i)).map(|i| self.made[i]) {
             self.made.clear();

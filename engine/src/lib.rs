@@ -56,7 +56,7 @@ pub use gamepad::{Gamepad, Pad};
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::{Blend, Filter, GpuInfo, TextureId};
 pub use letters::{Align, Font, FontFile, Letters, View, Writing};
-pub use lights::{Light, Lights};
+pub use lights::{Light, Lights, Sun};
 pub use mesh::{Mesh, MeshPart, MeshVertex, Mix};
 pub use moment::Moment;
 pub use music::Song;

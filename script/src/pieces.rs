@@ -163,7 +163,7 @@ fn leave_out(part: &Part, given: &mut Given) {
     let says = |name: &str| part.settings.iter().find(|s| s.1 == name).map(|s| &s.2);
     let mut gone: Vec<&str> = Vec::new();
     if says("solid").or(says("platform")).is_some() {
-        gone.extend(["weight", "gravity"]);
+        gone.extend(["weight", "gravity", "swims", "motor", "power"]);
     }
     if says("platform").is_some() {
         gone.extend(["reach", "capsule"]);

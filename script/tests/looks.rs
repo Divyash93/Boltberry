@@ -43,3 +43,49 @@ fn what_does_not_fit_is_said() {
         assert!(e.message.contains(words), "{script}-> {}", e.message);
     }
 }
+
+#[test]
+fn lamps_and_the_sun_have_a_direction() {
+    let p = read("game\n  sun\n  sun.length 200\n  start\n    sun.angle += 5\nberry Torch\n  light 300\n  cone 50\n  aim -90\n  every frame\n    aim += 90 * dt\n    cone = 20\nberry Lamp\n  light 90\nberry Spot\n  light 90\n  cone 400\n");
+    let first = |kind: usize, name: &str| p.kinds[kind].columns.iter().find(|c| c.0 == name).map(|c| c.1);
+    assert_eq!((p.kinds[0].cone, first(0, "cone"), first(0, "aim")), (true, Some(50.0), Some(-90.0)));
+    assert_eq!((p.kinds[1].cone, first(1, "cone"), first(1, "aim")), (false, None, None));
+    assert_eq!((first(2, "cone"), first(2, "aim")), (Some(360.0), Some(0.0)));
+    let shared = |name: &str| p.shared.iter().find(|s| s.0 == name).map(|s| s.1);
+    assert_eq!([shared("effect sun"), shared("effect sun.length"), shared("effect sun.angle")], [Some(0.5), Some(200.0), Some(120.0)]);
+}
+
+#[test]
+fn swimmers_motors_and_ropes_are_understood() {
+    let p = read(
+        "game\n  start\n    make Boat\n    make Wheel\nberry Boat\n  physics\n  swims\n  start\n    tie to Hook rope 80 color 160 120 80 thick 5 breaks 4\n  every frame\n    if wet > 0.5\n      vy += 3\nberry Hook\nberry Wheel\n  physics\n  turns\n  motor\n  power 3\n  start\n    tie to Boat hinge at x, y breaks 9\n    tie to Hook spring color 1 2 3 strength 2\n  every frame\n    motor = -90\nberry Stone\n  physics\n  swims 0.5\n",
+    );
+    let first = |kind: usize, name: &str| p.kinds[kind].columns.iter().find(|c| c.0 == name).map(|c| c.1);
+    assert_eq!((first(0, "swims"), first(0, "wet"), first(1, "wet"), first(3, "swims")), (Some(2.0), Some(0.0), None, Some(0.5)));
+    assert_eq!((first(2, "motor"), first(2, "power")), (Some(360.0), Some(3.0)));
+    // Who has such words for values of their own keeps them.
+    let own = read("game\n  sun = 5\n  start\n    sun += 1\nberry A\n  power = 7\n  aim = 1\n  wet = 2\n  motor = 3\n  cone = 4\n  swims = 6\n  every frame\n    power += aim + wet + motor + cone + swims + sun\n");
+    assert!(own.kinds[0].motor.is_none() && own.kinds[0].swims.is_none() && !own.kinds[0].cone);
+    assert!(own.shared.iter().any(|s| s.0 == "sun" && s.1 == 5.0) && !own.shared.iter().any(|s| s.0 == "effect sun"));
+}
+
+#[test]
+fn what_is_missing_for_them_is_said() {
+    let tie = |rest: &str| format!("berry A\n  physics\n  start\n    tie to B {rest}\nberry B\n");
+    for (script, words) in [
+        ("berry A\n  cone 40\n".into(), "light 200"),
+        ("berry A\n  light 90\n  aim 40\n".into(), "cone 60"),
+        ("berry A\n  swims\n".into(), "physics"),
+        ("berry A\n  solid\n  swims\n".into(), "only for berries with physics"),
+        ("berry A\n  physics\n  motor 90\n".into(), "turns"),
+        ("berry A\n  physics\n  turns\n  power 2\n".into(), "motor 360"),
+        ("game\n  sun 4\n".into(), "from 0 to 1"),
+        (tie("rope 80 thick 4"), "color 160 120 80"),
+        (tie("hinge color 1 2 3"), "no colour"),
+        (tie("rope 80 strength 4"), "Only a spring"),
+        (tie("rope 80 red"), "breaks 5"),
+    ] {
+        let e = Program::new(&[&script]).err().unwrap_or_else(|| panic!("no mistake in\n{script}"));
+        assert!(e.message.contains(words), "{script}-> {}", e.message);
+    }
+}

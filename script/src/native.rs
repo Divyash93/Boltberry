@@ -101,7 +101,7 @@ pub fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
         remove_all: import("remove_all", &[I32], None)?,
         make: import("make", &[I32], Some(I64))?,
         map: import("map", &[I32, F32, F32], None)?,
-        tie: import("tie", &[I32, I64, I64, F32, F32, F32, F32], None)?,
+        tie: import("tie", &[I32, I64, I64, F32, F32, F32, F32, F32, F32, F32, F32, F32], None)?,
         ray: import("ray", &[I32, I64, F32, F32, F32, F32], Some(F32))?,
         value: import("value", &[F32], None)?,
         show: import("show", &[I32], None)?,

@@ -177,9 +177,12 @@ pub struct Wish {
     pub other_row: usize,
     /// How many berries are in [`Host::made`] so far.
     pub made: usize,
-    /// Length, strength, x and y. NaN if the script does not say it.
-    pub numbers: [f32; 4],
+    /// Length, strength, x and y, when it breaks, how thick it is, and its colour. NaN if the script does not say it.
+    pub numbers: [f32; TIE_NUMBERS],
 }
+
+/// So many numbers belong to every `tie`.
+pub(crate) const TIE_NUMBERS: usize = 9;
 
 /// A function that finds out how far a line goes: it gets `world`, the place in [`Program::rays`],
 /// the row of this berry, and both ends.
@@ -323,11 +326,14 @@ pub(crate) unsafe extern "C" fn host_map(ctx: *mut Ctx, map: u32, x: f32, y: f32
     }
 }
 
-pub(crate) unsafe extern "C" fn host_tie(ctx: *mut Ctx, tie: u32, row: u64, other: u64, long: f32, strength: f32, x: f32, y: f32) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe extern "C" fn host_tie(
+    ctx: *mut Ctx, tie: u32, row: u64, other: u64, long: f32, strength: f32, x: f32, y: f32, breaks: f32, thick: f32, r: f32, g: f32, b: f32,
+) {
     let host = unsafe { &mut (*ctx).host };
     if host.ties.len() < MOST_MADE {
         let (row, other_row, made) = (row as usize, other as usize, host.made.len());
-        host.ties.push(Wish { tie: tie as usize, row, other_row, made, numbers: [long, strength, x, y] });
+        host.ties.push(Wish { tie: tie as usize, row, other_row, made, numbers: [long, strength, x, y, breaks, thick, r, g, b] });
     }
 }
 

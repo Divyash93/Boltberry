@@ -44,6 +44,16 @@ const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        name: "Sun",
+        sign: Sign::Light,
+        main: Some("sun"),
+        items: &[
+            Number("sun", "Shadows", "Berries with \"Shadow\" throw one, all in the same direction. 1 is black. You see it when you play"),
+            Number("sun.angle", "Sun stands at", "In degrees: 0 is right, 90 is above, 180 is left. A script can let it wander"),
+            Number("sun.length", "Length", "How long the shadows are. Short at noon, long in the evening"),
+        ],
+    },
+    Group {
         name: "Bloom",
         sign: Sign::Sparks,
         main: Some("bloom"),

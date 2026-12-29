@@ -1,7 +1,7 @@
 //! Shadows, water and trails: what the engine needs to know about the berries that have them.
 
 use crate::world::World;
-use boltberry::{ANGLE, Berries, Blocks, Engine, Relief, Ripple, TextureId, Trail, Vec2, View, X, Y};
+use boltberry::{ANGLE, Berries, Berry, Blocks, Engine, Relief, Ripple, TextureId, Tie, Trail, Vec2, View, X, Y};
 use boltberry_script::{KindInfo, Picture, Program};
 use std::f32::consts::TAU;
 
@@ -116,7 +116,41 @@ pub fn trails(engine: &mut Engine, world: &World, dt: f32) {
             trails.follow(name, at, Trail { seconds: seconds[row], width, color: color.unwrap_or(look.color), layer: kind.layer });
         }
     }
+    let falls = world.program().game.gravity;
+    for ([a, b], how, long, color, thick) in engine.berries.seen_ties() {
+        let end = |berry: Berry| {
+            let (table, row) = (engine.berries.table(berry.kind()), engine.berries.row(berry)?);
+            Some(Vec2::new(table.column(X)[row], table.column(Y)[row]))
+        };
+        let (Some(from), Some(to)) = (end(a), end(b)) else { continue };
+        let Some(kind) = world.kinds().iter().position(|k| *k == a.kind()) else { continue };
+        trails.rope(a.kind(), rope(from, to, how, long, falls), thick, color, world.program().kinds[kind].layer);
+    }
     trails.finish();
+}
+
+/// The points of a rope, a rod or a spring that can be seen.
+fn rope(from: Vec2, to: Vec2, how: Tie, long: f32, falls: f32) -> Vec<Vec2> {
+    let far = from.distance(to);
+    match how {
+        // It is longer than it has to be, so it hangs down. A bit like the real curve, which is hard to work out.
+        Tie::Rope if far < long * 0.999 && falls != 0.0 => {
+            let deep = 0.435 * (long * long - far * far).sqrt() * falls.signum();
+            (0..=16).map(|i| i as f32 / 16.0).map(|t| from.lerp(to, t) - Vec2::new(0.0, deep * 4.0 * t * (1.0 - t))).collect()
+        }
+        Tie::Spring(_) if far > 1.0 => {
+            // Round turns, and a straight piece at both ends.
+            let turns = (long / 12.0).clamp(3.0, 24.0) as usize;
+            let steps = turns * 8;
+            let out = (to - from).perp() / far * (long * 0.08).clamp(3.0, 9.0);
+            let one = |i: usize| {
+                let side = (i as f32 * std::f32::consts::FRAC_PI_4).sin();
+                from.lerp(to, 0.1 + 0.8 * i as f32 / steps as f32) + out * side
+            };
+            std::iter::once(from).chain((0..=steps).map(one)).chain([to]).collect()
+        }
+        _ => vec![from, to],
+    }
 }
 
 /// Rings where something with physics falls into the water or comes out of it.
@@ -222,6 +256,22 @@ mod tests {
             ripples(&berries, &world, &mut rings, dt);
         }
         assert!(rings.is_empty());
+    }
+
+    #[test]
+    fn ropes_hang_and_springs_have_turns() {
+        let (a, b) = (Vec2::ZERO, Vec2::new(80.0, 0.0));
+        let length = |points: &[Vec2]| points.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
+        for long in [81.0, 100.0, 200.0] {
+            let hangs = rope(a, b, Tie::Rope, long, 900.0);
+            assert!((length(&hangs) / long - 1.0).abs() < 0.12, "{long}: {}", length(&hangs));
+            assert!(hangs[8].y < -5.0 && hangs[0] == a && hangs[16] == b);
+        }
+        // Tight, or seen from above.
+        assert_eq!([rope(a, b, Tie::Rope, 80.0, 900.0), rope(a, b, Tie::Rope, 200.0, 0.0), rope(a, b, Tie::Rod, 80.0, 900.0)], [const { () }; 3].map(|_| vec![a, b]));
+        let spring = rope(a, b, Tie::Spring(1.0), 80.0, 900.0);
+        assert!(spring.len() > 8 && spring[0] == a && *spring.last().unwrap() == b);
+        assert_eq!(rope(a, a, Tie::Spring(1.0), 80.0, 900.0), [a, a]);
     }
 
     #[test]

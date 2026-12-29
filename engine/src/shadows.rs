@@ -5,6 +5,7 @@
 //! has to look up one direction for a pixel. The light ends behind a shape and not in front of
 //! it, so a wall is bright on the side of the lamp and everything behind it is dark.
 
+use crate::lights::Sun;
 use glam::Vec2;
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
@@ -18,6 +19,15 @@ pub(crate) type Way = [f32; 4];
 /// The middle of every direction.
 static WAYS: LazyLock<Vec<Vec2>> = LazyLock::new(|| (0..AROUND).map(|i| Vec2::from_angle((i as f32 + 0.5) * TAU / AROUND as f32)).collect());
 const FREE: Way = [2.0, 2.0, 0.0, 0.0];
+
+/// One edge of a shape on the side away from the sun. Its shadow begins there.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Side {
+    pub ends: [Vec2; 2],
+    pub way: Vec2,
+    pub strong: f32,
+}
 
 struct Block {
     first: usize,
@@ -64,6 +74,28 @@ impl Blocks {
         let middle = new.iter().sum::<Vec2>() / new.len() as f32;
         let radius = new.iter().map(|c| c.distance(middle)).fold(0.0, f32::max);
         self.all.push(Block { first, end: self.corners.len(), middle, radius, strong: strong.min(1.0) });
+    }
+
+    /// The edges that throw the shadows of the sun, of all shapes whose shadow can be seen.
+    pub(crate) fn sides(&self, sun: &Sun, sides: &mut Vec<Side>) {
+        sides.clear();
+        let (long, (eye, far)) = (sun.way.length(), sun.seen);
+        if !(long > 0.0 && long.is_finite() && sun.strong > 0.0) {
+            return;
+        }
+        for b in &self.all {
+            // The part of the shadow that is nearest to the middle of the screen.
+            let along = ((eye - b.middle).dot(sun.way) / (long * long)).clamp(0.0, 1.0);
+            if (b.middle + sun.way * along).distance(eye) > far + b.radius {
+                continue;
+            }
+            let corners = &self.corners[b.first..b.end];
+            for (a, c) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                if (*c - *a).perp_dot(sun.way) < 0.0 {
+                    sides.push(Side { ends: [*a, *c], way: sun.way, strong: b.strong * sun.strong.min(1.0) });
+                }
+            }
+        }
     }
 
     /// Fills one line for a lamp. False if nothing is in its way.
@@ -145,6 +177,24 @@ mod tests {
         left.add(square(-50.0, 0.0, 10.0).into_iter().rev(), 1.0);
         assert!(left.look_around(Vec2::ZERO, 100.0, &mut ways));
         assert!([179.9, 180.1, 170.0, 190.0].iter().all(|d| (0.55..0.66).contains(&towards(&ways, *d)[0])));
+    }
+
+    #[test]
+    fn the_sun_throws_shadows_from_the_far_side() {
+        let mut all = Blocks::default();
+        all.add(square(0.0, 0.0, 10.0), 0.5);
+        all.add(square(5000.0, 0.0, 10.0), 1.0);
+        let (mut sides, seen) = (Vec::new(), (Vec2::ZERO, 500.0));
+        all.sides(&Sun { way: Vec2::new(0.0, -80.0), strong: 0.8, seen }, &mut sides);
+        assert_eq!(sides.len(), 1, "only its lower edge, and nothing far away");
+        assert!(sides[0].ends.iter().all(|e| e.y == -10.0) && sides[0].strong == 0.4);
+        all.sides(&Sun { way: Vec2::new(60.0, -80.0), strong: 0.8, seen }, &mut sides);
+        assert_eq!(sides.len(), 2);
+        // It is not seen, but its long shadow is.
+        all.sides(&Sun { way: Vec2::new(-4800.0, 0.0), strong: 0.8, seen }, &mut sides);
+        assert_eq!(sides.len(), 2);
+        all.sides(&Sun { way: Vec2::ZERO, strong: 0.8, seen }, &mut sides);
+        assert!(sides.is_empty());
     }
 
     #[test]

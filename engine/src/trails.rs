@@ -46,10 +46,20 @@ struct Corner {
     color: [u8; 4],
 }
 
+/// A line that is there only in this frame, like a rope.
+struct Rope {
+    kind: KindId,
+    points: Vec<Vec2>,
+    width: f32,
+    color: [u8; 4],
+    layer: f32,
+}
+
 /// All trails of a game. In every frame: `step`, then `follow` for every berry that has one, then `finish`.
 #[derive(Default)]
 pub struct Trails {
     lines: BTreeMap<(u32, u32, u32), Line>,
+    ropes: Vec<Rope>,
     corners: Vec<Corner>,
     pub(crate) parts: Vec<(KindId, Range<u32>)>,
 }
@@ -82,6 +92,13 @@ impl Trails {
         }
     }
 
+    /// Draws a line through these points behind the berries of this kind. Say it again in every frame.
+    pub fn rope(&mut self, kind: KindId, points: Vec<Vec2>, width: f32, color: [u8; 4], layer: f32) {
+        if width > 0.0 && width.is_finite() && points.iter().all(|p| p.is_finite()) {
+            self.ropes.push(Rope { kind, points, width, color, layer });
+        }
+    }
+
     /// Makes the ribbons. Trails of berries that are gone fade away.
     pub fn finish(&mut self) {
         self.corners.clear();
@@ -92,29 +109,41 @@ impl Trails {
             }
             line.there || line.points.len() > 1
         });
-        for line in self.lines.values() {
-            let begin = self.corners.len() as u32;
-            add(&mut self.corners, line);
-            let end = self.corners.len() as u32;
-            match self.parts.last_mut() {
-                Some(last) if last.0 == line.kind => last.1.end = end,
-                _ if end > begin => self.parts.push((line.kind, begin..end)),
+        let (corners, parts) = (&mut self.corners, &mut self.parts);
+        let mut part = |kind: KindId, draw: &dyn Fn(&mut Vec<Corner>)| {
+            let begin = corners.len() as u32;
+            draw(corners);
+            let end = corners.len() as u32;
+            match parts.last_mut() {
+                Some(last) if last.0 == kind => last.1.end = end,
+                _ if end > begin => parts.push((kind, begin..end)),
                 _ => {}
             }
+        };
+        for line in self.lines.values() {
+            part(line.kind, &|corners| add(corners, line));
+        }
+        for rope in self.ropes.drain(..) {
+            let look = Trail { seconds: 1.0, width: rope.width, color: rope.color, layer: rope.layer };
+            part(rope.kind, &|corners| ribbon(corners, look, rope.points.len(), |i| (rope.points[i], 0.0)));
         }
     }
 }
 
 fn add(corners: &mut Vec<Corner>, line: &Line) {
-    let Trail { seconds, width, color, layer } = line.look;
     let head = line.there.then_some((line.head, 0.0));
     // The newest point can be where the berry is. Two at one place have no direction.
     let count = line.points.len() - (head.is_some() && line.points.back().is_some_and(|p| p.0.distance(line.head) < 0.01)) as usize;
     let count = count + head.is_some() as usize;
+    ribbon(corners, line.look, count, |i| if i + 1 == count && let Some(head) = head { head } else { line.points[i] });
+}
+
+/// A line through points that have an age. The older, the thinner.
+fn ribbon(corners: &mut Vec<Corner>, look: Trail, count: usize, point: impl Fn(usize) -> (Vec2, f32)) {
+    let Trail { seconds, width, color, layer } = look;
     if count < 2 {
         return;
     }
-    let point = |i: usize| if i + 1 == count && let Some(head) = head { head } else { line.points[i] };
     for i in 0..count {
         let (at, age) = point(i);
         let way = (point((i + 1).min(count - 1)).0 - point(i.saturating_sub(1)).0).normalize_or_zero();

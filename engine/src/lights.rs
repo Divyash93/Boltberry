@@ -5,7 +5,7 @@
 //! see that the picture is small, and 16 times fewer pixels have to be worked out.
 
 use crate::eye::Kit;
-use crate::shadows::{AROUND, Blocks, Way};
+use crate::shadows::{AROUND, Blocks, Side, Way};
 use glam::Vec2;
 
 /// How many times smaller than the window the picture with the lights is.
@@ -19,6 +19,24 @@ pub struct Light {
     pub reach: f32,
     /// Amounts of light. More than 1 makes things brighter than they are.
     pub color: [f32; 3],
+    /// Where its beam goes, and half of how wide it is, both in radians. [`Light::AROUND`] is a
+    /// lamp that shines in all directions.
+    pub beam: [f32; 2],
+}
+
+impl Light {
+    pub const AROUND: [f32; 2] = [0.0, 4.0];
+}
+
+/// The sun: everything that stops light throws a shadow in the same direction.
+#[derive(Clone, Copy, Debug)]
+pub struct Sun {
+    /// From the beginning of a shadow to its end.
+    pub way: Vec2,
+    /// How much of the daylight is missing there, from 0 to 1.
+    pub strong: f32,
+    /// What can be seen: the middle, and how far it is to the farthest corner.
+    pub seen: (Vec2, f32),
 }
 
 /// All lights of this frame. Fill them again in every frame.
@@ -27,7 +45,9 @@ pub struct Lights {
     pub shining: [Vec<Light>; 2],
     /// The light where no lamp is. All 1 is normal daylight.
     pub everywhere: [f32; 3],
-    /// What makes shadows for the lamps in the world.
+    /// None throws no shadows.
+    pub sun: Option<Sun>,
+    /// What makes shadows for the lamps in the world, and for the sun.
     pub blocks: Blocks,
 }
 
@@ -45,13 +65,13 @@ struct Lamp {
 
 impl Default for Lights {
     fn default() -> Self {
-        Self { shining: Default::default(), everywhere: [1.0; 3], blocks: Blocks::default() }
+        Self { shining: Default::default(), everywhere: [1.0; 3], sun: None, blocks: Blocks::default() }
     }
 }
 
 impl Lights {
     pub(crate) fn needed(&self) -> bool {
-        self.everywhere != [1.0; 3] || self.shining.iter().any(|l| !l.is_empty())
+        self.everywhere != [1.0; 3] || self.sun.is_some() || self.shining.iter().any(|l| !l.is_empty())
     }
 }
 
@@ -68,6 +88,71 @@ pub(crate) struct Lamps {
     ways_layout: wgpu::BindGroupLayout,
     list: Vec<Lamp>,
     lines: Vec<Way>,
+    sun: Option<Shades>,
+}
+
+/// The shadows of the sun. They are painted into a picture of their own first, so where two lie
+/// on each other it does not get darker, and their edges can be made soft.
+struct Shades {
+    throw: wgpu::RenderPipeline,
+    dim: wgpu::RenderPipeline,
+    sides: Vec<Side>,
+    buffer: Option<wgpu::Buffer>,
+    picture: Option<([u32; 2], wgpu::TextureView, wgpu::BindGroup)>,
+}
+
+/// How many times smaller than the window the picture with the shadows of the sun is.
+const SUN_SMALLER: u32 = 2;
+
+impl Shades {
+    fn new(kit: &Kit) -> Self {
+        let shader = kit.device.create_shader_module(wgpu::include_wgsl!("lights.wgsl"));
+        let buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Side>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x3],
+        })];
+        let blend = |src_factor, dst_factor, operation| {
+            let part = wgpu::BlendComponent { src_factor, dst_factor, operation };
+            Some(wgpu::BlendState { color: part, alpha: part })
+        };
+        let most = blend(wgpu::BlendFactor::One, wgpu::BlendFactor::One, wgpu::BlendOperation::Max);
+        let times = blend(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src, wgpu::BlendOperation::Add);
+        Self {
+            throw: kit.pipeline("sun", &shader, ["side", "shaded"], &[Some(kit.camera)], &buffers, wgpu::TextureFormat::R8Unorm, most, false),
+            dim: kit.pipeline("sun", &shader, ["whole", "dim"], &[None, Some(kit.picture)], &[], wgpu::TextureFormat::Rgba16Float, times, false),
+            sides: Vec::new(),
+            buffer: None,
+            picture: None,
+        }
+    }
+
+    fn paint(&mut self, kit: &Kit, encoder: &mut wgpu::CommandEncoder, lights: &Lights, sun: &Sun, camera: &wgpu::BindGroup) {
+        lights.blocks.sides(sun, &mut self.sides);
+        let bytes: &[u8] = bytemuck::cast_slice(&self.sides);
+        if self.buffer.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
+            self.buffer = Some(kit.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sun"),
+                size: (bytes.len() as u64).next_power_of_two().max(4096),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let size = kit.size.map(|s| s.div_ceil(SUN_SMALLER));
+        if self.picture.as_ref().is_none_or(|p| p.0 != size) {
+            let view = kit.canvas(size, wgpu::TextureFormat::R8Unorm);
+            let group = kit.picture_group(&view);
+            self.picture = Some((size, view, group));
+        }
+        let mut pass = kit.pass(encoder, &self.picture.as_ref().unwrap().1, Some(wgpu::Color::TRANSPARENT));
+        if !self.sides.is_empty() {
+            kit.queue.write_buffer(self.buffer.as_ref().unwrap(), 0, bytes);
+            pass.set_pipeline(&self.throw);
+            pass.set_bind_group(0, camera, &[]);
+            pass.set_vertex_buffer(0, self.buffer.as_ref().unwrap().slice(..));
+            pass.draw(0..4, 0..self.sides.len() as u32);
+        }
+    }
 }
 
 fn ways(kit: &Kit, layout: &wgpu::BindGroupLayout, lines: u32) -> (wgpu::Texture, wgpu::BindGroup) {
@@ -97,7 +182,7 @@ impl Lamps {
         let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<Lamp>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32],
         })];
         let blend = |src_factor, dst_factor| {
             let part = wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
@@ -131,6 +216,7 @@ impl Lamps {
             ways_layout,
             list: Vec::new(),
             lines: Vec::new(),
+            sun: None,
         }
     }
 
@@ -178,21 +264,36 @@ impl Lamps {
     /// Paints the small picture. With `relief` also one of where the light comes from.
     pub fn paint(&mut self, kit: &Kit, encoder: &mut wgpu::CommandEncoder, lights: &Lights, cameras: [&wgpu::BindGroup; 2], relief: bool) {
         self.send(kit, lights);
+        if let Some(sun) = &lights.sun {
+            self.sun.get_or_insert_with(|| Shades::new(kit)).paint(kit, encoder, lights, sun, cameras[0]);
+        }
         // Without lamps it is the same everywhere, so one pixel is enough.
-        let size = if self.list.is_empty() { [1; 2] } else { kit.size.map(|s| s.div_ceil(SMALLER)) };
+        let size = if self.list.is_empty() && lights.sun.is_none() { [1; 2] } else { kit.size.map(|s| s.div_ceil(SMALLER)) };
         if self.picture.as_ref().is_none_or(|p| p.0 != size) {
             let view = kit.canvas(size, wgpu::TextureFormat::Rgba16Float);
             let group = kit.picture_group(&view);
             self.picture = Some((size, view, group));
         }
         let [r, g, b] = lights.everywhere.map(|c| c.max(0.0) as f64);
-        let pass = kit.pass(encoder, &self.picture.as_ref().unwrap().1, Some(wgpu::Color { r, g, b, a: 1.0 }));
+        let mut pass = kit.pass(encoder, &self.picture.as_ref().unwrap().1, Some(wgpu::Color { r, g, b, a: 1.0 }));
+        // Before the lamps, because they shine into these shadows.
+        if let Some(shades) = self.sun.as_ref().filter(|s| lights.sun.is_some() && !s.sides.is_empty()) {
+            pass.set_pipeline(&shades.dim);
+            pass.set_bind_group(1, &shades.picture.as_ref().unwrap().2, &[]);
+            pass.draw(0..3, 0..1);
+        }
         self.lamps(pass, &self.shine, lights, cameras);
         if relief {
             if self.aims.as_ref().is_none_or(|p| p.0 != size) {
                 self.aims = Some((size, kit.canvas(size, wgpu::TextureFormat::Rgba16Float)));
             }
-            let pass = kit.pass(encoder, &self.aims.as_ref().unwrap().1, Some(wgpu::Color::TRANSPARENT));
+            // The sun shines from the same side everywhere, and from above.
+            let from = lights.sun.map_or(wgpu::Color::TRANSPARENT, |sun| {
+                let much = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let way = (-sun.way.normalize_or_zero()).extend(0.8).normalize().as_dvec3() * much;
+                wgpu::Color { r: way.x, g: way.y, b: much, a: 1.0 }
+            });
+            let pass = kit.pass(encoder, &self.aims.as_ref().unwrap().1, Some(from));
             self.lamps(pass, &self.aim, lights, cameras);
         }
     }

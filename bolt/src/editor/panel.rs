@@ -986,6 +986,12 @@ impl Editor {
     /// Something that a berry is or is not.
     #[allow(clippy::too_many_arguments)]
     fn one_flag(&mut self, f: &mut Flow, name: &str, flag: &'static str, on: bool, sign: Sign, label: &str, hint: &str) {
+        self.flag_with(f, name, flag, on, sign, label, hint, &[]);
+    }
+
+    /// The same. `rest` are settings that make no sense any more when it is off.
+    #[allow(clippy::too_many_arguments)]
+    fn flag_with(&mut self, f: &mut Flow, name: &str, flag: &'static str, on: bool, sign: Sign, label: &str, hint: &str, rest: &'static [&'static str]) {
         let r = f.row(ROW);
         if self.ui.over(r) {
             self.hint = hint.into();
@@ -995,6 +1001,7 @@ impl Editor {
             self.change("", format!("{name}: {flag} is {}", if on { "off" } else { "on" }), move |d| {
                 if on {
                     d.not_from_piece(&berry, &[flag])?;
+                    rest.iter().try_for_each(|r| d.put(Some(&berry), r, None))?;
                 }
                 d.put(Some(&berry), flag, (!on).then_some(""))
             });
@@ -1123,7 +1130,28 @@ impl Editor {
         if kind.body == Body::Physics {
             self.one_number(f, Some(part), "Weight", "weight", kind.weight, 0.5, [0.01, 1e6]);
             self.one_number(f, Some(part), "Gravity", "gravity", kind.gravity, 0.1, [-100.0, 100.0]);
-            self.one_flag(f, &name, "turns", kind.turns, Sign::Turn, "Tips over and rolls", "It can tip over, roll and spin. Leave it off for players");
+            let turns = "It can tip over, roll and spin. Leave it off for players";
+            self.flag_with(f, &name, "turns", kind.turns, Sign::Turn, "Tips over and rolls", turns, &["motor", "power"]);
+            let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+            let swims = "Water lifts it and takes it along. In the script, wet says how much of it is in the water, from 0 to 1";
+            self.one_flag(f, &name, "swims", kind.swims.is_some(), Sign::Drop, "Swims in water", swims);
+            if kind.swims.is_some() {
+                self.explained(f, "How strongly water lifts it. 2: half of it is out of the water. Less than 1: it sinks slowly", |e, f| {
+                    e.one_number(f, Some(part), "Lift", "swims", first("swims"), 0.1, [0.0, 100.0]);
+                });
+            }
+            if kind.turns {
+                let motor = "For wheels: it turns by itself. In the script tie it to something, like: tie to Car hinge at x, y";
+                self.flag_with(f, &name, "motor", kind.motor.is_some(), Sign::Repeat, "Motor", motor, &["power"]);
+            }
+            if kind.motor.is_some() {
+                self.explained(f, "Degrees each second. Less than 0 turns it to the right, like a wheel that drives to the right", |e, f| {
+                    e.one_number(f, Some(part), "Speed", "motor", first("motor"), 30.0, [-1e5, 1e5]);
+                });
+                self.explained(f, "How strong the motor is. 0 lets it roll freely", |e, f| {
+                    e.one_number(f, Some(part), "Power", "power", first("power"), 0.1, [0.0, 1000.0]);
+                });
+            }
         }
     }
 

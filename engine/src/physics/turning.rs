@@ -1142,6 +1142,64 @@ mod tests {
     }
 
     #[test]
+    fn a_motor_drives_a_car_and_holds_it_when_it_stops() {
+        let mut t = Test::new();
+        let car = turning(&mut t, Shape::Box(Vec2::new(40.0, 10.0)));
+        let wheel = turning(&mut t, Shape::Round(12.0));
+        // Two values that nothing else needs: the wheel has more columns than a car.
+        let (speed_at, power_at) = (SPIN + 1, SPIN + 2);
+        t.bodies[wheel].motor = Some([speed_at, power_at]);
+        t.wall(0.0, -20.0, 4000.0, 40.0);
+        t.add(car, 0.0, 30.0);
+        for (row, x) in [-28.0, 28.0].into_iter().enumerate() {
+            t.add(wheel, x, 18.0);
+            tie(&mut t, (wheel, row), (car, 0), Tie::Hinge, None, Some(Vec2::new(x, 18.0)));
+            t.set(wheel, speed_at, row, -600.0);
+            t.set(wheel, power_at, row, 1.0);
+        }
+        t.run(3.0);
+        let v = t.get(car, OWN, 0);
+        assert!((v - 125.7).abs() < 8.0, "it drives with {v}");
+        assert!(t.get(car, ANGLE, 0).abs() < 8.0, "and stays on its wheels: {}", t.get(car, ANGLE, 0));
+        (0..2).for_each(|row| t.set(wheel, speed_at, row, 0.0));
+        t.run(1.0);
+        assert!(t.get(car, OWN, 0).abs() < 3.0, "it stops: {}", t.get(car, OWN, 0));
+        // Without power it only rolls.
+        (0..2).for_each(|row| (t.set(wheel, power_at, row, 0.0), t.set(wheel, speed_at, row, -600.0)).1);
+        t.run(1.0);
+        assert!(t.get(car, OWN, 0).abs() < 3.0);
+    }
+
+    #[test]
+    fn a_rope_breaks_when_it_carries_too_much() {
+        for (breaks, holds) in [(2.0, true), (0.5, false)] {
+            let mut t = Test::new();
+            let lamp = t.free(square(8.0));
+            let hook = t.wall(0.0, 0.0, 10.0, 10.0);
+            t.add(lamp, 0.0, -100.0);
+            tie(&mut t, (lamp, 0), (hook, 0), Tie::Rope, None, None);
+            let names = [lamp, hook].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
+            t.berries.dress_tie(names[0], names[1], Tie::Rope, breaks * 900.0, Some(([1, 2, 3, 255], 4.0)));
+            assert_eq!(t.berries.seen_ties().count(), 1);
+            t.run(2.0);
+            assert_eq!(t.berries.ties().count() == 1, holds, "{breaks}");
+            assert_eq!(place(&t, lamp, 0).y > -110.0, holds);
+        }
+        // Something that falls into the rope pulls much harder than something that hangs.
+        let mut t = Test::new();
+        let lamp = t.free(square(8.0));
+        let hook = t.wall(0.0, 0.0, 10.0, 10.0);
+        t.add(lamp, 9.0, 150.0);
+        tie(&mut t, (lamp, 0), (hook, 0), Tie::Rope, Some(160.0), None);
+        let through = t.bodies[hook].kind;
+        t.bodies[lamp].ignores.push(through);
+        let names = [lamp, hook].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
+        t.berries.dress_tie(names[0], names[1], Tie::Rope, 3.0 * 900.0, None);
+        t.run(2.0);
+        assert_eq!(t.berries.ties().count(), 0);
+    }
+
+    #[test]
     fn wheels_carry_a_car() {
         let mut t = Test::new();
         let car = turning(&mut t, Shape::Box(Vec2::new(40.0, 10.0)));

@@ -33,6 +33,7 @@ mod tiles;
 mod widgets;
 mod words;
 
+pub(crate) use compile::TIE_NUMBERS;
 pub use compile::{Ctx, Go, Host, Made, Parts, Program, Ray, Told, Wish};
 pub use effects::{Asked, Control, EFFECTS, EffectInfo, SCREEN, Shading, control_place, screen_word};
 pub use parts::{Part, check_name, parts, rename};
@@ -383,6 +384,12 @@ pub struct KindInfo {
     pub light: Option<[u8; 3]>,
     /// It stops the light of lamps. The value shadow says how much, from 0 to 1.
     pub shadow: bool,
+    /// Its light goes only in one direction. The values `cone` and `aim` say how wide and where to.
+    pub cone: bool,
+    /// How strongly water lifts it, if it swims: 1 is as strong as it falls.
+    pub swims: Option<f32>,
+    /// How many degrees its hinges turn it each second.
+    pub motor: Option<f32>,
     pub relief: Option<Relief>,
     /// It is water, and true if one looks at it from above. It also has the values waves, reflect and flow.
     pub water: Option<bool>,
@@ -535,6 +542,9 @@ impl Default for KindInfo {
             clear: false,
             light: None,
             shadow: false,
+            cone: false,
+            swims: None,
+            motor: None,
             relief: None,
             water: None,
             trail: None,

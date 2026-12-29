@@ -33,17 +33,44 @@ pub(crate) struct Knot {
     pub at: Option<Vec2>,
     /// Where it is fixed, seen from both berries.
     pub arms: [Vec2; 2],
+    /// With more force than this it breaks. 900 holds one berry with a weight of 1 on earth.
+    pub breaks: f32,
+    /// The force on it, smoothed over a few frames.
+    pub strain: f32,
+    /// So many frames until it can break. A new knot first pulls everything to its place.
+    pub young: u8,
+    /// Colour and thickness, if it can be seen.
+    pub look: Option<([u8; 4], f32)>,
     /// Where ends that the game itself moves were in the last frame, and how they were turned.
     pub was: [Option<(Vec2, Vec2)>; 2],
 }
 
 /// A knot in this frame: the places of both things, and where it is fixed on them.
 struct Now {
+    /// Its place in [`Ties::knots`].
+    knot: usize,
     a: u32,
     b: u32,
     how: Tie,
     long: f32,
     arms: [Vec2; 2],
+    /// How fast `a` should turn, seen from `b`, in radians each second, and with how much force.
+    motor: Option<[f32; 2]>,
+    /// All pushes of this frame together.
+    pushed: Vec2,
+}
+
+/// How strong a motor with a power of 1 is, as if so much gravity pulled at its rim.
+const MOTOR: f32 = 1500.0;
+/// See [`Knot::young`].
+pub(crate) const YOUNG: u8 = 15;
+
+/// The speed and the power of the motor of this berry.
+fn motor_of(berries: &Berries, bodies: &[Body], berry: Berry) -> Option<[f32; 2]> {
+    let columns = bodies.iter().find(|b| b.kind == berry.kind)?.motor?;
+    let (table, row) = (berries.table(berry.kind), berries.row(berry)?);
+    let [speed, power] = columns.map(|c| table.column(c)[row]);
+    (speed.is_finite() && power.is_finite() && power > 0.0).then_some([speed.to_radians(), power])
 }
 
 #[derive(Default)]
@@ -114,7 +141,7 @@ impl Ties {
         dt: f32,
     ) {
         self.now.clear();
-        for knot in &mut self.knots {
+        for (place_of_knot, knot) in self.knots.iter_mut().enumerate() {
             let mut places = [0u32; 2];
             let mut from = [Vec2::ZERO; 2];
             let mut free = false;
@@ -143,24 +170,71 @@ impl Ties {
                 knot.arms = [0, 1].map(|n| turn_back(ends[n].1, at - ends[n].0) + from[n]);
             }
             let arms = [knot.arms[0] - from[0], knot.arms[1] - from[1]];
-            self.now.push(Now { a, b, how: knot.how, long: knot.long, arms });
+            let mut motor = None;
+            if knot.how == Tie::Hinge {
+                for (n, way) in [(0, 1.0), (1, -1.0)] {
+                    if motor.is_none() && let Some([speed, power]) = motor_of(berries, bodies, knot.ends[n]) {
+                        let light = turns[places[n] as usize].light;
+                        // How far the weight is from the middle, on average.
+                        let rim = (things[places[n] as usize].light / light).sqrt();
+                        let weight: f32 = places.iter().map(|p| things[*p as usize].light).filter(|l| *l > 0.0).map(f32::recip).sum();
+                        motor = Some([speed * way, power * weight * MOTOR * rim]).filter(|m| m[1].is_finite());
+                    }
+                }
+            }
+            self.now.push(Now { knot: place_of_knot, a, b, how: knot.how, long: knot.long, arms, motor, pushed: Vec2::ZERO });
         }
     }
 
     /// Pulls everything that is tied to where it belongs, once in each small step.
-    pub(super) fn pull(&self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
+    pub(super) fn pull(&mut self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
+        for knot in &self.now {
+            knot.drive(turns, h);
+        }
         // There and back again, so a long chain does not hang on its last part.
-        for knot in self.now.iter().filter(|k| !matches!(k.how, Tie::Spring(_))) {
+        for knot in self.now.iter_mut().filter(|k| !matches!(k.how, Tie::Spring(_))) {
             knot.pull(quick, turns, h);
         }
-        for knot in self.now.iter().rev() {
+        for knot in self.now.iter_mut().rev() {
             knot.pull(quick, turns, h);
+        }
+    }
+
+    /// Takes out what was pulled too strongly. After so many small steps.
+    pub(super) fn tear(&mut self, steps: u32, h: f32) {
+        let mut torn = Vec::new();
+        for now in &self.now {
+            let knot = &mut self.knots[now.knot];
+            let force = now.pushed.length() / (h * h * steps as f32);
+            knot.strain += (force - knot.strain) * 0.4;
+            knot.young = knot.young.saturating_sub(1);
+            if knot.young == 0 && knot.strain > knot.breaks {
+                torn.push(now.knot);
+            }
+        }
+        for place in torn.into_iter().rev() {
+            self.knots.remove(place);
         }
     }
 }
 
 impl Now {
-    fn pull(&self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
+    /// Lets a motor turn its berry.
+    fn drive(&self, turns: &mut [Turn], h: f32) {
+        let Some([speed, force]) = self.motor else { return };
+        let [a, b] = turns.get_disjoint_mut([self.a as usize, self.b as usize]).expect("different things");
+        let light = a.light + b.light;
+        if light <= 0.0 {
+            return;
+        }
+        let now = (a.far - a.old_far) - (b.far - b.old_far);
+        let most = force * h * h;
+        let push = ((speed * h - now) / light).clamp(-most, most);
+        a.by(push * a.light);
+        b.by(-push * b.light);
+    }
+
+    fn pull(&mut self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
         let (a, b) = two(quick, self.a, self.b);
         let [ta, tb] = turns.get_disjoint_mut([self.a as usize, self.b as usize]).expect("different things");
         let (ra, rb) = (ta.now.rotate(self.arms[0]), tb.now.rotate(self.arms[1]));
@@ -195,6 +269,7 @@ impl Now {
             };
             n * (-fix / heavy)
         };
+        self.pushed += push;
         a.at += push * a.light;
         b.at -= push * b.light;
         ta.by(ta.light * ra.perp_dot(push));

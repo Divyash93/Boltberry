@@ -2,7 +2,7 @@
 
 use crate::shine::{self, Shine};
 use crate::world::{LETTER_VALUES, Pictures, World, shaded_text};
-use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, Shade, ShaderId, Vec2, View, X, Y};
+use boltberry::{ANGLE, Burst, Effect, Engine, Sight, Light, Middle, Screen, Shade, ShaderId, Sun, Vec2, View, X, Y};
 use boltberry_script::{Asked, EffectInfo, Picture, Program, SCREEN, Shading, control_place};
 
 /// How strongly the camera shakes between `shake on` and `shake off`.
@@ -159,8 +159,8 @@ impl Show {
         self.places = SCREEN.iter().map(|s| program.find(&format!("effect {}", s.name))).collect();
         self.effects = program.effects.clone();
         engine.eye.effects.set(self.effects.iter().map(|e| effect(e, program.game.gravity, pictures)).collect());
-        let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some();
-        engine.eye.expect = [lights, self.places[1..].iter().any(Option::is_some)];
+        let lights = program.kinds.iter().any(|k| k.light.is_some()) || self.places[0].is_some() || self.places[control_place("sun")].is_some();
+        engine.eye.expect = [lights, self.places[1..control_place("sun")].iter().any(Option::is_some)];
         self.shine = Shine::new(program, &pictures.reliefs);
         let mut wrong = None;
         for (i, source) in sources.into_iter().enumerate() {
@@ -317,15 +317,35 @@ impl Show {
             let table = engine.berries.table(*id);
             let column = |name: &str| table.column(kind.columns.iter().position(|c| c.0 == name).expect("always there"));
             let (reach, bright) = (column("light"), column("bright"));
+            let beam = kind.cone.then(|| [column("cone"), column("aim")]);
             for row in 0..table.len() {
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]) + Vec2::from(kind.drift(eye.into()));
                 if reach[row] > 0.0 && bright[row] > 0.0 && at.is_finite() && !table.is_leaving(row) && (kind.fixed || shine::sees(view, at, reach[row])) {
                     let color = color.map(|c| c * bright[row].min(100.0));
-                    lights.shining[kind.fixed as usize].push(Light { at, reach: reach[row].min(1e6), color });
+                    let beam = beam.map_or(Light::AROUND, |[wide, aim]| {
+                        // Nonsense is no light, and not light everywhere.
+                        let half = if wide[row] >= 360.0 { 4.0 } else { (wide[row] * 0.5).to_radians().max(0.0) };
+                        [((aim[row] + table.column(ANGLE)[row]) % 360.0).to_radians(), half]
+                    });
+                    if beam[1] > 0.0 {
+                        lights.shining[kind.fixed as usize].push(Light { at, reach: reach[row].min(1e6), color, beam });
+                    }
                 }
             }
         }
-        if lights.shining[0].is_empty() {
+        let control = |name: &str| {
+            let place = control_place(name);
+            let given = self.places.get(place).copied().flatten().map_or(SCREEN[place].first, |p| world.ctx.host.shared[p]);
+            if given.is_nan() { SCREEN[place].first } else { given }
+        };
+        let (dark, long) = (control("sun").min(1.0), control("sun.length"));
+        lights.sun = (dark > 0.0 && long > 0.0).then(|| {
+            let half = Vec2::new(view.width, view.width * view.window.y / view.window.x.max(1.0)) * 0.5;
+            let way = -Vec2::from_angle((control("sun.angle") % 360.0).to_radians()) * long.min(100_000.0);
+            // Bent like the number for `dark`.
+            Sun { way, strong: 1.0 - (1.0 - dark).powf(2.2), seen: (view.center, half.length() + 50.0) }
+        });
+        if lights.shining[0].is_empty() && lights.sun.is_none() {
             lights.blocks.clear();
         } else {
             self.shine.blocks(&engine.berries, world, &mut lights.blocks);
@@ -344,7 +364,8 @@ mod tests {
         assert_eq!((usual.exposure, usual.blur, usual.vignette_shape.size, usual.noise_seed), (0.5, 6.0, 0.6, 0.0));
         // Each one changes something, and nonsense is no harm.
         let plain = format!("{:?}", screen(|_| None, 1.0));
-        for (i, c) in SCREEN.iter().enumerate().skip(1) {
+        // The dark and the sun are lights.
+        for (i, c) in SCREEN.iter().enumerate().skip(1).filter(|s| !s.1.name.starts_with("sun")) {
             let other = if c.first == c.range[1] { c.range[0] } else { c.range[1] };
             assert_ne!(format!("{:?}", screen(|k| (k == i).then_some(other), 1.0)), plain, "{}", c.name);
             assert_eq!(format!("{:?}", screen(|k| (k == i).then_some(f32::NAN), 1.0)), plain, "{}", c.name);

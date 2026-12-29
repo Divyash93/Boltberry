@@ -23,7 +23,7 @@ const fn control(name: &'static str, usual: f32, first: f32, range: [f32; 2]) ->
 }
 
 /// Every number of all screen effects.
-pub const SCREEN: [Control; 52] = [
+pub const SCREEN: [Control; 55] = [
     control("dark", 0.8, 0.0, [0.0, 1.0]),
     control("bloom", 0.6, 0.0, [0.0, 4.0]),
     control("vignette", 0.5, 0.0, [0.0, 1.0]),
@@ -76,6 +76,9 @@ pub const SCREEN: [Control; 52] = [
     control("blur.roundness", 1.0, 0.0, [-1.0, 1.0]),
     control("blur.x", 0.0, 0.0, [-8192.0, 8192.0]),
     control("blur.y", 0.0, 0.0, [-8192.0, 8192.0]),
+    control("sun", 0.5, 0.0, [0.0, 1.0]),
+    control("sun.angle", 120.0, 120.0, [-360.0, 360.0]),
+    control("sun.length", 80.0, 80.0, [0.0, 100_000.0]),
 ];
 
 /// The place of a word in [`SCREEN`], for code that knows that it is there.
@@ -592,6 +595,9 @@ pub(crate) fn fits(kind: &KindInfo, given: &[&str], at: At) -> Result<()> {
     } else if let Some(name) = WATER.iter().find(|w| has(w.0)) {
         return fail(at, format!("\"{}\" needs one more line: water", name.0));
     }
+    if has("aim") && !kind.cone {
+        return fail(at, "\"aim\" needs one more line: cone 60");
+    }
     if kind.trail.is_none() && has("thick") {
         return fail(at, "\"thick\" needs one more line: trail 0.4");
     }
@@ -617,6 +623,11 @@ pub(crate) fn check_berry(kind: &mut KindInfo, first: &mut Vec<(&'static str, f3
         ("bright", _) => {
             give("bright", one(at, name, setting, "bright 1.5")?);
         }
+        ("cone", _) => {
+            kind.cone = true;
+            give("cone", one(at, name, setting, "cone 60. That is how many degrees wide its light is")?.clamp(0.0, 360.0));
+        }
+        ("aim", _) => give("aim", one(at, name, setting, "aim 90. 0 is to the right, 90 is up")?),
         ("shadow", Setting::Words(w)) if w.is_empty() => {
             kind.shadow = true;
             give("shadow", 1.0);
@@ -671,6 +682,9 @@ pub(crate) fn connect(all: &mut Checked, parts: &[Part]) -> Result<()> {
                 }
                 ("bright", _, Some(kind)) if all.kinds[kind].light.is_none() => {
                     return fail(*at, "\"bright\" needs one more line: light 200");
+                }
+                ("cone", _, Some(kind)) if all.kinds[kind].light.is_none() => {
+                    return fail(*at, "\"cone\" needs one more line: light 200");
                 }
                 _ => {}
             }

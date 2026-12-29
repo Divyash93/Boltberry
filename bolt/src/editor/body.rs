@@ -51,8 +51,8 @@ impl Draft {
             self.not_from_piece(berry, &BODIES.map(|b| b.0))?;
         }
         let gone: &[&str] = match to {
-            Body::None => &["bounce", "friction", "weight", "gravity", "turns", "ignore"],
-            Body::Solid | Body::Platform => &["weight", "gravity", "turns"],
+            Body::None => &["bounce", "friction", "weight", "gravity", "turns", "swims", "motor", "power", "ignore"],
+            Body::Solid | Body::Platform => &["weight", "gravity", "turns", "swims", "motor", "power"],
             Body::Physics => &[],
         };
         for name in BODIES.iter().filter(|b| b.1 != to).map(|b| b.0).chain(gone.iter().copied()) {
