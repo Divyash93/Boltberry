@@ -203,7 +203,7 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, the sun, lamps with one direction, things that swim, motors, ropes that you see and that break, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
+<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, the sun, lamps with one direction, things that swim, motors, ropes that you see and that break, lifts and hinges with an end, wind, magnets, lines and lasers, slow motion, lists that scroll, options, echo, 19 more things that berries can do ready made, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
 repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
@@ -262,9 +262,9 @@ To read them, start the game with the word <code>licences</code>, or click Licen
 
 # The first table of the README is long, so it is shown in groups. Every row must have a place.
 GROUPS = [
-    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", "`window full`", "`pointer off`", "`pace 60`", '`icon "logo.png"`', '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
+    ("Berries and looks", ["`game`", "`berry Coin`", "`picture ball`", '`picture "coin.png"`', "`stands`", "`corners 12`", "`frames 6`", "`pixels sharp`", "`window full`", "`pointer off`", "`pace 60`", "`line to", '`icon "logo.png"`', '`text "Score', '`font "round.ttf"`', "`bones ", "`video "]),
     ("When things happen", ["`start`", "`every frame`", "`touch Coin`", "`if`", "`make Coin", "`remove me`"]),
-    ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`random(", "`ray(", "`# words`"]),
+    ("Values and numbers", ["`speed = 5`", "`let far", "`Player.x`", "`dt`", "`time.speed", "`random(", "`toward(", "`ray(", "`# words`"]),
     ("Keys and gamepad", ["`key left`", "`stick.x`"]),
     ("Sounds and messages", ["`play coin`", '`play "my.wav"`', "`play music", "`play coin volume", "`music.volume", "`voices.volume", "`show "]),
 ]
@@ -297,8 +297,8 @@ belong together start further to the right.</p>
         out.append(h2(title) + table([head] + mine))
         if title == "Berries and looks":
             out.append("<p>A whole berry:</p>" + berry(COIN))
-    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Motors", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
-                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
+    from_readme = ["Scale, rotation and shear", "Pivot", "Parent and child", "Walls and physics", "Ropes and hinges", "Motors", "Wind, magnets and doors", "Mouse", "Camera", "Backgrounds", "Particles, light and screen effects", "Shadows, relief, water and trails", "Your own shaders",
+                   "Levels, and saving", "Lists", "Menus and pause", "Sliders, switches, bars and text fields", "Lists that scroll, and echo", "Characters that talk", "Keys that the player can change", "Buttons and a stick for phones", "Smooth moves, animations and states", "State machines", "Endless worlds", "Other languages", "Tile maps, and pieces", "Aseprite and Tiled"]
     for title in from_readme:
         side.append(title)
         text = part(title)
@@ -402,6 +402,7 @@ download. Your scripts become machine code there too.</p>
 </ul>
 <p>The <strong>Sun</strong> is in the Project settings, under Screen effects: how dark its shadows are, where it stands and how long they are.
 A script can let it wander, from morning to evening.</p>
+<p><strong>Wind</strong> blows things away or lifts them, a <strong>magnet</strong> pulls or pushes them. With <code>tie to</code> there are ropes, rods, springs, hinges, slides and welds.</p>
 <p><strong>Swims in water</strong> is a switch for every berry that falls. Boats ride on the waves, planks lie down flat, and heavy things sink.</p>
 {picture("sun", "A red car on a hill, a boat and a crate that swim in a lake, a lamp that shines down, a rope, a rod and a spring, all with shadows of the sun", "Shadows from the sun, a lamp with one direction, a car with motors, ropes and a spring, and things that swim.")}
 <p>You see water in the scene. Shadows, relief and trails are there when you press Play.</p>
@@ -439,7 +440,7 @@ are, and what happens then. The box, the letters that come one by one and the an
 <li>On the right, write which value it changes, like <code>volume</code>.</li>
 <li>A text can have several lines, or come letter by letter: <strong>Line length</strong> and <strong>Letter by letter</strong>.</li>
 </ul>
-{more("Sliders, switches, bars and text fields", "Sliders and text fields")}{more("Characters that talk", "Dialogs")}
+{more("Sliders, switches, bars and text fields", "Sliders and text fields")}{more("Lists that scroll, and echo", "Scrolling lists and echo")}{more("Characters that talk", "Dialogs")}
 
 {h2("Aseprite and Tiled")}
 {picture("tiled", "The editor with a map from Tiled and a hero from Aseprite")}
@@ -619,7 +620,7 @@ def future():
 
 {h2("Better 2D games")}
 <ul>
-<li>Hinges that turn only so far, and scripts that are told when a rope breaks.</li>
+<li>A small map, and more than one camera.</li>
 <li>You choose what a lamp shines on, and what shadows fall on.</li>
 </ul>
 

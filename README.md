@@ -378,6 +378,9 @@ x 0, y 0, and y goes up. Lines that belong together start further to the right.
 | `stick.x`, `stick.y`, `stick2.x`, `trigger.left` | Where the sticks and triggers of a gamepad are, from -1 to 1. Its buttons are `key padA`, `padB`, `padX`, `padY`, `padL1`, `padR1`, `padL2`, `padR2`, `padStart`, `padBack`. Its arrows, A and Start also count as the arrow keys, space and enter, so games for the keyboard work at once |
 | `dt`, `time`, `width`, `height` | Seconds since the last frame, seconds since the start, size of the game |
 | `random(1, 6)`, `clamp(x, 0, 9)`, `distance(x1, y1, x2, y2)`, `count(Coin)` | Also `min` `max` `abs` `sign` `sqrt` `floor` `ceil` `round` `sin` `cos` (degrees) |
+| `toward(x, y, mouse.x, mouse.y)` | Into which direction it is from the first point to the second, in degrees: `angle = toward(x, y, mouse.x, mouse.y)` looks to the mouse |
+| `time.speed = 0.3` | Slow motion for the whole game. 1 is as usual, 2 is twice as fast. `dt`, `time` and `every 1 seconds` go slower with it |
+| `line to 100, 50 color 255 60 60 thick 4` | A line for this one picture, like a laser. It begins at the berry, or somewhere else: `line from 0, 0 to 100, 50`. Say it in every frame |
 | `ray(x, y, x + 200, y, Wall)` | How far it is from the first point to the first Wall on the way to the second point. If nothing is in the way, it is the whole length, here 200. More kinds: `ray(x, y, x + 200, y, Wall, Crate)` |
 | `# words` | A note that the game ignores |
 
@@ -598,8 +601,11 @@ A berry with `physics` can be tied to another berry:
 | `tie to Hook rope 80` | A rope: never more than 80 apart, but closer is fine |
 | `tie to Hook rod 80` | A stiff rod: always 80 apart |
 | `tie to Hook spring 80 strength 2` | A spring: it pulls and pushes until they are 80 apart. More `strength` is stiffer |
-| `tie to Hook hinge` | They hang together at one point and can turn there. Choose the point with `hinge at x, y + 20` |
+| `tie to Hook hinge` | They hang together at one point and can turn there. Choose the point with `hinge at x, y + 20`. It turns only so far with `hinge from -45 to 45`, in degrees counted from now |
+| `tie to Hook slide 90` | It moves only along a line, here up and down, and does not turn. 0 is to the side. How far: `slide 90 from 0 to 200`. For lifts and doors |
+| `tie to Hook weld` | Both are like one thing, until it breaks: `weld breaks 5` |
 | `tie to other rope` | Under `touch`: ties it to what it touches. Without a number, the rope is as long as they are apart now |
+| `tied` | With how many others it is tied now. 0 after its rope broke |
 | `untie`, `untie other` | Cuts all its ropes and hinges, or only those to the other one |
 
 Under `make`, the new berry is the one that is tied: `tie to me` ties it to the berry that makes it, and
@@ -673,6 +679,49 @@ A wheel with a `motor` turns by itself on its hinge, and drives a car:
 | `power 2` | How strong the motor is. Without it, 1. `power = 0` lets the wheel roll freely, and `motor = 0` is a brake |
 
 It needs `physics`, `turns` and a `hinge`. Doors, windmills and moving bridges work in the same way.
+
+### Wind, magnets and doors
+
+A fan that blows things up, a magnet, and a door that opens:
+
+    game
+      start
+        make Fan at -200, -100
+        make Ball at -200, 0
+        make Magnet at 100, 0
+        make Ball at 200, 0
+        make Door at 0, -250
+
+    berry Fan
+      size 120 300
+      color 172 224 60 40
+      wind 1200 90
+
+    berry Magnet
+      size 30
+      magnet 2500 220
+
+    berry Ball
+      size 20
+      physics
+
+    berry Door
+      picture square
+      size 900 20
+      box 900 20
+      solid
+      every frame
+        if pressed space
+          solid = not solid
+          opacity = 0.3 + solid * 0.7
+
+| Write | What it does |
+|---|---|
+| `wind 1200 90` | Everything with `physics` in its box is blown to there: 0 is right, 90 is up. The wind turns with the berry. Falling is 900, so more than that lifts things. Scripts change how strong it is with `wind = 0` |
+| `magnet 2500 220` | Pulls everything with `physics` that is not farther away than 220, more strongly when it is near. Less than 0 pushes away. Scripts change it with `magnet = 0` |
+| `solid = 0` | Switches the body of a berry off, and `solid = 1` on again. Others go through it, and something with `physics` does not fall any more. `touch` still works |
+
+Heavy things are moved less. Berries that have `ignore Fan` do not feel it.
 
 ### Mouse
 
@@ -1003,6 +1052,49 @@ They change a value of the game, or one of the berry itself. The mouse, the arro
 
 Values can hold words: `name = "Anna"`. They can be compared with `==` and `!=`, put together with `+`, and saved.
 `length(name)` is how many letters they have.
+
+### Lists that scroll, and echo
+
+Here ten rows are seen only inside of a window, and the mouse wheel moves them:
+
+    game
+      hard = 2
+      start
+        make Window
+        let i = 0
+        repeat 10
+          make Row at 0, 80 - i * 40
+            number = i + 1
+          i += 1
+        make Choice at 0, -200
+
+    berry Window
+      size 220 200
+      round 10
+      color 44 45 52
+
+    berry Row
+      number = 0
+      size 200 32
+      round 6
+      color 80 90 120
+      label "Row {number}"
+      inside Window
+      layer 1
+      every frame
+        y -= mouse.wheel * 40
+        if clicked
+          play click
+
+    berry Choice
+      options hard "Easy" "Normal" "Hard"
+
+| Write | What it does |
+|---|---|
+| `inside Window` | The berry is only seen in the box of this other berry, and only there it can be clicked. The box is always straight |
+| `options hard "Easy" "Normal" "Hard"` | The player chooses one of these. The value is 1 for the first one |
+| `echo 0.4` | Under `game`: all sounds echo like in a cave. `echo = 0` switches it off. Music does not echo |
+| `muffle 0.8` | Under `game`: sounds and music as if under water or behind a door. Scripts change it with `glide muffle to 0.8 in 0.5` |
 
 ### Characters that talk
 
@@ -1394,10 +1486,10 @@ uploaded to Google Play yet.
 
 What professional 2D engines have and Boltberry does not have yet:
 
-- **Physics**: hinges that turn only so far, and a script that is told when a rope breaks. High piles of things that turn still
+- **Physics**: high piles of things that turn still
   tremble a little.
-- **Looks**: shadows of the sun fall on everything behind, also on the sky, and you can not choose what a lamp shines on.
-- **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. In menus: lists that open or scroll.
+- **Looks**: shadows of the sun fall on everything behind, also on the sky, and you can not choose what a lamp shines on. `inside` cuts with straight boxes only. Particles do not feel wind.
+- **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. No small map, and only one camera.
 - **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
   into each other by a time that you choose.
 - **Making games**: apps for iPhones, Mac and Linux. In a browser and on Android a game uses one CPU core, and videos stay black.
