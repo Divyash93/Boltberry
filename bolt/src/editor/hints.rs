@@ -67,6 +67,10 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("swims", Berry, "Water lifts it. wet says how much of it is in the water", "float buoyancy"),
     ("motor |", Berry, "It turns by itself on its hinge, in degrees each second", "wheel engine"),
     ("power |", Berry, "How strong its motor is", "torque"),
+    ("wind | 90", Berry, "It blows things in its box: how strongly, and where to", "area effector fan"),
+    ("magnet | 200", Berry, "It pulls things: how strongly, and how far", "point effector attract"),
+    ("inside |", Berry, "It is only seen in the box of this berry", "mask scroll clip"),
+    ("options | \"Easy\" \"Hard\"", Berry, "The player chooses one of these. The first one is 1", "dropdown select"),
     ("ignore |", Berry, "They go through each other", "layer mask"),
     ("light |", Berry, "It shines this far", "lamp glow"),
     ("bright |", Berry, "How strong its light is", ""),
@@ -118,6 +122,8 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("sun |", Game, "Berries with a shadow throw one, all in the same direction", "shadow daylight"),
     ("sun.angle |", Game, "Where the sun stands: 90 is above", ""),
     ("sun.length |", Game, "How long the shadows of the sun are", ""),
+    ("echo |", Game, "Sounds echo like in a cave", "reverb"),
+    ("muffle |", Game, "Sounds and music as if under water", "lowpass filter"),
     ("bloom |", Game, "Bright things shine", "glow"),
     ("vignette |", Game, "Dark corners", ""),
     ("exposure |", Game, "How much light the picture gets", ""),
@@ -164,6 +170,11 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("tie to | rope 80", Do, "Ties it to the nearest one", "joint"),
     ("tie to | rope 80 color 160 120 80 breaks 5", Do, "A rope that you see and that breaks", "joint chain"),
     ("tie to | hinge at x, y", Do, "Both turn around this point. For wheels and doors", "joint pin"),
+    ("tie to | hinge from -45 to 45", Do, "A hinge that turns only so far", "joint limit"),
+    ("tie to | slide 90 from 0 to 200", Do, "Moves only along a line. For lifts", "joint slider prismatic rail"),
+    ("tie to | weld", Do, "Both are like one thing", "joint fixed glue"),
+    ("line to | color 255 60 60 thick 4", Do, "A line for this one picture", "laser beam draw"),
+    ("time.speed = | 0.3", Do, "Slow motion. 1 is as usual", "bullet time scale"),
     ("untie", Do, "Cuts its ropes and hinges", "joint"),
     ("talk |", Do, "Begins a dialog", ""),
     ("add | to ", Do, "Puts a value into a list", "append push"),
@@ -202,6 +213,8 @@ const ALL: &[(&str, At, &str, &str)] = &[
     ("clamp(|, 0, 9)", Value, "Never less and never more than these", ""),
     ("distance(|, y, x2, y2)", Value, "How far two places are apart", "length"),
     ("count(|)", Value, "How many there are", "length size"),
+    ("toward(x, y, |, mouse.y)", Value, "Into which direction it is, in degrees", "angle look aim"),
+    ("tied", Value, "With how many others it is tied now", "joint broken"),
     ("ray(x, y, |, y, Wall)", Value, "How far it is to the first Wall on the way", "raycast"),
     ("min(|, )", Value, "The smaller one", ""),
     ("max(|, )", Value, "The bigger one", ""),
@@ -383,7 +396,7 @@ pub fn hints(text: &str, at: usize, names: &Names, asked: bool) -> Hints {
         }
     } else if last == "key" || last == "pressed" || words[0] == "keys" && words.len() > 1 || words[0] == "press" {
         names_of!(&names.keys, "A key", 0);
-    } else if ["make", "touch", "ignore", "camera", "chase", "tile"].contains(&words[0]) && words.len() <= 2 || ["to", "all"].contains(&last) && ["stick", "tie", "remove"].contains(&words[0]) {
+    } else if ["make", "touch", "ignore", "inside", "camera", "chase", "tile"].contains(&words[0]) && words.len() <= 2 || ["to", "all"].contains(&last) && ["stick", "tie", "remove"].contains(&words[0]) {
         names_of!(&names.berries, "A berry", 0);
         if words[0] != "make" {
             names_of!(&names.pieces, "Every berry with this piece", 1);
@@ -408,13 +421,13 @@ pub fn hints(text: &str, at: usize, names: &Names, asked: bool) -> Hints {
         names_of!(&["left", "right", "top", "bottom"].map(String::from), "This side", 0);
     } else if ["berry", "level", "piece", "dialog", "effect", "let", "state", "states"].contains(&words[0]) && words.len() == 1 {
         // A new name. Nobody can guess it.
-    } else if words[0] == "game" || !(words.contains(&"=") || ["+=", "-=", "*=", "/="].iter().any(|w| words.contains(w)) || ["if", "else", "make", "repeat", "glide", "go", "add", "for", "every", "sort", "shuffle", "slider", "bar", "switch", "field", "save"].contains(&words[0]) || before.contains('(')) {
+    } else if words[0] == "game" || !(words.contains(&"=") || ["+=", "-=", "*=", "/="].iter().any(|w| words.contains(w)) || ["if", "else", "make", "repeat", "glide", "go", "add", "for", "every", "sort", "shuffle", "slider", "bar", "switch", "field", "options", "save"].contains(&words[0]) || before.contains('(')) {
         // Settings with numbers.
     } else {
         names_of!(&own, "Its own value", 0);
         names_of!(&names.shared, "A value of the game", 0);
         names_of!(&names.lists, "A list", 0);
-        if !["glide", "sort", "shuffle", "slider", "bar", "switch", "field", "save"].contains(&words[0]) {
+        if !["glide", "sort", "shuffle", "slider", "bar", "switch", "field", "options", "save"].contains(&words[0]) {
             ALL.iter().filter(|a| a.1 == Value).for_each(|a| offer(a.0, a.2, a.3, 1));
             names_of!(&names.berries, "The first one of these berries", 2);
         }

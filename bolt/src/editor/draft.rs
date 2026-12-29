@@ -243,7 +243,7 @@ impl Draft {
 
     /// A slider and so on also gets a value of its own, which can be changed to another one.
     pub fn control(&mut self, berry: &str, setting: &str) -> Done {
-        for other in ["text", "picture", "bones", "video", "frames", "corners", "skin", "slider", "switch", "bar", "field", "font"] {
+        for other in ["text", "picture", "bones", "video", "frames", "corners", "skin", "slider", "switch", "bar", "field", "options", "font"] {
             self.setting(Some(berry), other, None)?;
         }
         if setting != "bar" {
@@ -257,6 +257,7 @@ impl Draft {
         let line = match setting {
             "slider" | "bar" => "value 0 to 1",
             "field" => "words \"Write here\"",
+            "options" => "value \"Easy\" \"Normal\" \"Hard\"",
             _ => "value",
         };
         self.setting(Some(berry), setting, Some(line))
@@ -452,6 +453,11 @@ impl Draft {
         }
         if let Some(name) = ready.setting {
             self.put(Some(berry), name, Some(other))?;
+        }
+        for (name, to) in ready.settings {
+            if self.part(Some(berry))?.1.setting(name).is_none() {
+                self.put(Some(berry), name, Some(to))?;
+            }
         }
         for (part, lines) in [(Some(berry), ready.lines), (None, ready.game)] {
             if !lines.is_empty() {
@@ -757,7 +763,7 @@ mod tests {
     #[test]
     fn menus_words_and_dialogs_can_be_made() {
         let mut t = Test::new("menus");
-        for (i, control) in ["slider", "switch", "bar", "field"].into_iter().enumerate() {
+        for (i, control) in ["slider", "switch", "bar", "field", "options"].into_iter().enumerate() {
             let name = format!("Tool{i}");
             t.d.new_berry(&name, "  size 20\n  picture square\n  label \"A\"\n").unwrap();
             t.d.control(&name, control).unwrap();

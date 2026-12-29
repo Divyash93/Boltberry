@@ -54,6 +54,15 @@ const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        name: "Sound",
+        sign: Sign::Music,
+        main: None,
+        items: &[
+            Number("echo", "Echo", "All sounds echo like in a cave. Music does not. You hear it when you play"),
+            Number("muffle", "Muffled", "Sounds and music as if under water or behind a door"),
+        ],
+    },
+    Group {
         name: "Bloom",
         sign: Sign::Sparks,
         main: Some("bloom"),

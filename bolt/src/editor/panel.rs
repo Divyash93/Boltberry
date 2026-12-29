@@ -437,14 +437,17 @@ impl Editor {
             (!is_water && kind.shader.is_none(), Sign::Code, "Shader", "Your own file that works out the colour of every pixel", "shader", None),
         ];
         let no_tool = kind.tool.is_none() && !is_text && !is_water && !bones && !part.piece;
-        let menus: [More; 5] = [
+        let menus: [More; 6] = [
             (no_tool, Sign::Click, "Slider", "The player changes a value with it, by mouse, arrow keys or gamepad", "slider", None),
             (no_tool, Sign::Click, "Switch", "Turns a value on and off: 1 and 0", "switch", None),
             (no_tool, Sign::Click, "Bar", "Shows how big a value is, like health", "bar", None),
             (no_tool, Sign::Click, "Text field", "The player writes words into it, like a name", "field", None),
+            (no_tool, Sign::Click, "Options", "The player chooses one of a few, like easy, normal or hard", "options", None),
             (kind.round.is_none() && !is_text && !is_water && matches!(kind.picture, boltberry_script::Picture::Ball | boltberry_script::Picture::Square), Sign::Screen, "Round corners", "A box with round corners in one color, for buttons and panels", "round", Some(("round", "10"))),
         ];
-        let more: [More; 10] = [
+        let more: [More; 12] = [
+            (kind.wind.is_none() && free && !is_text, Sign::Follow, "Wind", "It blows everything with physics that is in its box: fans, jump pads, streams of air", "wind", Some(("wind", "900 90"))),
+            (kind.magnet.is_none() && free && !is_text, Sign::Magnet, "Magnet", "It pulls everything with physics that is near, or pushes it away", "magnet", Some(("magnet", "1500 200"))),
             (!kind.machine && !part.piece && !is_text, Sign::Machine, "States", "What it can do, like stand, walk and jump, one at a time, and when it changes", "states", None),
             (!kind.fixed && free && !is_water, Sign::Screen, "Fixed on screen", "It stays at its place on the screen when the camera moves. For scores and buttons", "place", Some(("fixed", ""))),
             (still && free && !is_water && !kind.fixed && kind.parallax == [1.0; 2], Sign::World, "Parallax", "For backgrounds: it moves slower than the world, as if it were far away", "place", Some(("parallax", "0.5"))),
@@ -471,7 +474,8 @@ impl Editor {
                     "label" | "frames" | "stands" | "corners" => "Looks",
                     "light" | "stream" | "shader" | "shadow" | "relief" | "trail" => "Light and effects",
                     "water" => "Water",
-                    "slider" | "switch" | "bar" | "field" | "round" | "wide" | "letters" => "Menu",
+                    "slider" | "switch" | "bar" | "field" | "options" | "round" | "wide" | "letters" => "Menu",
+                    "wind" | "magnet" => "Physics",
                     "values" => "Values",
                     "pieces" => "Pieces",
                     _ => "On the screen",
@@ -483,7 +487,7 @@ impl Editor {
                 }
                 if line == "states" {
                     self.add_states(&name);
-                } else if matches!(line, "slider" | "switch" | "bar" | "field") {
+                } else if matches!(line, "slider" | "switch" | "bar" | "field" | "options") {
                     let berry = name.clone();
                     self.change("", format!("{name}: {help}"), move |d| d.control(&berry, line));
                 } else if line == "water" {
@@ -542,7 +546,8 @@ impl Editor {
             (kind.press.is_some(), "press", Sign::Keys, "Button for fingers", "While a finger or the mouse is on it, this key is down. In the script: press space"),
             (kind.always, "always", Sign::Clock, "In a pause", "It goes on while the game stands still with: paused = 1"),
         ];
-        let count = flags.iter().filter(|f| f.0).count() + far as usize;
+        let inside = part.setting("inside").map(str::to_string);
+        let count = flags.iter().filter(|f| f.0).count() + far as usize + inside.is_some() as usize;
         if count == 0 || !self.section(f, Sign::Screen, "On the screen", true, &count.to_string()) {
             return;
         }
@@ -550,6 +555,22 @@ impl Editor {
             self.explained(f, "For backgrounds: 1 moves like the world, 0.3 looks far away, 0 stands still. More than 1 is in front", |e, f| {
                 e.two_numbers(f, Some(part), "Parallax", "parallax", kind.parallax, 0.05, [-10.0, 10.0]);
             });
+        }
+        if let Some(inside) = inside {
+            let (r, gone) = f.with_cross(&mut self.ui, "Seen inside", true);
+            if self.ui.over(r) {
+                self.hint = "It is only seen in the box of this berry. For lists that scroll, and windows".into();
+            }
+            if gone {
+                self.set(Some(&name), "inside", None);
+            }
+            if let Some(typed) = self.ui.field(&format!("{name} inside"), r, &inside, false)
+                && typed.done
+                && !typed.text.trim().is_empty()
+                && typed.text.trim() != inside
+            {
+                self.set(Some(&name), "inside", Some(typed.text.trim().to_string()));
+            }
         }
         for (_, flag, sign, label, help) in flags.into_iter().filter(|f| f.0) {
             self.one_flag(f, &name, flag, true, sign, label, help);
@@ -1152,6 +1173,17 @@ impl Editor {
                     e.one_number(f, Some(part), "Power", "power", first("power"), 0.1, [0.0, 1000.0]);
                 });
             }
+        }
+        let first = |name: &str| kind.columns.iter().find(|c| c.0 == name).map_or(0.0, |c| c.1);
+        if let Some(way) = kind.wind {
+            self.explained(f, "How strong it blows, and where to: 0 is right, 90 is up. It turns with the berry. More than 900 lifts things", |e, f| {
+                e.two_numbers(f, Some(part), "Wind", "wind", [first("wind"), way], 10.0, [-1e5, 1e5]);
+            });
+        }
+        if let Some(reach) = kind.magnet {
+            self.explained(f, "How strongly it pulls, and how far. Less than 0 pushes away", |e, f| {
+                e.two_numbers(f, Some(part), "Magnet", "magnet", [first("magnet"), reach], 10.0, [-1e5, 1e5]);
+            });
         }
     }
 

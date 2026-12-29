@@ -19,6 +19,8 @@ pub struct Ready {
     pub values: &'static [(&'static str, f32)],
     /// A setting whose value is the other berry.
     pub setting: Option<&'static str>,
+    /// More settings, if they are not there yet.
+    pub settings: &'static [(&'static str, &'static str)],
     /// Lines for the berry, and for `game`.
     pub lines: &'static str,
     pub game: &'static str,
@@ -34,6 +36,7 @@ const NOTHING: Ready = Ready {
     shared: &[],
     values: &[],
     setting: None,
+    settings: &[],
     lines: "",
     game: "",
 };
@@ -178,6 +181,165 @@ pub const MORE: &[Ready] = &[
         lines: "touch OTHER\n  play win\n  next level",
         ..NOTHING
     },
+    Ready {
+        sign: Sign::Keys,
+        name: "Walk seen from above",
+        help: "Arrow keys or W A S D, and walls stop it",
+        body: Some(Body::Physics),
+        settings: &[("gravity", "0")],
+        values: &[("speed", 250.0)],
+        lines: "every frame\n  vx = 0\n  vy = 0\n  if key left or key a\n    vx = -speed\n  if key right or key d\n    vx = speed\n  if key up or key w\n    vy = speed\n  if key down or key s\n    vy = -speed",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Shoot,
+        name: "Dash",
+        help: "Shift: very fast for a moment",
+        body: Some(Body::Physics),
+        values: &[("dash", 0.0), ("looks_to", 1.0)],
+        lines: "every frame\n  if key left or key a\n    looks_to = -1\n  if key right or key d\n    looks_to = 1\n  dash -= dt\n  if pressed shift and dash < -0.4\n    dash = 0.15\n    play shoot\n  if dash > 0\n    vx = looks_to * 900\n    vy = 0",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Body,
+        name: "Crouch",
+        help: "The down key makes it half as high",
+        lines: "every frame\n  if key down or key s\n    scaley = 0.5\n  else\n    scaley = 1",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Move,
+        name: "Climb ...",
+        help: "A ladder: up and down while it touches it",
+        asks: true,
+        body: Some(Body::Physics),
+        lines: "touch OTHER\n  vy = 900 * dt\n  if key up or key w\n    vy = 160\n  if key down or key s\n    vy = -160",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Jump,
+        name: "Jump off walls: ...",
+        help: "Space next to this wall jumps away from it",
+        asks: true,
+        body: Some(Body::Physics),
+        lines: "every frame\n  if pressed space and not ground\n    if ray(x, y, x - 40, y, OTHER) < 40\n      vx = 400\n      vy = 450\n      play jump\n    if ray(x, y, x + 40, y, OTHER) < 40\n      vx = -400\n      vy = 450\n      play jump",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Repeat,
+        name: "Walk to and fro",
+        help: "100 to both sides of where it begins",
+        values: &[("home", 0.0), ("way", 1.0)],
+        lines: "start\n  home = x\nevery frame\n  x += way * 80 * dt\n  if x > home + 100\n    way = -1\n  if x < home - 100\n    way = 1",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Repeat,
+        name: "Moving platform",
+        help: "Solid, goes up and down and carries others",
+        body: Some(Body::Solid),
+        values: &[("home", 0.0), ("since", 0.0)],
+        lines: "start\n  home = y\nevery frame\n  since += dt\n  y = home + sin(since * 90) * 80",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Eye,
+        name: "Guard: sees ...",
+        help: "It comes when the other one is near, and stays otherwise",
+        asks: true,
+        values: &[("sees", 300.0), ("speed", 120.0)],
+        lines: "every frame\n  let away = distance(x, y, OTHER.x, OTHER.y)\n  # So that walls hide you: and ray(x, y, OTHER.x, OTHER.y, Wall) > away - 1\n  if away < sees and away > 4\n    x += (OTHER.x - x) / away * speed * dt\n    y += (OTHER.y - y) / away * speed * dt",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Destroyed,
+        name: "Health: hurt by ...",
+        help: "Three lives. After a hit it is safe for a second",
+        asks: true,
+        values: &[("health", 3.0), ("safe", 0.0)],
+        lines: "every frame\n  safe = max(safe - dt, 0)\ntouch OTHER\n  if safe == 0\n    health -= 1\n    safe = 1\n    play hit\n    shake 6\n    if health <= 0\n      burst explosion\n      play explode\n      remove me",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Flag,
+        name: "Checkpoint at ...",
+        help: "It comes back to the last one that it touched after a fall",
+        asks: true,
+        values: &[("back_x", 0.0), ("back_y", 0.0)],
+        lines: "start\n  back_x = x\n  back_y = y\ntouch OTHER\n  back_x = other.x\n  back_y = other.y\nevery frame\n  if y < back_y - 800\n    x = back_x\n    y = back_y\n    play lose",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Keys,
+        name: "Use ... with E",
+        help: "Next to it, the key E does something. Write what",
+        asks: true,
+        lines: "touch OTHER\n  if pressed e\n    play click",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Shoot,
+        name: "Shoot to the mouse ...",
+        help: "A click makes one that flies there. Give that one: Fly ahead",
+        asks: true,
+        lines: "every frame\n  if pressed mouse\n    make OTHER at x, y\n      angle = toward(x, y, mouse.x, mouse.y)\n    play shoot",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Bolt,
+        name: "Fly ahead",
+        help: "To where it is turned, for 3 seconds. For shots",
+        values: &[("fast", 600.0), ("flown", 0.0)],
+        lines: "every frame\n  x += cos(angle) * fast * dt\n  y += sin(angle) * fast * dt\n  flown += dt\n  if flown > 3\n    remove me",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Bolt,
+        name: "Laser to the mouse",
+        help: "A red line while the mouse is down",
+        lines: "every frame\n  if key mouse\n    line to mouse.x, mouse.y color 255 60 60 thick 4",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Mouse,
+        name: "Drag with the mouse",
+        help: "Take it, move it and let it go",
+        values: &[("taken", 0.0)],
+        lines: "every frame\n  if over and pressed mouse\n    taken = 1\n  if not key mouse\n    taken = 0\n  if taken == 1\n    x = mouse.x\n    y = mouse.y",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Light,
+        name: "Flicker like fire",
+        help: "Its light is not always equally strong",
+        settings: &[("light", "200 255 190 110")],
+        lines: "every frame\n  bright = 1 + sin(time * 700) * 0.08 + random(-0.08, 0.08)",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Clock,
+        name: "Slow motion",
+        help: "While Q is down, time goes by slowly",
+        lines: "every frame\n  if key q\n    time.speed = 0.3\n  else\n    time.speed = 1",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Clock,
+        name: "Count down",
+        help: "60 seconds for the whole game, then a sound. Show it: text {seconds_left}",
+        shared: &[("seconds_left", 60.0)],
+        game: "every 1 seconds\n  if seconds_left > 0\n    seconds_left -= 1\n    if seconds_left == 0\n      play lose",
+        ..NOTHING
+    },
+    Ready {
+        sign: Sign::Screen,
+        name: "Seen only inside ...",
+        help: "For lists that scroll with the wheel, and for windows",
+        asks: true,
+        setting: Some("inside"),
+        lines: "every frame\n  y -= mouse.wheel * 40",
+        ..NOTHING
+    },
 ];
 
 /// What a new person with bones does by itself.
@@ -231,6 +393,11 @@ pub const LINES: &[(&str, &str)] = &[
     ("pause the game", "paused = 1"),
     ("an endless world", "every area 800 600\n  make Coin at area.x, area.y"),
     ("another language", "language German\n  \"Start\" = \"Los\""),
+    ("a line or laser", "line to 100, 50 color 255 60 60 thick 4"),
+    ("slow motion", "time.speed = 0.3"),
+    ("look to the mouse", "angle = toward(x, y, mouse.x, mouse.y)"),
+    ("tie with a rope", "tie to Coin rope 80 color 160 120 80"),
+    ("sounds as if under water", "muffle = 0.8"),
     ("repeat", "repeat 10\n  "),
     ("a note", "# "),
 ];

@@ -11,6 +11,8 @@ struct Control {
     ends: [String; 2],
     step: f32,
     hint: String,
+    /// What `options` offers.
+    choices: Vec<String>,
     most: f32,
 }
 
@@ -29,6 +31,7 @@ impl Control {
             ends: [end(to.map(|i| i - 1)), end(to.map(|i| i + 1))],
             step: behind("step").and_then(|n| n.parse().ok()).unwrap_or(0.0),
             hint: hint.into(),
+            choices: line.split('"').skip(1).step_by(2).map(String::from).collect(),
             most: behind("most").and_then(|n| n.parse().ok()).unwrap_or(40.0),
         }
     }
@@ -40,6 +43,9 @@ impl Control {
         }
         if tool == Tool::Slider && self.step > 0.0 {
             line += &format!(" step {}", number_text(self.step));
+        }
+        if tool == Tool::Options {
+            self.choices.iter().for_each(|c| line += &format!(" \"{c}\""));
         }
         if tool == Tool::Field {
             if !self.hint.is_empty() {
@@ -60,6 +66,7 @@ fn about(tool: Tool) -> (&'static str, &'static str, &'static str) {
         Tool::Switch => ("switch", "Switch", "Turns a value on and off: 1 and 0"),
         Tool::Bar => ("bar", "Bar", "Shows how big a value is, like health"),
         Tool::Field => ("field", "Text field", "The player writes words into it, like a name"),
+        Tool::Options => ("options", "Options", "The player chooses one of a few, like easy, normal or hard. The first one is 1"),
     }
 }
 
@@ -120,6 +127,14 @@ impl Editor {
                 }
                 if let Some(to) = self.ui.number(&format!("{name} step"), r, now.step, step_of(now.step), now.step == 0.0) {
                     new.step = to.max(0.0);
+                }
+            }
+            if tool == Tool::Options
+                && let Some(to) = self.one_word(f, &name, "Choices", &now.choices.join(", "), "At least two, with a comma between them. Then press Enter")
+            {
+                let all: Vec<String> = to.split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+                if all.len() >= 2 {
+                    new.choices = all;
                 }
             }
             if tool == Tool::Field {
@@ -191,6 +206,7 @@ mod tests {
             (Tool::Switch, "sound"),
             (Tool::Field, "name \"Your to name\" most 12"),
             (Tool::Field, "name"),
+            (Tool::Options, "hard \"Easy\" \"Very to hard\""),
         ] {
             assert_eq!(Control::read(line).line(tool), line);
         }

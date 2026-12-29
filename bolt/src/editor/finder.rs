@@ -87,10 +87,14 @@ const GAME: [(&str, &str, &str); 26] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 32] = [
+const BERRY: [(&str, &str, &str, &str); 36] = [
     ("States", "States", "state machine animator fsm transition behaviour ai idle run jump", "states"),
     ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
     ("Switch", "Menu", "menu settings toggle checkbox on off ui", "switch"),
+    ("Options", "Menu", "dropdown select list choose one of difficulty quality ui", "options"),
+    ("Wind", "Physics", "fan air area effector force zone jump pad", "wind"),
+    ("Magnet", "Physics", "attract pull push point effector force field planet", "magnet"),
+    ("Seen inside", "On the screen", "mask scroll view clip crop window", "inside"),
     ("Bar", "Menu", "health progress loading ui hud", "bar"),
     ("Text field", "Menu", "input write type name textbox ui", "field"),
     ("Round corners", "Menu", "panel button rounded box radius ui", "round"),

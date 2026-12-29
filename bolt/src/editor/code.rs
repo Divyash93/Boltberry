@@ -73,7 +73,7 @@ pub const KNOWN: &[&str] = &[
     "slider", "switch", "bar", "field", "step", "most", "round", "wide", "letters", "shown", "ready", "typing", "entered", "length",
     "track", "autoplay", "animation", "once", "stay", "faster", "slower", "opacity",
     "scale", "scalex", "scaley", "shear", "pivot", "pivotx", "pivoty", "center", "group",
-    "any", "after", "end", "list", "add", "from", "sort", "shuffle", "for", "each", "item", "has", "find", "sum", "highest", "lowest", "pick", "dialog", "say", "by", "choose", "talk", "talking",
+    "any", "after", "end", "list", "add", "from", "sort", "shuffle", "for", "each", "item", "has", "find", "sum", "highest", "lowest", "pick", "toward", "slide", "weld", "tied", "wind", "magnet", "inside", "options", "echo", "muffle", "line", "dialog", "say", "by", "choose", "talk", "talking",
 ];
 
 /// The parts of a line with their colours. Places are bytes.
