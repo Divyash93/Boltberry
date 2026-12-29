@@ -243,7 +243,7 @@ impl Draft {
 
     /// A slider and so on also gets a value of its own, which can be changed to another one.
     pub fn control(&mut self, berry: &str, setting: &str) -> Done {
-        for other in ["text", "picture", "bones", "video", "frames", "corners", "skin", "slider", "switch", "bar", "field", "options", "font"] {
+        for other in ["text", "picture", "bones", "video", "frames", "corners", "skin", "blend", "slider", "switch", "bar", "field", "options", "font"] {
             self.setting(Some(berry), other, None)?;
         }
         if setting != "bar" {
@@ -287,7 +287,7 @@ impl Draft {
     pub fn picture(&mut self, berry: &str, to: &str) -> Done {
         self.no_text(berry)?;
         self.no_relief_file(berry)?;
-        for other in ["text", "align", "bones", "skin", "video", "water", "waves", "reflect", "flow"] {
+        for other in ["text", "align", "bones", "skin", "blend", "video", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
         }
         if !to.starts_with('"') {
@@ -299,7 +299,7 @@ impl Draft {
     /// Shows a character with bones or a video. `which` is the name of the setting.
     pub fn moving(&mut self, berry: &str, which: &str, file: &str) -> Done {
         self.no_text(berry)?;
-        for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "video", "relief", "water", "waves", "reflect", "flow"] {
+        for other in ["text", "align", "picture", "frames", "corners", "bones", "skin", "blend", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), other, None)?;
         }
         self.setting(Some(berry), which, Some(&format!("\"{file}\"")))
@@ -310,7 +310,7 @@ impl Draft {
         if words.contains(['"', '\n']) {
             return Err("A text can not have a \" inside".into());
         }
-        for picture_only in ["picture", "frames", "corners", "bones", "skin", "video", "relief", "water", "waves", "reflect", "flow"] {
+        for picture_only in ["picture", "frames", "corners", "bones", "skin", "blend", "video", "relief", "water", "waves", "reflect", "flow"] {
             self.setting(Some(berry), picture_only, None)?;
         }
         let (_, part) = self.part(Some(berry))?;
@@ -323,7 +323,7 @@ impl Draft {
     /// Makes it water. What it looked like before is gone.
     pub fn water(&mut self, berry: &str) -> Done {
         for other in [
-            "text", "align", "font", "label", "picture", "frames", "corners", "bones", "skin", "video", "shader", "relief", "stands", "fixed", "clear", "parallax",
+            "text", "align", "font", "label", "picture", "frames", "corners", "bones", "skin", "blend", "video", "shader", "relief", "stands", "fixed", "clear", "parallax",
             "endless", "color",
         ] {
             self.setting(Some(berry), other, None)?;

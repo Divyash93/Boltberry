@@ -1223,6 +1223,7 @@ A finger that is on none of them is the mouse with its left button.
 | `animate "open" stay`, `stop animation` | Plays once and stays at its end. The other one ends every animation |
 | `opacity = 0.5`, `red = 255` | How see-through this one berry is, from 0 to 1, and its color: `red`, `green` and `blue` from 0 to 255. Also `glide opacity to 0 in 1` |
 | `animate "run"`, `animate "jump" once` | Plays a clip, or an animation of `bones`. The first clip plays by itself. `busy` is 1 while something plays once |
+| `animate "run" in 0.4`, `blend 0.3` | Only with `bones`: how many seconds it takes to get softly from one animation into the next. `blend` is for the whole berry, `in` for this one change, and 0 changes at once. Without them it is 0.2 |
 | `states idle run jump` | Names for what a berry is doing: `state = run`, `if state == jump`. `lasted` is how many seconds it is in this state |
 | `play coin here` | The sound comes from the place of the berry: from the left or right, and quieter far away |
 
@@ -1260,7 +1261,33 @@ A berry is in one state at a time. Each state says what happens in it, and when 
 `go to hurt` also works in every other line of the berry, for example under `touch Enemy`. With `animate "run"` in a state, each
 one has its own animation. Pieces can have states too, and a berry can add its own to them.
 
-In the editor, the tab **States** at the bottom shows them as boxes and arrows: pull from one state to another to make a way. In a
+**States inside states.** What is the same in some states stands once, in a state around them:
+
+    berry Hero
+      physics
+
+      state floor
+        go to air if pressed space
+
+        state idle
+          vx = 0
+          go to run if key left or key right
+
+        state run
+          every frame
+            vx = (key right - key left) * 260
+          go to idle if not key left and not key right
+
+      state air
+        vy = 620
+        go to floor after 0.2 if ground
+
+Here the hero can jump out of `idle` and out of `run`, with one line. The ways of the outer state count first. `state == floor` is true
+in both. `go to floor` begins with the first state inside it. The lines, `every frame` and `end` of the outer state do not
+begin again when it only changes inside, and its `after` counts the time in all of them together. `lasted` is the time in the inner one.
+
+In the editor, the tab **States** at the bottom shows them as boxes and arrows: pull from one state to another to make a way. Click a
+state and then **Inside** to put it into another one, or **State in it** for a new one. In a
 held game (F6), click a berry to see in which state it was at that moment, and which way it took. States become the same
 machine code as all other lines.
 
@@ -1493,8 +1520,8 @@ What professional 2D engines have and Boltberry does not have yet:
   tremble a little.
 - **Looks**: shadows of the sun fall on everything behind, also on the sky, and you can not choose what a lamp shines on. `inside` cuts with straight boxes only. Particles do not feel wind.
 - **Playing**: gestures with two fingers like a pinch, phones that shake, games for several players over the internet. No small map, and only one camera.
-- **States**: only one state at a time for each berry, no states inside states, and animations with bones do not blend
-  into each other by a time that you choose.
+- **States**: a berry has one state machine, not two that run side by side. Animations with bones blend by time,
+  not yet by a value like the speed.
 - **Making games**: apps for iPhones, Mac and Linux. In a browser and on Android a game uses one CPU core, and videos stay black.
 - **Speed**: finding what touches, and physics with things that turn, slopes or ropes, use one CPU core.
 - **3D** comes after 2D is complete.

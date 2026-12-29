@@ -101,7 +101,8 @@ pub enum What {
     Unstick(bool),
     /// An animation with bones. With true only once.
     /// How: once, and staying at its end.
-    Animate(String, bool, bool),
+    /// With once, with stay, and how many seconds it takes to get there.
+    Animate(String, bool, bool, Option<Expr>),
     StopAnimation,
     GoTo(String),
     NextLevel,
@@ -685,7 +686,7 @@ impl<'a> Rows<'a> {
                 && a == "animate"
             {
                 r.tokens = rest;
-                What::Animate(name.clone(), r.word("once"), r.word("stay"))
+                What::Animate(name.clone(), r.word("once"), r.word("stay"), if r.word("in") { Some(r.expr()?) } else { None })
             } else if matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "stop" && b == "animation") {
                 r.tokens = &r.tokens[2..];
                 What::StopAnimation
@@ -1089,8 +1090,7 @@ pub fn read(file: usize, text: &str) -> Result<Vec<Part>> {
                 if part.name.is_none() {
                     return fail(at, "States belong to a berry, not to the game");
                 }
-                let state = crate::states::read_state(at, state, inside, &mut part.blocks)?;
-                part.states.push(state);
+                crate::states::read_state(at, state, None, inside, &mut part.blocks, &mut part.states)?;
                 continue;
             }
             let when = if r.word("start") {

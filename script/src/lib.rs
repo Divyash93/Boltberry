@@ -368,7 +368,10 @@ pub struct KindInfo {
     /// The values that they move.
     pub tracked: Vec<tracks::Tracked>,
     /// Its states. The value `state` counts through them.
+    /// One with others in it comes after all of those, and is never in `state` itself.
     pub states: Vec<String>,
+    /// For each state the one that it is inside of. Empty if there are none like that.
+    pub outer: Vec<Option<usize>>,
     /// All ways from one state to another. Empty if the script changes the state itself.
     pub rules: Vec<Rule>,
     /// True if its states have lines of their own.
@@ -385,6 +388,8 @@ pub struct KindInfo {
     pub glides: Vec<(usize, usize)>,
     /// The clothes of a character with bones, if it has more than one kind.
     pub skin: Option<String>,
+    /// With bones: how many seconds it takes from one animation to the next one.
+    pub blend: Option<f32>,
     /// The colour of its light. It also has the values light, how far it shines, and bright.
     pub light: Option<[u8; 3]>,
     /// It stops the light of lamps. The value shadow says how much, from 0 to 1.
@@ -429,6 +434,26 @@ pub struct Relief {
 }
 
 impl KindInfo {
+    /// Which values of `state` mean this state: more than one if there are others in it. It begins in the first one.
+    pub fn state(&self, name: &str) -> Option<std::ops::Range<usize>> {
+        let place = self.states.iter().position(|s| s == name)?;
+        Some(self.first_in(place)..place + 1)
+    }
+
+    /// The state in which this one begins: itself, or the first one inside it.
+    pub fn first_in(&self, state: usize) -> usize {
+        let mut first = state;
+        while let Some(inside) = self.outer.iter().position(|o| *o == Some(first)) {
+            first = inside;
+        }
+        first
+    }
+
+    /// Is `state` this one, or somewhere inside it?
+    pub fn is_inside(&self, state: usize, outer: usize) -> bool {
+        (self.first_in(outer)..=outer).contains(&state)
+    }
+
     /// Is this column words and not a number?
     pub fn is_text(&self, column: usize) -> bool {
         self.texts.contains(&column)
@@ -579,6 +604,7 @@ impl Default for KindInfo {
             tracks: Vec::new(),
             tracked: Vec::new(),
             states: Vec::new(),
+            outer: Vec::new(),
             rules: Vec::new(),
             machine: false,
             choice: false,
@@ -587,6 +613,7 @@ impl Default for KindInfo {
             corner: None,
             glides: Vec::new(),
             skin: None,
+            blend: None,
             columns: Vec::new(),
             texts: Vec::new(),
         }

@@ -41,6 +41,8 @@ pub struct Cast {
     busy: usize,
     looped: usize,
     once: usize,
+    /// How many seconds it takes to get into those two.
+    blends: [usize; 2],
     id: usize,
     /// For every animation in the script: its number in the file of this kind.
     names: Vec<Option<usize>>,
@@ -70,6 +72,7 @@ pub fn find(program: &Program, kinds: &[KindId], puppets: &[Puppet]) -> Vec<Cast
             busy: column("busy"),
             looped: column("bones loop"),
             once: column("bones once"),
+            blends: ["blend loop", "blend once"].map(column),
             id: column("bones id"),
             names: program.animations.iter().map(name).collect(),
             first,
@@ -152,6 +155,7 @@ impl Cast {
             }
             let wanted = |column: usize| (table.column(column)[row] as i32).try_into().ok().and_then(|i: usize| *self.names.get(i)?);
             let (looped, once): (Option<usize>, Option<usize>) = (wanted(self.looped).or(self.first), wanted(self.once));
+            let blends = self.blends.map(|c| table.column(c)[row]).map(|s| if s.is_finite() { s.max(0.0) } else { 0.0 });
             let skeleton = self.puppet.rig.skeleton.clone();
             let name = |i: usize| skeleton.animation_names().nth(i).unwrap_or_default();
             let actor = self.actors[id - 1].as_mut().expect("just looked for");
@@ -162,12 +166,14 @@ impl Cast {
                 table.column_mut(self.once)[row] = -1.0;
                 if actor.once != Some(new) {
                     actor.once = Some(new);
+                    actor.character.set_default_fade(blends[1]);
                     actor.character.play(name(new), false);
                 }
             }
             if actor.once.is_none() && actor.looped != looped {
                 actor.looped = looped;
                 if let Some(new) = looped {
+                    actor.character.set_default_fade(blends[0]);
                     actor.character.play(name(new), true);
                 }
             }
@@ -331,6 +337,32 @@ mod tests {
             step(&mut world, &mut berries);
         }
         assert!(berries.table(kind).is_empty() && berries.table(kind).mesh.as_ref().unwrap().parts.is_empty());
+    }
+
+    #[test]
+    fn animations_blend_as_long_as_the_script_says() {
+        // The places of all points, some frames after it changed from one to the other.
+        let play = |name: &str, more: &str, how: &str| {
+            let script = format!("game\n  start\n    make Hero\nberry Hero\n  bones \"hero/showcase.json\"\n  size 200\n{more}  t = 0\n  every frame\n    t += 1\n    if t < 20\n      animate \"idle\"\n    else\n      animate \"run\"{how}\n");
+            let folder = Folder::new(name, &script);
+            let mut berries = Berries::default();
+            let mut world = world(folder.load().unwrap(), &mut berries);
+            let mut seen = Vec::new();
+            for _ in 0..90 {
+                world.step(&mut berries, 1.0 / 60.0);
+                seen.push(berries.table(world.kinds()[0]).mesh.as_ref().unwrap().vertices.iter().map(|v| Vec2::from(v.place)).collect::<Vec<_>>());
+            }
+            seen
+        };
+        let (cut, usual, long) = (play("cut", "", " in 0"), play("usual", "", ""), play("long", "", " in 0.8"));
+        let far = |a: &[Vec<Vec2>], b: &[Vec<Vec2>], frame: usize| a[frame].iter().zip(&b[frame]).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+        assert!(far(&usual, &cut, 24) > 1.0, "without a word it is soft too");
+        assert!(far(&usual, &cut, 38) < far(&long, &cut, 38) * 0.5, "a long one is still on its way");
+        assert!(far(&long, &cut, 80) < 1.0, "in the end all are the same: {}", far(&long, &cut, 80));
+        // The setting counts for all, and the line for itself.
+        let set = play("set", "  blend 0.8\n", "");
+        assert_eq!(set[38], long[38]);
+        assert_eq!(play("both", "  blend 0.8\n", " in 0")[24], cut[24]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The states of a berry as boxes, and the ways between them as arrows. In a held game it shows in
-//! which state a berry is at this moment, and which way it took there.
+//! which state a berry is at this moment, and which way it took there. A state with others in it is a
+//! box around them.
 
 use super::panel::ROW;
 use super::*;
@@ -24,6 +25,8 @@ pub(super) struct Machine {
     chosen: Option<Chosen>,
     /// The state from which a new way is being pulled, or with None from any state.
     pull: Option<Option<usize>>,
+    /// This state goes into the one that is clicked next.
+    moves: Option<String>,
 }
 
 /// Where every state stands: in a circle, the first one on the left. The last place is for "any state".
@@ -36,6 +39,102 @@ fn places(r: Rect, count: usize) -> Vec<Vec2> {
     // In a corner, where it hides no way.
     let any = r.middle() - half * Vec2::new(0.86, 1.0);
     (0..count).map(one).chain([any]).collect()
+}
+
+/// How much room each state needs with everything in it, and where it stands in the one around it.
+struct Boxes {
+    size: Vec<Vec2>,
+    from: Vec<Vec2>,
+    all: Vec2,
+}
+
+/// Puts boxes into rows. `gap` is the room between them.
+fn rows(items: &[usize], size: &[Vec2], from: &mut [Vec2], gap: Vec2, long: usize) -> Vec2 {
+    let mut all = Vec2::ZERO;
+    for row in items.chunks(long) {
+        let high = row.iter().map(|i| size[*i].y).fold(0.0, f32::max);
+        if all.y > 0.0 {
+            all.y += gap.y;
+        }
+        let mut x = 0.0;
+        for i in row {
+            from[*i] = Vec2::new(x, all.y + (high - size[*i].y) * 0.5);
+            x += size[*i].x + gap.x;
+        }
+        all = Vec2::new(all.x.max(x - gap.x), all.y + high);
+    }
+    all
+}
+
+/// Boxes in boxes. `names` is how big the words of each one are, and the last one is for "any state".
+fn boxes(kind: &KindInfo, names: &[Vec2], gap: Vec2) -> Boxes {
+    let (mut size, mut from) = (names.to_vec(), vec![Vec2::ZERO; names.len()]);
+    // Everything inside of a state comes before it.
+    for i in 0..kind.states.len() {
+        let inside: Vec<usize> = (0..i).filter(|n| kind.outer[*n] == Some(i)).collect();
+        if !inside.is_empty() {
+            let room = rows(&inside, &size, &mut from, gap, if inside.len() < 5 { 2 } else { 3 });
+            inside.iter().for_each(|n| from[*n] += Vec2::new(12.0, HIGH + 8.0));
+            size[i] = Vec2::new(names[i].x.max(room.x + 24.0), HIGH + room.y + 20.0);
+        }
+    }
+    let last = names.len() - 1;
+    let outside: Vec<usize> = [last].into_iter().chain((0..last).filter(|i| kind.outer[*i].is_none())).collect();
+    let all = rows(&outside, &size, &mut from, gap, 4);
+    Boxes { size, from, all }
+}
+
+/// The outer states in a circle, or nothing if they would touch each other.
+fn around(r: Rect, kind: &KindInfo, made: &Boxes) -> Option<Vec<Rect>> {
+    let last = made.size.len() - 1;
+    let outside: Vec<usize> = (0..last).filter(|i| kind.outer[*i].is_none()).collect();
+    let mut all: Vec<Rect> = made.size.iter().map(|size| Rect { at: r.at + Vec2::new(4.0, 4.0), size: *size }).collect();
+    let mut seen = vec![all[last]];
+    for (n, i) in outside.iter().enumerate() {
+        let size = made.size[*i];
+        let half = ((r.size - size) * 0.5 - Vec2::new(18.0, 5.0)).min(Vec2::new(420.0, 220.0));
+        if half.min_element() < 0.0 {
+            return None;
+        }
+        let turn = n as f32 / outside.len() as f32 * std::f32::consts::TAU;
+        let middle = r.middle() + if outside.len() < 2 { Vec2::ZERO } else { Vec2::new(-turn.cos(), -turn.sin()) * half };
+        let place = Rect { at: (middle - size * 0.5).round(), size };
+        if seen.iter().any(|s| s.cut(place.shrink(-12.0)).size.min_element() > 0.0) {
+            return None;
+        }
+        seen.push(place);
+        all[*i] = place;
+    }
+    // From the outside to the inside.
+    for i in (0..last).rev() {
+        if let Some(outer) = kind.outer[i] {
+            all[i].at = all[outer].at + made.from[i];
+        }
+    }
+    Some(all)
+}
+
+/// The place of every state and of "any state".
+fn nested(r: Rect, kind: &KindInfo, names: &[Vec2]) -> Vec<Rect> {
+    let room = r.size - Vec2::new(40.0, 12.0);
+    // Around a circle, like states without others in them, if there is enough room for that.
+    for gap in [1.0, 0.8, 0.6, 0.45] {
+        if let Some(found) = around(r, kind, &boxes(kind, names, Vec2::new(150.0, 60.0) * gap)) {
+            return found;
+        }
+    }
+    let made = [1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.1].map(|g| boxes(kind, names, Vec2::new(150.0, 60.0) * g));
+    let made = made.iter().find(|b| b.all.cmple(room).all()).unwrap_or(&made[6]);
+    let start = (r.at + (r.size - made.all) * 0.5).max(r.at + Vec2::new(18.0, 4.0)).round();
+    let place = |mut i: usize| {
+        let mut at = start + made.from[i];
+        while let Some(Some(outer)) = kind.outer.get(i) {
+            i = *outer;
+            at += made.from[i];
+        }
+        at
+    };
+    (0..names.len()).map(|i| Rect { at: place(i), size: made.size[i] }).collect()
 }
 
 /// Where a line from the middle of a box leaves it.
@@ -93,8 +192,52 @@ impl Draft {
         let deep = lines[at].len() - lines[at].trim_start().len();
         let last = at + block(&lines, at);
         let space = lines[at + 1..last].iter().find(|l| !l.trim().is_empty()).map_or(deep + 2, |l| l.len() - l.trim_start().len());
+        // In front of the states inside, so one sees that it belongs to the outer one.
+        let last = lines[at + 1..last].iter().position(|l| l.len() - l.trim_start().len() == space && l.trim_start().starts_with("state "))
+            .map_or(last, |i| at + 1 + i);
+        let last = last - lines[at + 1..last].iter().rev().take_while(|l| l.trim().is_empty()).count();
         let new = format!("{}{way}", " ".repeat(space));
         self.with(&path, |text| with_lines(text, last, 0, &[new]))
+    }
+
+    /// Where a state is written in this berry: the line, and how many belong to it.
+    fn state_lines(&mut self, berry: &str, name: &str) -> Result<(PathBuf, usize, usize), String> {
+        let (path, first, count) = self.berry_lines(berry)?;
+        let lines: Vec<&str> = self.texts[&path].lines().collect();
+        let head = |l: &str| l.split('#').next().unwrap_or("").split_whitespace().eq(["state", name]);
+        let at = (first..first + count).find(|i| head(lines[*i])).ok_or(format!("{name} is not written in {berry}, maybe in one of its pieces"))?;
+        Ok((path, at, block(&lines, at)))
+    }
+
+    /// Moves a state with everything in it into another one, or out of all.
+    fn put_inside(&mut self, berry: &str, name: &str, into: Option<&str>) -> Result<(), String> {
+        let (path, at, count) = self.state_lines(berry, name)?;
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let text = self.texts[&path].clone();
+        let lines: Vec<String> = text.lines().skip(at).take(count).map(str::to_string).collect();
+        self.with(&path, |text| {
+            // Without two empty lines where it was.
+            let empty = |i: usize| text.lines().nth(i).is_none_or(|l| l.trim().is_empty());
+            let more = (at > 0 && empty(at - 1) && empty(at + count) && at + count < text.lines().count()) as usize;
+            with_lines(text, at, count + more, &[])
+        })?;
+        let (to, deep) = match into {
+            Some(into) => {
+                let (_, at, count) = self.state_lines(berry, into)?;
+                let lines: Vec<&str> = self.texts[&path].lines().collect();
+                let inside = lines[at + 1..at + count].iter().find(|l| !l.trim().is_empty());
+                (at + count, inside.map_or(indent(lines[at]) + 2, |l| indent(l)))
+            }
+            None => {
+                let (_, first, count) = self.berry_lines(berry)?;
+                let deep = self.texts[&path].lines().skip(first + 1).take(count - 1).find(|l| !l.trim().is_empty()).map_or(2, indent);
+                (first + count, deep)
+            }
+        };
+        let old = indent(&lines[0]);
+        let moved = lines.iter().map(|l| if l.trim().is_empty() { String::new() } else { " ".repeat(indent(l) - old + deep) + l.trim_start() });
+        let new: Vec<String> = [String::new()].into_iter().chain(moved).collect();
+        self.with(&path, |text| with_lines(text, to, 0, &new))
     }
 
     /// Other words for a way, or none to take it out.
@@ -124,13 +267,18 @@ impl Draft {
         let (path, first, count) = self.berry_lines(berry)?;
         let text = self.texts[&path].clone();
         let lines: Vec<&str> = text.lines().collect();
+        // The states inside go away with it.
+        let mut gone = vec![name];
+        for i in (first..first + count).filter(|i| lines[*i].split_whitespace().take(2).eq(["state", name])) {
+            gone.extend(lines[i + 1..i + block(&lines, i)].iter().filter_map(|l| l.trim().strip_prefix("state ")?.split_whitespace().next()));
+        }
         let mut kept = Vec::new();
         let mut i = first;
         while i < first + count {
             let words: Vec<&str> = lines[i].split_whitespace().collect();
             match words[..] {
-                ["state", n, ..] if n == name => i += block(&lines, i),
-                ["go", "to", n, ..] if n == name => i += 1,
+                ["state", n, ..] if gone.contains(&n) => i += block(&lines, i),
+                ["go", "to", n, ..] if gone.contains(&n) => i += 1,
                 _ => {
                     kept.push(lines[i].to_string());
                     i += 1;
@@ -242,7 +390,45 @@ impl Editor {
                     self.change("", format!("{name} is gone. Ctrl+Z brings it back"), move |d| d.remove_state(&berry, &name));
                 }
                 if self.ui.sign_button(line(2.0), Some(Sign::Code), "What happens in it", Style::Plain) {
+                    let (berry, name) = (berry.clone(), name.clone());
                     self.later(move |e, _| e.show_state(&berry, &name));
+                }
+                // Which one it is inside of.
+                let place = kind.states.iter().position(|s| *s == name);
+                let outer = place.and_then(|i| *kind.outer.get(i)?).map(|o| kind.states[o].clone());
+                let words = Rect { size: Vec2::new(46.0, ROW), ..line(3.0) };
+                self.ui.text("Inside", words.at.x + 2.0, words.middle().y, SMALL, DIM, Align::Left);
+                let free = if outer.is_some() { 22.0 } else { 0.0 };
+                let r3 = Rect::new(words.end().x, words.at.y, r.size.x - words.size.x - free, ROW);
+                let moves = self.machine.moves.is_some();
+                if self.ui.over(r3) {
+                    self.hint = "Click here and then on another state. Ways and lines of the outer one count for every state inside it".into();
+                }
+                let word = if moves { "Click a state" } else { outer.as_deref().unwrap_or("Nothing") };
+                let word = self.ui.fit(word, SMALL, r3.size.x - 24.0);
+                if self.ui.sign_button(r3, Some(Sign::Machine), &word, if moves { Style::On } else { Style::Plain }) {
+                    self.machine.moves = (!moves).then(|| name.clone());
+                }
+                if outer.is_some() {
+                    let out = Rect::new(r.end().x - 19.0, r3.at.y, 19.0, ROW);
+                    if self.ui.over(out) {
+                        self.hint = "Takes it out".into();
+                    }
+                    if self.ui.sign_button(out, Some(Sign::Cross), "", Style::Ghost) {
+                        let (berry, name) = (berry.clone(), name.clone());
+                        self.change("", format!("{name} is on its own now"), move |d| d.put_inside(&berry, &name, None));
+                    }
+                }
+                if self.ui.over(line(4.0)) {
+                    self.hint = format!("A new state inside of {name}, for what is a little different in it");
+                }
+                if self.ui.sign_button(line(4.0), Some(Sign::Plus), "State in it", Style::Plain) {
+                    let new = (1..).map(|n| format!("state{n}")).find(|n| !kind.states.contains(n)).unwrap();
+                    self.machine.chosen = Some(Chosen::State(new.clone()));
+                    self.change("", format!("{new} is inside of {name}"), move |d| {
+                        d.new_state(&berry, &format!("state {new}"), &[])?;
+                        d.put_inside(&berry, &new, Some(&name))
+                    });
                 }
             }
             Some(Chosen::Way(at)) if kind.rules.iter().any(|w| w.at == at) => {
@@ -298,23 +484,43 @@ impl Editor {
     fn state_graph(&mut self, r: Rect, kind: &KindInfo, now: Option<(usize, Option<At>)>, edit: bool) {
         let Some(program) = self.play.version().map(|v| v.program.clone()) else { return };
         let count = kind.states.len();
-        let at = places(r, count);
         let any = edit || kind.rules.iter().any(|w| w.from.is_none());
-        let half: Vec<Vec2> = kind.states.iter().map(String::as_str).chain(["any state"]).map(|n| Vec2::new(self.ui.width(n, SMALL) * 0.5 + 11.0, HIGH * 0.5)).collect();
-        let node = |i: usize| Rect { at: at[i] - half[i], size: half[i] * 2.0 };
+        let names: Vec<Vec2> = kind.states.iter().map(String::as_str).chain(["any state"]).map(|n| Vec2::new(self.ui.width(n, SMALL) + 22.0, HIGH)).collect();
+        let place: Vec<Rect> = if kind.outer.is_empty() {
+            places(r, count).into_iter().zip(&names).map(|(at, size)| Rect { at: at - *size * 0.5, size: *size }).collect()
+        } else {
+            nested(r, kind, &names)
+        };
+        let node = |i: usize| place[i];
+        let whole = |i: usize| i < count && kind.first_in(i) != i;
+        // The words of a state with others in it.
+        let title = |i: usize| Rect { at: node(i).at, size: Vec2::new(names[i].x, HIGH) };
+        // A way to a state inside of it begins at the words.
+        let end = |i: usize, other: usize| if whole(i) && other < count && kind.is_inside(other, i) { title(i) } else { node(i) };
         let mouse = self.ui.mouse;
         self.ui.only_in(r);
+        let under = (0..count).find(|i| node(*i).has(mouse));
+        let is_on = |chosen: &Option<Chosen>, i: usize| match now {
+            Some((state, _)) => i < count && kind.is_inside(state, i),
+            None => i < count && *chosen == Some(Chosen::State(kind.states[i].clone())),
+        };
+        for i in (0..count).rev().filter(|i| whole(*i)) {
+            let on = is_on(&self.machine.chosen, i);
+            self.ui.round(node(i).shrink(-1.0), if on { LEMON } else { LIT }, ROUND + 1.0);
+            self.ui.round(node(i), PANEL, ROUND);
+        }
         let mut labels = Vec::new();
         for (n, way) in kind.rules.iter().enumerate() {
             let from = way.from.unwrap_or(count);
             if from == way.to {
                 continue;
             }
-            let straight = (at[way.to] - at[from]).normalize_or(Vec2::X);
+            let (start, goal) = (end(from, way.to), end(way.to, from));
+            let straight = (goal.middle() - start.middle()).normalize_or(Vec2::X);
             // Two ways between the same states are beside each other.
             let same = kind.rules[..n].iter().filter(|w| (w.from, w.to) == (way.from, way.to)).count() as f32;
             let aside = straight.perp() * (5.0 + same * 14.0);
-            let (a, b) = (edge(at[from], half[from], straight) + aside, edge(at[way.to], half[way.to] + 3.0, -straight) + aside);
+            let (a, b) = (edge(start.middle(), start.size * 0.5, straight) + aside, edge(goal.middle(), goal.size * 0.5 + 3.0, -straight) + aside);
             let taken = now.is_some_and(|n| n.1 == Some(way.at));
             let on = taken || edit && self.machine.chosen == Some(Chosen::Way(way.at));
             let color = if on { LEMON } else { FAINT };
@@ -344,27 +550,37 @@ impl Editor {
             }
         }
         if let Some(from) = self.machine.pull.filter(|_| edit) {
-            self.ui.line(at[from.unwrap_or(count)], mouse, 1.6, LEMON);
+            let from = from.unwrap_or(count);
+            let from = if whole(from) { title(from) } else { node(from) };
+            self.ui.line(from.middle(), mouse, 1.6, LEMON);
         }
         for i in 0..count + any as usize {
             let (name, r) = (kind.states.get(i).map_or("any state", |s| s), node(i));
-            let over = self.ui.over(r) && edit;
-            let on = match now {
-                Some((state, _)) => state == i,
-                None => i < count && self.machine.chosen == Some(Chosen::State(name.into())),
-            };
-            self.ui.cover_texts(r);
-            self.ui.round(r.shrink(-1.0), if on { LEMON } else { LIT }, if i == count { HIGH } else { ROUND + 1.0 });
-            self.ui.round(r, if on { LEMON_DEEP } else if over { LIT } else { BUTTON }, if i == count { HIGH } else { ROUND });
-            self.ui.strong(name, r.middle().x, r.middle().y, SMALL, if on { LEMON } else { TEXT }, Align::Center);
+            let over = self.ui.over(r) && edit && under.is_none_or(|u| u == i);
+            let on = is_on(&self.machine.chosen, i);
+            if whole(i) {
+                self.ui.strong(name, r.at.x + 11.0, r.at.y + HIGH * 0.5, SMALL, if on { LEMON } else if over { TEXT } else { DIM }, Align::Left);
+            } else {
+                self.ui.cover_texts(r);
+                self.ui.round(r.shrink(-1.0), if on { LEMON } else { LIT }, if i == count { HIGH } else { ROUND + 1.0 });
+                self.ui.round(r, if on { LEMON_DEEP } else if over { LIT } else { BUTTON }, if i == count { HIGH } else { ROUND });
+                self.ui.strong(name, r.middle().x, r.middle().y, SMALL, if on { LEMON } else { TEXT }, Align::Center);
+            }
             if i == 0 {
                 // The state in which it begins.
                 self.ui.line(r.at + Vec2::new(-14.0, HIGH * 0.5), r.at + Vec2::new(-4.0, HIGH * 0.5), 1.6, LEMON);
             }
             if over && self.machine.pull.is_none() {
-                self.hint = if i == count { "Ways from here work in every state" } else if i == 0 { "It begins in this state. Pull to another one to make a way" } else { "Pull to another state to make a way" }.into();
+                self.hint = if i == count { "Ways from here work in every state" } else if i == 0 { "It begins in this state. Pull to another one to make a way" } else if whole(i) { "Ways from here work in every state inside it" } else { "Pull to another state to make a way" }.into();
             }
-            if edit && self.ui.take_pressed(r) {
+            if over && self.ui.take_pressed(r) {
+                if let Some(moved) = self.machine.moves.take() {
+                    if i < count && !kind.states.iter().position(|s| *s == moved).is_none_or(|m| kind.is_inside(i, m)) {
+                        let (berry, into) = (kind.name.clone(), name.to_string());
+                        self.change("", format!("{moved} is inside of {into}"), move |d| d.put_inside(&berry, &moved, Some(&into)));
+                    }
+                    continue;
+                }
                 self.machine.pull = Some((i < count).then_some(i));
             }
         }
@@ -442,6 +658,33 @@ mod tests {
         d.way(Path::new("game.berry"), 5, None).unwrap();
         text(&d);
         assert!(d.rename_state("A", "idle", "two words").is_err());
+    }
+
+    #[test]
+    fn states_go_into_others_and_out_again() {
+        let mut d = draft("berry A\n  size 5\n\n  state idle\n    go to run if key right\n\n  state run\n    x = 1\n    go to idle after 1\n\n  state fall\n    go to idle after 1\nberry B\n  size 6\n");
+        d.new_state("A", "state move", &[]).unwrap();
+        d.put_inside("A", "idle", Some("move")).unwrap();
+        d.put_inside("A", "run", Some("move")).unwrap();
+        assert!(text(&d).ends_with("  state move\n\n    state idle\n      go to run if key right\n\n    state run\n      x = 1\n      go to idle after 1\nberry B\n  size 6\n"), "{}", text(&d));
+        d.new_way("A", "state move", "fall").unwrap();
+        assert!(text(&d).contains("  state move\n    go to fall after 1\n"), "{}", text(&d));
+        let kind = |d: &Draft| Program::new(&[text(d)]).unwrap_or_else(|_| panic!()).kinds[0].clone();
+        let inside = kind(&d);
+        assert_eq!((inside.states.join(" "), inside.outer.clone()), ("fall idle run move".into(), vec![None, Some(3), Some(3), None]));
+        // Nothing lies on something else.
+        let r = Rect::new(0.0, 0.0, 700.0, 260.0);
+        let place = nested(r, &inside, &[Vec2::new(60.0, HIGH); 5]);
+        for (a, b) in [(0, 1), (0, 3), (1, 2), (0, 4), (3, 4)] {
+            assert_eq!(place[a].cut(place[b]).size.min_element(), 0.0, "{a} {b} {place:?}");
+        }
+        assert!(place.iter().all(|p| p.cut(r) == *p) && place[1].cut(place[3]) == place[1], "{place:?}");
+        d.put_inside("A", "run", None).unwrap();
+        assert_eq!(kind(&d).outer, [None, Some(2), None, None]);
+        assert!(d.put_inside("A", "move", Some("idle")).is_err(), "not into itself");
+        let mut d = draft("berry A\n  state a\n    go to c after 1\n  state b\n    state c\n      state e\n    state d\n  state f\n    go to e after 2\n");
+        d.remove_state("A", "b").unwrap();
+        assert_eq!(text(&d), "berry A\n  state a\n  state f\n");
     }
 
     #[test]

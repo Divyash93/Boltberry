@@ -204,6 +204,7 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
+<p>States inside states, and choosing how long animations with bones take to blend, are newer than version 0.3.1, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
@@ -414,6 +415,7 @@ extra file for it. It is written in the script, and the editor draws it as boxes
 <ul>
 <li>Choose a berry, press <strong>+ Add something</strong> and then <strong>States</strong>, or open the tab <strong>States</strong> at the bottom.</li>
 <li>Pull from one state to another to make a way. Click its words to say when it is open.</li>
+<li>States can have states inside. What stand and run have in common, like the jump, is written once in the state around them.</li>
 <li>Press F6 in a running game and click a berry. You see in which state it is and which way it took. Go back in time, and the picture goes back too.</li>
 </ul>
 {more("State machines")}

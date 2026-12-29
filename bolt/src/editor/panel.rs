@@ -604,7 +604,7 @@ impl Editor {
     }
 
     /// What a character with bones can do, and what it wears.
-    fn moving_part(&mut self, f: &mut Flow, kind: &KindInfo) {
+    fn moving_part(&mut self, f: &mut Flow, part: &Part, kind: &KindInfo) {
         if let boltberry_script::Picture::Bones(i) = kind.picture
             && let Some(puppet) = self.play.pictures.puppets.get(i)
         {
@@ -614,6 +614,9 @@ impl Editor {
                 let text = format!("In the script: animate \"{first}\", or animate \"{first}\" once. It can: {}", names.join(", "));
                 f.note(&mut self.ui, &text);
             }
+            self.explained(f, "Seconds from one animation to the next one. 0 changes at once. In the script for one of them: animate \"run\" in 0.4", |e, f| {
+                e.one_number(f, Some(part), "Blend", "blend", kind.blend.unwrap_or(0.2), 0.05, [0.0, 10.0]);
+            });
             if skins.len() > 1 {
                 f.note(&mut self.ui, "Skin");
                 for skin in skins {
@@ -696,7 +699,7 @@ impl Editor {
             self.picture_list(f, part, kind, &now, moves.is_some());
         }
         if bones {
-            self.moving_part(f, kind);
+            self.moving_part(f, part, kind);
         }
 
         if !is_text && now.starts_with('"') && !boltberry_script::is_drawing(now.trim_matches('"')) && moves.is_none() && (kind.frames.is_some() || self.wants("frames")) {

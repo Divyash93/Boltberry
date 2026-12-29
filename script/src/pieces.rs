@@ -182,7 +182,7 @@ fn leave_out(part: &Part, given: &mut Given) {
         gone.extend(["align", "frames"]);
     }
     if says("picture").or(says("text")).or(says("video")).is_some() {
-        gone.push("skin");
+        gone.extend(["skin", "blend"]);
     }
     given.settings.retain(|(_, s)| !gone.contains(&s.1.as_str()));
 }

@@ -1846,6 +1846,46 @@ mod tests {
     }
 
     #[test]
+    fn states_can_have_states_inside() {
+        let script = "game\n  start\n    make Hero\n    make Other\nberry Hero\n  log = 0\n  frames = 0\n  here = 0\n  away = 0\n\
+            \u{20} state alive\n    log = log * 10 + 1\n    go to dead if pressed d\n    go to tired after 0.55\n    every frame\n      frames += 1\n    end\n      log = log * 10 + 9\n\
+            \u{20}   state idle\n      log = log * 10 + 2\n      go to run if key right\n\
+            \u{20}   state run\n      log = log * 10 + 3\n      go to idle if not key right\n      end\n        log = log * 10 + 4\n\
+            \u{20}   state tired\n      log = log * 10 + 5\n\
+            \u{20} state dead\n    log = log * 10 + 6\n    go to alive if pressed up\n\
+            \u{20} every frame\n    if state == alive\n      here += 1\n    if state != alive\n      away += 1\n\
+            berry Other\n  state only\n    x = 1\n";
+        let mut t = Test::new(script);
+        let info = &t.world.program().kinds[0];
+        assert_eq!((info.states.join(" "), info.outer.clone()), ("idle run tired alive dead".into(), vec![Some(3), Some(3), Some(3), None, None]));
+        assert_eq!((info.state("alive"), info.state("run"), info.first_in(3)), (Some(0..4), Some(1..2), 0));
+        assert!(info.is_inside(2, 3) && !info.is_inside(4, 3) && info.is_inside(4, 4));
+        assert!(t.world.program().kinds[1].outer.is_empty() && !t.world.program().kinds[1].columns.iter().any(|c| c.0 == "state left"), "it costs nothing if it is not used");
+        const FAR: [f32; 2] = [400.0, 300.0];
+        let see = |t: &Test, n: &str| t.values("Hero", n)[0];
+        t.press(&[], FAR, false);
+        assert_eq!(see(&t, "log"), 12.0, "the outer one begins first");
+        t.press(&["right"], FAR, true);
+        assert_eq!((see(&t, "log"), see(&t, "state")), (123.0, 1.0), "the outer one goes on");
+        t.press(&["d"], FAR, true);
+        assert_eq!((see(&t, "log"), see(&t, "state")), (123496.0, 4.0), "the ways of the outer one work in every inner one, and it ends last");
+        let (frames, here, away) = (see(&t, "frames"), see(&t, "here"), see(&t, "away"));
+        assert_eq!(frames, 2.0);
+        assert_eq!(here + away, 3.0);
+        t.press(&["up"], FAR, true);
+        assert_eq!(see(&t, "state"), 0.0, "it begins with the first one inside");
+        // Its own clock goes on while it changes inside, and the way does not close the others.
+        for i in 0..10 {
+            t.press(if i % 2 == 0 { &["right"] } else { &[] }, FAR, i % 2 == 0);
+            if see(&t, "state") == 2.0 {
+                assert!((4..8).contains(&i), "{i}");
+                return;
+            }
+        }
+        panic!("it was never tired");
+    }
+
+    #[test]
     fn lists_are_saved_and_begin_again() {
         let script = "game\n  list best\n  list bag \"Map\"\n  list now 1, 2\n  save best bag\n  every frame\n    if pressed up\n      add 7 to best\n      add \"a \\ b\" to bag\n      clear now\n    if pressed down\n      restart game\n";
         let mut t = Test::new(script);

@@ -737,6 +737,7 @@ belong together start further to the right.</p>
 <tr><td><code>animate "open" stay</code>, <code>stop animation</code></td><td>Plays once and stays at its end. The other one ends every animation</td></tr>
 <tr><td><code>opacity = 0.5</code>, <code>red = 255</code></td><td>How see-through this one berry is, from 0 to 1, and its color: <code>red</code>, <code>green</code> and <code>blue</code> from 0 to 255. Also <code>glide opacity to 0 in 1</code></td></tr>
 <tr><td><code>animate "run"</code>, <code>animate "jump" once</code></td><td>Plays a clip, or an animation of <code>bones</code>. The first clip plays by itself. <code>busy</code> is 1 while something plays once</td></tr>
+<tr><td><code>animate "run" in 0.4</code>, <code>blend 0.3</code></td><td>Only with <code>bones</code>: how many seconds it takes to get softly from one animation into the next. <code>blend</code> is for the whole berry, <code>in</code> for this one change, and 0 changes at once. Without them it is 0.2</td></tr>
 <tr><td><code>states idle run jump</code></td><td>Names for what a berry is doing: <code>state = run</code>, <code>if state == jump</code>. <code>lasted</code> is how many seconds it is in this state</td></tr>
 <tr><td><code>play coin here</code></td><td>The sound comes from the place of the berry: from the left or right, and quieter far away</td></tr>
 </tbody></table></div>
@@ -767,7 +768,27 @@ belong together start further to the right.</p>
 <tr><td><code>any state</code></td><td>Ways that work from every state, like <code>go to dead if health &lt; 1</code></td></tr>
 </tbody></table></div>
 <p><code>go to hurt</code> also works in every other line of the berry, for example under <code>touch Enemy</code>. With <code>animate "run"</code> in a state, each one has its own animation. Pieces can have states too, and a berry can add its own to them.</p>
-<p>In the editor, the tab <strong>States</strong> at the bottom shows them as boxes and arrows: pull from one state to another to make a way. In a held game (F6), click a berry to see in which state it was at that moment, and which way it took. States become the same machine code as all other lines.</p>
+<p><strong>States inside states.</strong> What is the same in some states stands once, in a state around them:</p>
+<pre><code><span class="k">berry</span> <span class="n">Hero</span>
+  <span class="k">physics</span>
+
+  state floor
+    <span class="k">go</span> <span class="k">to</span> air <span class="k">if</span> <span class="k">pressed</span> space
+
+    state idle
+      vx = <span class="d">0</span>
+      <span class="k">go</span> <span class="k">to</span> run <span class="k">if</span> <span class="k">key</span> <span class="k">left</span> <span class="k">or</span> <span class="k">key</span> <span class="k">right</span>
+
+    state run
+      <span class="k">every</span> <span class="k">frame</span>
+        vx = (<span class="k">key</span> <span class="k">right</span> - <span class="k">key</span> <span class="k">left</span>) * <span class="d">260</span>
+      <span class="k">go</span> <span class="k">to</span> idle <span class="k">if</span> <span class="k">not</span> <span class="k">key</span> <span class="k">left</span> <span class="k">and</span> <span class="k">not</span> <span class="k">key</span> <span class="k">right</span>
+
+  state air
+    vy = <span class="d">620</span>
+    <span class="k">go</span> <span class="k">to</span> floor after <span class="d">0.2</span> <span class="k">if</span> ground</code></pre>
+<p>Here the hero can jump out of <code>idle</code> and out of <code>run</code>, with one line. The ways of the outer state count first. <code>state == floor</code> is true in both. <code>go to floor</code> begins with the first state inside it. The lines, <code>every frame</code> and <code>end</code> of the outer state do not begin again when it only changes inside, and its <code>after</code> counts the time in all of them together. <code>lasted</code> is the time in the inner one.</p>
+<p>In the editor, the tab <strong>States</strong> at the bottom shows them as boxes and arrows: pull from one state to another to make a way. Click a state and then <strong>Inside</strong> to put it into another one, or <strong>State in it</strong> for a new one. In a held game (F6), click a berry to see in which state it was at that moment, and which way it took. States become the same machine code as all other lines.</p>
 <h2 id="endless-worlds">Endless worlds</h2><pre><code><span class="k">game</span>
   <span class="k">camera</span> <span class="n">Player</span>
   <span class="k">every</span> <span class="k">area</span> <span class="d">800</span> <span class="d">600</span>

@@ -278,8 +278,13 @@ const SPIN: &str = "spin";
 const MOVING: [(&str, f32); 4] = [("frame", 0.0), ("row", 0.0), ("flip", 0.0), ("animate", 10.0)];
 
 /// Values of a berry with bones. `animate` is how fast it moves, and `busy` is 1 while something plays once.
-const BONES: [(&str, f32); 6] =
-    [("flip", 0.0), ("animate", 1.0), ("busy", 0.0), ("bones loop", -1.0), ("bones once", -1.0), ("bones id", 0.0)];
+const BONES: [(&str, f32); 8] = [
+    ("flip", 0.0), ("animate", 1.0), ("busy", 0.0), ("bones loop", -1.0), ("bones once", -1.0), ("bones id", 0.0),
+    ("blend loop", BLEND), ("blend once", BLEND),
+];
+
+/// Seconds from one animation with bones to the next one.
+const BLEND: f32 = 0.2;
 
 /// Values of a berry with keys: which animation it is in, and for how many seconds.
 const TRACKS: [(&str, f32); 2] = [("track now", -1.0), ("track at", 0.0)];
@@ -837,9 +842,8 @@ impl Scope<'_> {
                     return Ok(Num::Shared(i));
                 }
                 if let Some(state) = name.strip_prefix(crate::states::NAMED) {
-                    let states = self.kind.map(|k| self.all.kinds[k].states.iter());
-                    let place = states.and_then(|mut s| s.position(|s| s == state));
-                    return Ok(Num::Const(place.expect("the states are known") as f32));
+                    let place = self.kind.and_then(|k| self.all.kinds[k].state(state));
+                    return Ok(Num::Const(place.expect("the states are known").start as f32));
                 }
                 match name.as_str() {
                     "dt" => Num::Dt,
@@ -857,7 +861,7 @@ impl Scope<'_> {
                         Num::Const(self.all.languages.iter().position(|l| l.0 == *name).unwrap() as f32 + 1.0)
                     }
                     _ if self.kind.is_some_and(|k| self.all.kinds[k].states.contains(name)) => {
-                        Num::Const(self.all.kinds[self.kind.unwrap()].states.iter().position(|s| s == name).unwrap() as f32)
+                        Num::Const(self.all.kinds[self.kind.unwrap()].state(name).unwrap().start as f32)
                     }
                     "level" if !self.all.levels.is_empty() => self.hidden("level number", 1.0),
                     "over" if self.kind.is_some() => Num::Flag(self.over(self.kind.unwrap()).into()),
@@ -996,7 +1000,20 @@ impl Scope<'_> {
                     }
                 }
                 _ => {
+                    let names = [a, b].map(|e| if let Expr::Name(name) = &**e { Some(name.strip_prefix(crate::states::NAMED).unwrap_or(name)) } else { None });
                     let (a, b) = (self.any(at, a)?, self.any(at, b)?);
+                    if let (Op::Equal | Op::NotEqual, Some(kind)) = (op, self.kind) {
+                        // A state with others in it: it is in it while it is in one of those.
+                        let whole = |name: Option<&str>, n: &Num| {
+                            self.all.kinds[kind].state(name?).filter(|r| r.len() > 1 && matches!(n, Num::Const(c) if *c == r.start as f32))
+                        };
+                        let found = whole(names[1], &b).map(|r| (r, &a)).or_else(|| whole(names[0], &a).map(|r| (r, &b)));
+                        if let Some((all, n)) = found {
+                            let end = |op, place: usize| Yes::Compare(op, n.clone(), Num::Const(place as f32)).into();
+                            let yes = Yes::And(end(Op::MoreEqual, all.start), end(Op::Less, all.end));
+                            return Ok(Num::Flag(if *op == Op::Equal { yes } else { Yes::Not(yes.into()) }.into()));
+                        }
+                    }
                     match (self.is_text(&a), self.is_text(&b)) {
                         (true, true) if !matches!(op, Op::Equal | Op::NotEqual) => {
                             return fail(at, "Words can only be the same or not, like: if name == \"Anna\"");
@@ -1376,14 +1393,17 @@ impl Scope<'_> {
                 let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
                 Do::If(always, vec![Do::Me(column("clip loop"), Num::Const(-1.0)), Do::Me(column("clip once"), Num::Const(-1.0))], Vec::new())
             }
-            What::Animate(_, true, true) => return fail(at, "Write once, or stay. After \"once\" it goes back to the one before, with \"stay\" it stays at its end"),
-            What::Animate(name, once, stay) => {
+            What::Animate(_, true, true, _) => return fail(at, "Write once, or stay. After \"once\" it goes back to the one before, with \"stay\" it stays at its end"),
+            What::Animate(name, once, stay, blend) => {
                 let bones = |k: usize| matches!(self.all.kinds[k].picture, Picture::Bones(_));
                 if let Some(kind) = self.kind.filter(|k| {
                     let names = self.all.kinds[*k].animations();
                     // A character with bones can have tracks too. Every other name is one of its bones.
                     !names.is_empty() && (!bones(*k) || names.contains(&name.as_str()))
                 }) {
+                    if blend.is_some() {
+                        return fail(at, format!("\"in\" is for characters with bones. \"{name}\" is made of pictures or keys, so take out the \"in\""));
+                    }
                     let info = &self.all.kinds[kind];
                     let Some(place) = info.animations().iter().position(|n| n == name) else {
                         let hint = guess(name, info.animations().into_iter());
@@ -1404,8 +1424,14 @@ impl Scope<'_> {
                     self.all.animations.push(Animation { at, kind, name: name.clone() });
                     self.all.animations.len() - 1
                 });
-                let column = column_of(&self.all.kinds[kind], if *once { "bones once" } else { "bones loop" });
-                Do::Me(column.expect("every berry with bones has it"), Num::Const(place as f32))
+                let seconds = match blend {
+                    Some(e) => self.num(at, e)?,
+                    None => Num::Const(self.all.kinds[kind].blend.unwrap_or(BLEND)),
+                };
+                let columns = if *once { ["bones once", "blend once"] } else { ["bones loop", "blend loop"] };
+                let [which, long] = columns.map(|c| column_of(&self.all.kinds[kind], c).expect("every berry with bones has it"));
+                let always = Yes::Compare(Op::Equal, Num::Const(0.0), Num::Const(0.0));
+                Do::If(always, vec![Do::Me(which, Num::Const(place as f32)), Do::Me(long, seconds)], Vec::new())
             }
             What::Ask(ask) => {
                 let effect = match ask {
@@ -1929,12 +1955,15 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             return fail(part.at, format!("There are two berries called \"{name}\""));
         }
         let mut kind = KindInfo { name: name.clone(), built_in: part.at.file == usize::MAX, ..Default::default() };
+        let mut inner = Vec::new();
         if let Some(i) = rules.iter().position(|r| r.0 == *name) {
-            (kind.machine, kind.rules) = (true, rules.swap_remove(i).1);
+            let made = rules.swap_remove(i).1;
+            (kind.machine, kind.rules, kind.outer, inner) = (true, made.rules, made.outer, made.values);
         }
         let (mut reach, mut picture, mut file, mut frames, mut moving) = (None, None, None, None, None);
         // A setting that needs a body, and whether it must be one that moves.
         let mut power: Option<(At, f32)> = None;
+        let mut blend = None;
         let mut bodily: Option<(At, &String, bool)> = None;
         let mut zone: Vec<(&str, f32)> = Vec::new();
         let mut pivot = None;
@@ -1972,6 +2001,13 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     if moving.replace(*at).is_some() {
                         return fail(*at, "A berry can only show one thing. Make two berries");
                     }
+                }
+                ("blend", _) => {
+                    let [seconds] = numbers(*at, name, setting, "blend 0.3. That is how many seconds it takes from one animation to the next")?;
+                    if seconds < 0.0 {
+                        return fail(*at, "It can not take less than 0 seconds");
+                    }
+                    (kind.blend, blend) = (Some(seconds), Some(*at));
                 }
                 ("skin", Setting::Text(name)) => kind.skin = Some(name.clone()),
                 ("skin", _) => return fail(*at, "Write which skin of the character, like: skin \"red\""),
@@ -2191,7 +2227,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 ("reach", _) => reach = Some(numbers::<1>(*at, name, setting, "reach 16")?[0]),
                 _ => {
                     let known = [
-                        "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
+                        "picture", "bones", "skin", "blend", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
                         "swims", "motor", "power", "wind", "magnet", "inside", "options", "light", "bright", "cone", "aim", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
                     ];
@@ -2328,6 +2364,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         for (_, columns) in own.into_iter().filter(|o| o.0) {
             kind.columns.extend(columns.iter().map(|(name, value)| (name.to_string(), *value)));
         }
+        kind.columns.extend(inner);
         for (name, value) in zone {
             // The last line counts.
             kind.columns.retain(|c| c.0 != name);
@@ -2361,6 +2398,12 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
             _ => &[],
         };
         kind.columns.extend(more.iter().map(|(name, value)| (name.to_string(), *value)));
+        if let (Some(at), false) = (blend, bones) {
+            return fail(at, "Only a character with bones can blend its animations, like: bones \"hero.ost\"");
+        }
+        if let Some(seconds) = kind.blend {
+            kind.columns.iter_mut().filter(|c| c.0.starts_with("blend ")).for_each(|c| c.1 = seconds);
+        }
         if kind.body == Body::Physics {
             for (name, value) in PHYSICS {
                 kind.columns.push((name.into(), value));

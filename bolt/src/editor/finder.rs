@@ -87,8 +87,9 @@ const GAME: [(&str, &str, &str); 26] = [
 ];
 
 /// Settings of a berry: name, part, words, and the word in the script if not every berry has it.
-const BERRY: [(&str, &str, &str, &str); 36] = [
-    ("States", "States", "state machine animator fsm transition behaviour ai idle run jump", "states"),
+const BERRY: [(&str, &str, &str, &str); 37] = [
+    ("States", "States", "state machine animator fsm transition behaviour ai idle run jump nested hierarchical sub inside", "states"),
+    ("Blend", "Looks", "bones animation crossfade transition fade mix soft time", "bones"),
     ("Slider", "Menu", "menu settings volume range drag control ui", "slider"),
     ("Switch", "Menu", "menu settings toggle checkbox on off ui", "switch"),
     ("Options", "Menu", "dropdown select list choose one of difficulty quality ui", "options"),
