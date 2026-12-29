@@ -19,6 +19,14 @@ pub struct Glass {
     turn: f32,
 }
 
+/// Which of the cameras side by side is meant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Half {
+    First,
+    Screen(Vec2),
+    World(Vec2),
+}
+
 /// Cuts off the corners.
 pub const ROUND: &str = "fn pixel(in: Pixel) -> vec4<f32> {
     let size = in.own.yz;
@@ -117,15 +125,21 @@ impl World {
         Some(glass.eye + glass.turned((screen - glass.middle) / glass.zoom))
     }
 
-    /// In a game for two on one screen: how the camera at this place of the screen, or else the first one, shows the
-    /// world. Its middle on the screen, what it looks at, how close, and how it is turned.
-    pub fn half_at(&self, screen: Option<Vec2>) -> Option<(Vec2, Vec2, f32, f32)> {
+    /// In a game for two on one screen: how the camera at this place of the screen shows the world, or the one that
+    /// shows this place of the world, or else the first one. Its middle on the screen, what it looks at, how close,
+    /// and how it is turned.
+    pub fn half_at(&self, from: Half) -> Option<(Vec2, Vec2, f32, f32)> {
         if !self.is_covered() {
             return None;
         }
         let mut all = self.glasses.iter().filter(|g| g.fixed && g.angle == 0.0);
         let first = all.clone().next();
-        let glass = all.rfind(|g| screen.is_some_and(|s| (s - g.middle).abs().cmple(g.half).all())).or(first)?;
+        let shows = |g: &&Glass| match from {
+            Half::First => false,
+            Half::Screen(at) => (at - g.middle).abs().cmple(g.half).all(),
+            Half::World(at) => (Vec2::from_angle(-g.turn.to_radians()).rotate(at - g.eye) * g.zoom).abs().cmple(g.half).all(),
+        };
+        let glass = all.rfind(shows).or(first)?;
         Some((glass.middle, glass.eye, glass.zoom, glass.turn))
     }
 

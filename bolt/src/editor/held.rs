@@ -1,5 +1,6 @@
 //! The held game: a bar to go back in time, and the script next to the game to change it.
 
+use crate::world::lens::Half;
 use super::why_part::Why;
 use super::*;
 
@@ -66,20 +67,19 @@ impl Editor {
         Eye { zoom, center: view.center - way, window, angle: view.angle }
     }
 
-    /// How one sees the world there. With two cameras side by side it is the one under the mouse, or the first one.
-    pub(super) fn held_look(&self, mouse: bool) -> Eye {
+    /// How one sees the world there, with two cameras side by side through this one.
+    pub(super) fn held_look(&self, half: Half) -> Eye {
         let screen = self.held_eye(1);
-        let at = mouse.then(|| screen.world(self.ui.mouse * self.ui.scale));
-        let Some((middle, eye, zoom, angle)) = self.play.world.as_ref().unwrap().half_at(at) else { return self.held_eye(0) };
+        let Some((middle, eye, zoom, angle)) = self.play.world.as_ref().unwrap().half_at(half) else { return self.held_eye(0) };
         let way = Vec2::from_angle(angle.to_radians()).rotate((screen.center - middle) / zoom);
         Eye { zoom: screen.zoom * zoom, center: eye + way, window: screen.window, angle }
     }
 
     /// The same for one kind of berry. A far layer is seen at another place.
-    pub(super) fn held_eye_of(&self, info: &boltberry_script::KindInfo) -> Eye {
-        let eye = if info.fixed { self.held_eye(1) } else { self.held_look(true) };
+    pub(super) fn held_eye_of(&self, info: &boltberry_script::KindInfo, half: Half) -> Eye {
+        let eye = if info.fixed { self.held_eye(1) } else { self.held_look(half) };
         let world = self.play.world.as_ref().unwrap();
-        let camera = world.half_at(None).map_or(world.views(Vec2::ONE)[0].center, |h| h.1);
+        let camera = world.half_at(half).map_or(world.views(Vec2::ONE)[0].center, |h| h.1);
         Eye { center: eye.center - Vec2::from(info.drift(camera.into())), ..eye }
     }
 
@@ -261,7 +261,7 @@ impl Editor {
         }
         let Some(tape) = self.play.tape() else { return };
         let window = self.ui.size;
-        let (eye, s) = (self.held_look(false), self.ui.scale);
+        let (eye, s) = (self.held_look(Half::First), self.ui.scale);
         let on_screen = |p: Vec2| eye.pixel(p) / s;
         let at = tape.at;
         // A few seconds are enough, and more would hide the game.

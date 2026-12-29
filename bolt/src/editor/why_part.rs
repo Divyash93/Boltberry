@@ -1,5 +1,6 @@
 //! The answer to "Why?" in a held game: click a berry, and see which lines changed it last.
 
+use crate::world::lens::Half;
 use super::held::{HIGH, OLD_WAY};
 use super::*;
 use crate::why::{Cause, Change, Watch};
@@ -57,13 +58,14 @@ impl Editor {
     fn berry_at(&self, engine: &Engine, mouse: Vec2) -> Option<(Berry, String, Vec2)> {
         let world = self.play.world.as_ref()?;
         let s = self.ui.scale;
+        let half = Half::Screen(self.held_eye(1).world(mouse * s));
         let mut found: Option<(f32, _)> = None;
         for (info, kind) in world.program().kinds.iter().zip(world.kinds()) {
             // One wants what is in the picture, and not the half of the window that shows it.
             if info.lens.as_ref().is_some_and(|l| l.fills.is_some()) {
                 continue;
             }
-            let eye = self.held_eye_of(info);
+            let eye = self.held_eye_of(info, half);
             let place = eye.world(mouse * s);
             let table = engine.berries.table(*kind);
             // Small things can be clicked too.
@@ -196,9 +198,9 @@ impl Editor {
         if let Some(berry) = self.held.why.berry {
             let Some(row) = engine.berries.row(berry) else { return };
             let Some(info) = world.kinds().iter().position(|k| *k == berry.kind()).map(|i| &world.program().kinds[i]) else { return };
-            let eye = self.held_eye_of(info);
             let table = engine.berries.table(berry.kind());
             let [x, y, angle] = [X, Y, ANGLE].map(|c| table.column(c)[row]);
+            let eye = self.held_eye_of(info, Half::World(Vec2::new(x, y)));
             let half = Vec2::from(info.size).abs() * 0.5 + 3.0 * s / eye.zoom;
             let turn = Vec2::from_angle(angle.to_radians());
             let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
@@ -210,7 +212,7 @@ impl Editor {
             self.ui.free();
             return;
         }
-        let gone: Vec<Vec2> = self.why_rows().iter().filter_map(|r| r.place).map(|p| on_screen(self.held_look(false), p)).collect();
+        let gone: Vec<Vec2> = self.why_rows().iter().filter_map(|r| r.place).map(|p| on_screen(self.held_look(Half::World(p)), p)).collect();
         self.ui.only_in(room);
         for (i, p) in gone.into_iter().enumerate() {
             let color = if self.held.why_over == Some(i) { LEMON } else { OLD_WAY };
