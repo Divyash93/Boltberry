@@ -86,16 +86,16 @@ machine code, and a change in a script shows in the running game at once. Your f
 {picture("cave", "A dark cave with torches, glowing coins, crates and a green player", "Tiles, lights, fire, physics and a lamp on a rope. This whole game is about 95 lines of script.", True)}
 </section>
 
-{h2("New in 0.3.0")}
+{h2("New in 0.3.1")}
 <div class="pair">
 <ul>
-<li><strong>Games in the browser:</strong> one button makes a web page out of your game. Put it online and send a link.</li>
-<li><strong>Phones:</strong> a stick and buttons on the screen, and more than one finger. One line in the script is enough.</li>
-<li><strong>Project settings:</strong> how the window begins, the mouse, and the icon, version and author of your game.</li>
-<li><strong>Settings of the editor:</strong> how big everything is, where your games are kept, and a list of all keys.</li>
-<li><strong>Import project</strong> from a .zip file or a folder, and a button that hides the grid.</li>
+<li><strong>Timeline:</strong> keys for position, scale, rotation, shear, opacity, color and more. <a href="features.html#timeline">See it</a></li>
+<li><strong>Build window:</strong> Windows, web page, and Android apps with the file that Google Play wants.</li>
+<li><strong>Parent and child, and pivots:</strong> one berry sticks to another, and turns around the point you choose.</li>
+<li><strong>Light and physics:</strong> sun with shadows, lamps with one direction, water to swim in, motors, lifts, wind, magnets and ropes that break.</li>
+<li><strong>Editor:</strong> tabs that you can pull out, for example to a second screen, your own groups and keys, older versions of a game, and suggestions while you write.</li>
 </ul>
-{picture("phone", "The game Hills with two arrow buttons on the left and a jump button on the right", "Hills on a phone. <a href='play/hills.html'>Play it</a>")}
+{picture("timeline", "The timeline with keys at the bottom of the editor", "The timeline. <a href='guide.html'>Read the user guide</a>")}
 </div>
 
 {h2("A whole coin")}
@@ -200,11 +200,10 @@ from a .zip file or another folder. The one it comes from stays as it is. You ca
 <li><strong>Middle:</strong> the scene with its rulers and the grid. The red and the green line cross in the middle of the world. At the top left are the tools: choose, move, turn, scale, shear, tiles and the grid. With the tool for turning, drag the dot in the middle to the point that the berry should turn around, like the hinge of a door.</li>
 <li><strong>Right:</strong> everything about what you chose. Click one coin in the scene, and "Only this one" changes just that coin: its position, rotation, pivot, scale, shear, opacity and color. The rest changes every coin. With many chosen, <strong>Line up</strong> brings them into one line or puts the same room between them. <strong>+ Add something</strong> has everything else.</li>
 <li><strong>Bottom:</strong> Files, Mistakes, Animation and States. <a href="features.html#timeline">Animation</a> is the timeline. Drag a picture from Files into the scene.</li>
+<li><strong>Two screens:</strong> switch on <em>Pull out tabs</em> in the settings of the editor. Then drag a tab out into its own window, and drag it back or close its window to put it back.</li>
 <li><strong>Top:</strong> the pages Scene, Script, Draw and Animate, undo, Play in the middle, and the search: <kbd>Ctrl</kbd>+<kbd>K</kbd> finds every setting.</li>
 </ul>
 {picture("script", "The Script page with colored words and ready lines on the right", "The Script page. While you write, the game is tried again and again. A mistake turns red and says what is wrong. A click on the right adds ready lines.")}
-<p>Parent and child, pivots, your own groups, Transform with scale and shear, the tool for shear, suggestions while you write scripts, older versions of a game, your own keys, the volume of music and sounds, the limit for pictures each second, the list of what takes the time, the Build window, the timeline, choosing many berries in the list, line up, lock, copy and paste, the sun, lamps with one direction, things that swim, motors, ropes that you see and that break, lifts and hinges with an end, wind, magnets, lines and lasers, slow motion, lists that scroll, options, echo, 19 more things that berries can do ready made, and Android apps are newer than version 0.3.0, the download. You get them when you <a href="https://github.com/Divyash93/Boltberry#build-it-yourself">build Boltberry yourself</a>. The new version also
-repairs a mistake: things that tip over could fall through a floor of tiles.</p>
 <p>Everything is saved by itself, into the scripts of the game. You can edit them in another program at the same time.</p>
 
 <h3>Two kinds of settings</h3>
