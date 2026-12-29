@@ -1171,6 +1171,45 @@ mod tests {
     }
 
     #[test]
+    fn a_hinge_turns_only_so_far() {
+        let mut t = Test::new();
+        let door = turning(&mut t, Shape::Box(Vec2::new(30.0, 4.0)));
+        let post = t.wall(0.0, 0.0, 4.0, 4.0);
+        t.add(door, 30.0, 0.0);
+        tie(&mut t, (door, 0), (post, 0), Tie::Hinge, None, Some(Vec2::ZERO));
+        let names = [door, post].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
+        t.berries.dress_tie(names[0], names[1], Tie::Hinge, f32::INFINITY, None, Some([-40.0, 20.0]));
+        t.run(3.0);
+        assert!((t.get(door, ANGLE, 0) + 40.0).abs() < 2.0, "{}", t.get(door, ANGLE, 0));
+        t.set(door, SPIN, 0, 900.0);
+        for _ in 0..40 {
+            t.run(1.0 / 60.0);
+            assert!((-45.0..26.0).contains(&t.get(door, ANGLE, 0)), "{}", t.get(door, ANGLE, 0));
+        }
+    }
+
+    #[test]
+    fn something_slides_only_along_its_rail() {
+        for turns in [false, true] {
+            let mut t = Test::new();
+            let cart = if turns { turning(&mut t, square(10.0)) } else { t.free(square(10.0)) };
+            let rail = t.wall(0.0, 0.0, 400.0, 6.0);
+            t.add(cart, 0.0, 30.0);
+            tie(&mut t, (cart, 0), (rail, 0), Tie::Slide(-30.0), None, None);
+            let at = place(&t, cart, 0);
+            let names = [cart, rail].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
+            t.berries.dress_tie(names[0], names[1], Tie::Slide(-30.0), f32::INFINITY, None, Some([-10.0, 100.0]));
+            t.run(0.3);
+            let way = place(&t, cart, 0) - at;
+            assert!(way.x > 5.0 && (way.y / way.x + 0.577).abs() < 0.02, "down the line: {way}");
+            t.run(3.0);
+            let way = place(&t, cart, 0) - at;
+            assert!((way.length() - 100.0).abs() < 1.0, "and not farther than its end: {way}");
+            assert!(t.get(cart, ANGLE, 0).abs() < 2.0);
+        }
+    }
+
+    #[test]
     fn a_rope_breaks_when_it_carries_too_much() {
         for (breaks, holds) in [(2.0, true), (0.5, false)] {
             let mut t = Test::new();
@@ -1179,7 +1218,7 @@ mod tests {
             t.add(lamp, 0.0, -100.0);
             tie(&mut t, (lamp, 0), (hook, 0), Tie::Rope, None, None);
             let names = [lamp, hook].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
-            t.berries.dress_tie(names[0], names[1], Tie::Rope, breaks * 900.0, Some(([1, 2, 3, 255], 4.0)));
+            t.berries.dress_tie(names[0], names[1], Tie::Rope, breaks * 900.0, Some(([1, 2, 3, 255], 4.0)), None);
             assert_eq!(t.berries.seen_ties().count(), 1);
             t.run(2.0);
             assert_eq!(t.berries.ties().count() == 1, holds, "{breaks}");
@@ -1194,7 +1233,7 @@ mod tests {
         let through = t.bodies[hook].kind;
         t.bodies[lamp].ignores.push(through);
         let names = [lamp, hook].map(|k| t.berries.name(t.bodies[k].kind, 0).unwrap());
-        t.berries.dress_tie(names[0], names[1], Tie::Rope, 3.0 * 900.0, None);
+        t.berries.dress_tie(names[0], names[1], Tie::Rope, 3.0 * 900.0, None, None);
         t.run(2.0);
         assert_eq!(t.berries.ties().count(), 0);
     }

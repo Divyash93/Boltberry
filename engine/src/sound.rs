@@ -188,6 +188,55 @@ enum News {
     Voice(Voice),
     Music(Option<Tune>),
     MusicVolume(f32),
+    /// How much echo there is, and how muffled everything is, from 0 to 1.
+    Room(f32, f32),
+}
+
+/// Many short echoes that get quieter, like in a cave.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Echo {
+    much: f32,
+    /// For each side four rings, and where each one stands.
+    rings: [[(Vec<f32>, usize, f32); 4]; 2],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Echo {
+    fn set(&mut self, much: f32, rate: f32) {
+        self.much = much;
+        if much > 0.0 && self.rings[0][0].0.is_empty() {
+            for (side, rings) in self.rings.iter_mut().enumerate() {
+                // Lengths without a common rhythm, and a bit different on both sides.
+                for (ring, seconds) in rings.iter_mut().zip([0.0297, 0.0371, 0.0411, 0.0533]) {
+                    ring.0 = vec![0.0; (((seconds * 1.7 + side as f32 * 0.0013) * rate) as usize).max(1)];
+                }
+            }
+        }
+    }
+
+    fn next(&mut self, dry: [f32; 2]) -> [f32; 2] {
+        if self.much <= 0.0 {
+            return dry;
+        }
+        let mut out = dry;
+        for ((rings, out), dry) in self.rings.iter_mut().zip(&mut out).zip(dry) {
+            for (ring, at, soft) in rings {
+                let old = ring[*at];
+                // High sounds fade first.
+                *soft += (old - *soft) * 0.6;
+                ring[*at] = dry * 0.35 + *soft * 0.82;
+                *at = (*at + 1) % ring.len();
+                *out += old * self.much;
+            }
+        }
+        out
+    }
+}
+
+/// How high the highest sounds are that are still heard, in swings each second.
+fn highest(muffle: f32) -> f32 {
+    20_000.0 * (300.0f32 / 20_000.0).powf(muffle)
 }
 
 /// Adds all playing sounds together. Lives in the sound thread.
@@ -201,6 +250,11 @@ struct Mixer {
     stream: Vec<[f32; 2]>,
     part: Vec<[f32; 2]>,
     rate: f32,
+    echo: Echo,
+    /// How much of a new moment gets through at once. 1 is not muffled.
+    clear: f32,
+    /// For each side, two of them after each other.
+    soft: [[f32; 2]; 2],
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -216,6 +270,10 @@ impl Mixer {
                 }
                 News::Stream(stream) => self.streams.push(stream),
                 News::Music(tune) => self.music = tune,
+                News::Room(echo, muffle) => {
+                    self.echo.set(echo, self.rate);
+                    self.clear = if muffle > 0.0 { 1.0 - (-std::f32::consts::TAU * highest(muffle) / self.rate).exp() } else { 1.0 };
+                }
                 News::MusicVolume(volume) => {
                     if let Some(tune) = &mut self.music {
                         tune.volume = volume;
@@ -241,7 +299,16 @@ impl Mixer {
         }
         // Bends loud sums softly instead of cutting them off, which would crackle.
         let music = self.music.as_mut().map_or([0.0; 2], |tune| tune.next(self.rate));
-        [music[0] + sum[0], music[1] + sum[1]].map(|side| {
+        let sum = self.echo.next(sum);
+        let mut both = [music[0] + sum[0], music[1] + sum[1]];
+        if self.clear < 1.0 {
+            for (s, soft) in both.iter_mut().zip(&mut self.soft) {
+                soft[0] += (*s - soft[0]) * self.clear;
+                soft[1] += (soft[0] - soft[1]) * self.clear;
+                *s = soft[1];
+            }
+        }
+        both.map(|side| {
             let s = side.clamp(-1.5, 1.5);
             s - s * s * s * (4.0 / 27.0)
         })
@@ -295,6 +362,8 @@ pub struct Speaker {
     music: Option<(Song, f32)>,
     /// How much quieter than normal all music and all sounds are.
     less: [f32; 2],
+    /// Echo, and how muffled it is.
+    room: [f32; 2],
     line: Option<Line>,
     /// How many numbers the loudspeaker takes in a second.
     rate: u32,
@@ -373,6 +442,17 @@ impl Speaker {
         }
     }
 
+    /// How much sounds echo, like in a cave, and how muffled sounds and music are, like under water. Both from 0 to 1.
+    pub fn set_room(&mut self, echo: f32, muffle: f32) {
+        let room = [echo, muffle].map(|n| n.max(0.0).min(1.0));
+        if room != self.room {
+            self.room = room;
+            if let Some(line) = &self.line {
+                line.send(News::Room(room[0], room[1]));
+            }
+        }
+    }
+
     /// How many numbers for each side a [`Sounding`] must give for one second. 0 without a loudspeaker.
     pub fn rate(&mut self) -> u32 {
         if self.line.is_none() {
@@ -417,6 +497,9 @@ impl Speaker {
     fn open(&mut self) {
         self.line = None;
         self.line = self.try_open();
+        if let Some(line) = self.line.as_ref().filter(|_| self.room != [0.0; 2]) {
+            line.send(News::Room(self.room[0], self.room[1]));
+        }
         if let (Some((song, volume)), Some(line)) = (&self.music, &self.line) {
             line.send(News::Music(Some(Tune::start(song.clone(), *volume * (1.0 - self.less[0])))));
         }
@@ -440,7 +523,7 @@ impl Speaker {
         let voices = Vec::with_capacity(MOST_VOICES);
         self.rate = config.sample_rate;
         let (streams, stream, part) = (Vec::new(), Vec::new(), Vec::new());
-        let mixer = Mixer { new, voices, music: None, streams, stream, part, rate: config.sample_rate as f32 };
+        let mixer = Mixer { new, voices, music: None, streams, stream, part, rate: config.sample_rate as f32, echo: Echo::default(), clear: 1.0, soft: Default::default() };
         let lost = self.lost.clone();
         let stream = match format {
             F32 => start::<f32>(&device, config, mixer, lost),
@@ -492,7 +575,7 @@ mod web {
     use std::time::Duration;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::{JsFuture, spawn_local};
-    use web_sys::{AudioBuffer, AudioBufferOptions, AudioBufferSourceNode, AudioContext, AudioContextState, AudioNode, ChannelMergerNode, GainNode};
+    use web_sys::{BiquadFilterNode, ConvolverNode, AudioBuffer, AudioBufferOptions, AudioBufferSourceNode, AudioContext, AudioContextState, AudioNode, ChannelMergerNode, GainNode};
     use web_time::Instant;
 
     /// How far ahead music is handed over, in seconds.
@@ -514,6 +597,10 @@ mod web {
         all: GainNode,
         /// Puts a left and a right side together, which then go to `all`.
         sides: ChannelMergerNode,
+        /// Takes the high sounds away from everything.
+        muffle: BiquadFilterNode,
+        /// Made when it is needed first, with its volume.
+        echo: Option<(ConvolverNode, GainNode)>,
         /// Sounds that the browser has already.
         known: Vec<(Clip, AudioBuffer)>,
         /// What is being played, and when it will be over.
@@ -550,7 +637,10 @@ mod web {
             bend.connect_with_audio_node(&context.destination())?;
             let all = context.create_gain()?;
             all.gain().set_value(1.0 / 1.5);
-            all.connect_with_audio_node(&bend)?;
+            let muffle = context.create_biquad_filter()?;
+            muffle.frequency().set_value(super::highest(0.0));
+            all.connect_with_audio_node(&muffle)?;
+            muffle.connect_with_audio_node(&bend)?;
             let sides = context.create_channel_merger_with_number_of_inputs(2)?;
             sides.connect_with_audio_node(&all)?;
 
@@ -566,6 +656,8 @@ mod web {
                     context: context.clone(),
                     all,
                     sides,
+                    muffle,
+                    echo: None,
                     known: Vec::new(),
                     voices: Vec::new(),
                     music: None,
@@ -610,6 +702,10 @@ mod web {
                         music.volume.gain().set_value(volume);
                     }
                 }
+                News::Room(echo, muffle) => {
+                    out.muffle.frequency().set_value(super::highest(muffle).min(out.context.sample_rate() * 0.5));
+                    drop(out.set_echo(echo));
+                }
                 // Videos do not play in a browser yet.
                 News::Stream(stream) => drop(stream),
             }
@@ -635,6 +731,33 @@ mod web {
         /// False while the browser waits for a touch. Everything handed over then would pile up.
         fn is_awake(&self) -> bool {
             self.is_running() || self.asked.elapsed() < WAKING
+        }
+
+        fn set_echo(&mut self, much: f32) -> Result<(), JsValue> {
+            if much > 0.0 && self.echo.is_none() {
+                // What a clap sounds like in a cave: noise that fades out.
+                let rate = self.context.sample_rate();
+                let mut chance = 0x9E37_79B9u32;
+                let sides: [Vec<f32>; 2] = std::array::from_fn(|_| {
+                    let one = |i: usize| {
+                        chance ^= chance << 13;
+                        chance ^= chance >> 17;
+                        chance ^= chance << 5;
+                        (chance as f32 / u32::MAX as f32 * 2.0 - 1.0) * (-5.0 * i as f32 / rate).exp()
+                    };
+                    (0..(rate * 1.2) as usize).map(one).collect()
+                });
+                let (room, volume) = (self.context.create_convolver()?, self.context.create_gain()?);
+                room.set_buffer(Some(&buffer(&[&sides[0], &sides[1]], rate)?));
+                self.sides.connect_with_audio_node(&room)?;
+                room.connect_with_audio_node(&volume)?;
+                volume.connect_with_audio_node(&self.all)?;
+                self.echo = Some((room, volume));
+            }
+            if let Some((_, volume)) = &self.echo {
+                volume.gain().set_value(much);
+            }
+            Ok(())
         }
 
         /// Browsers stay silent until the first click, key or touch.
@@ -804,7 +927,7 @@ mod tests {
     fn mixes_ends_and_limits_sounds() {
         let (sender, new) = mpsc::channel();
         let (streams, stream, part) = (Vec::new(), Vec::new(), Vec::new());
-        let mut mixer = Mixer { new, voices: Vec::new(), music: None, streams, stream, part, rate: 100.0 };
+        let mut mixer = Mixer { new, voices: Vec::new(), music: None, streams, stream, part, rate: 100.0, echo: Echo::default(), clear: 1.0, soft: Default::default() };
         let clip = Clip { samples: vec![0.1; 50].into(), rate: 50.0 };
         let voice = |pitch| News::Voice(Voice { clip: clip.clone(), at: 0.0, volume: 1.0, pitch, sides: [1.0; 2] });
         sender.send(voice(1.0)).unwrap();
@@ -822,6 +945,31 @@ mod tests {
         mixer.fill(&mut out[..20], 2);
         assert_eq!(mixer.voices.len(), MOST_VOICES);
         assert!(out[..20].iter().all(|s| (0.9..=1.0).contains(s)), "loud, but not cut off");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_cave_echoes_and_water_muffles() {
+        let mut echo = Echo::default();
+        assert_eq!(echo.next([0.5, 0.2]), [0.5, 0.2]);
+        echo.set(0.5, 1000.0);
+        let mut heard = vec![echo.next([1.0, 0.0])];
+        heard.extend((0..4000).map(|_| echo.next([0.0; 2])));
+        let loud = |part: std::ops::Range<usize>| heard[part].iter().map(|s| s[0].abs()).fold(0.0, f32::max);
+        assert!(heard[0] == [1.0, 0.0] && loud(1..400) > 0.1 && loud(3500..4000) < 0.001, "{} {}", loud(1..400), loud(3500..4000));
+
+        let (sender, new) = mpsc::channel();
+        let mut mixer = Mixer { new, voices: Vec::new(), music: None, streams: Vec::new(), stream: Vec::new(), part: Vec::new(), rate: 40_000.0, echo: Echo::default(), clear: 1.0, soft: Default::default() };
+        let mut loudest = |swing: usize, muffle: f32| {
+            let clip = Clip { samples: (0..4000).map(|i| if i / swing % 2 == 0 { 0.3 } else { -0.3 }).collect(), rate: 40_000.0 };
+            sender.send(News::Room(0.0, muffle)).unwrap();
+            sender.send(News::Voice(Voice { clip, at: 0.0, volume: 1.0, pitch: 1.0, sides: [1.0; 2] })).unwrap();
+            let mut out = [0.0f32; 8000];
+            mixer.fill(&mut out, 2);
+            out[4000..].iter().fold(0.0f32, |m, s| m.max(s.abs()))
+        };
+        // A very high and a very low sound.
+        assert!(loudest(2, 0.0) > 0.25 && loudest(2, 1.0) < 0.05 && loudest(1000, 1.0) > 0.25);
     }
 
     #[test]

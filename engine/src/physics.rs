@@ -92,6 +92,8 @@ pub struct Body {
     pub walks: bool,
     /// It goes through these kinds.
     pub ignores: Vec<KindId>,
+    /// A column that switches single ones off where it is 0. Nothing hits these, and they do not fall.
+    pub on: Option<usize>,
     /// 0 stops, 1 jumps back as fast as it came.
     pub bounce: f32,
     /// 0 is like ice.
@@ -99,9 +101,13 @@ pub struct Body {
 }
 
 impl Body {
+    fn is_off(&self, berries: &Berries, row: usize) -> bool {
+        self.on.is_some_and(|c| berries.table(self.kind).column(c)[row] == 0.0)
+    }
+
     pub fn new(kind: KindId, shape: Shape, moves: Moves) -> Self {
         let (parts, ignores) = (Vec::new(), Vec::new());
-        Self { kind, shape, parts, moves, turns: None, motor: None, walks: false, ignores, bounce: 0.0, friction: 0.5 }
+        Self { kind, shape, parts, moves, turns: None, motor: None, walks: false, ignores, on: None, bounce: 0.0, friction: 0.5 }
     }
 
     /// True if it moves freely but is not simply upright.
@@ -671,7 +677,7 @@ impl Physics {
         let spots = |b: &Body| [X, Y, ANGLE].map(|c| berries.table(b.kind).column(c));
         let turned = |b: &Body| berries.table(b.kind).turned();
         // One that is being removed is no wall any more, but still has its row.
-        let whole = bodies.iter().filter(is_wall).all(|b| berries.table(b.kind).staying() == berries.table(b.kind).len());
+        let whole = bodies.iter().filter(is_wall).all(|b| b.on.is_none() && berries.table(b.kind).staying() == berries.table(b.kind).len());
         let same = whole
             && self.moving.is_empty()
             && self.still.len() == bodies.iter().filter(is_wall).count()
@@ -713,7 +719,7 @@ impl Physics {
             let held = |row: usize| !carried.is_empty() && carried.binary_search(&(body.kind, row)).is_ok();
             for row in 0..table.len() {
                 let (at, speed) = (Vec2::new(x[row], y[row]), Vec2::new(vx[row], vy[row]));
-                if table.is_leaving(row) || !at.is_finite() || !speed.is_finite() || held(row) {
+                if table.is_leaving(row) || !at.is_finite() || !speed.is_finite() || held(row) || body.is_off(berries, row) {
                     continue;
                 }
                 self.rows.push((row as u32, 0));
@@ -755,7 +761,7 @@ impl Physics {
             let places = &mut self.places[i];
             for row in 0..table.len() {
                 let at = Vec2::new(table.column(X)[row], table.column(Y)[row]);
-                if table.is_leaving(row) || !at.is_finite() {
+                if table.is_leaving(row) || !at.is_finite() || body.is_off(berries, row) {
                     continue;
                 }
                 // It makes no difference how a ball is turned, if it stands still.

@@ -34,6 +34,11 @@ mod widgets;
 mod words;
 
 pub(crate) use compile::TIE_NUMBERS;
+
+/// The column that says with how many others a berry is tied, if its script asks for `tied`.
+pub const TIED: &str = "tied now";
+/// The column that switches its body on and off, if a script uses `solid` as a value.
+pub const SOLID: &str = "solid now";
 pub use compile::{Ctx, Go, Host, Made, Parts, Program, Ray, Told, Wish};
 pub use effects::{Asked, Control, EFFECTS, EffectInfo, SCREEN, Shading, control_place, screen_word};
 pub use parts::{Part, check_name, parts, rename};
@@ -390,6 +395,13 @@ pub struct KindInfo {
     pub swims: Option<f32>,
     /// How many degrees its hinges turn it each second.
     pub motor: Option<f32>,
+    /// Wind blows in its box, into this direction seen from the berry. The value `wind` says how strongly.
+    pub wind: Option<f32>,
+    /// It pulls everything with physics that is not farther away than this. The value `magnet` says how strongly.
+    pub magnet: Option<f32>,
+    /// It is only seen in the boxes of the berries in `inside`.
+    pub cut: bool,
+    pub inside: Vec<usize>,
     pub relief: Option<Relief>,
     /// It is water, and true if one looks at it from above. It also has the values waves, reflect and flow.
     pub water: Option<bool>,
@@ -545,6 +557,10 @@ impl Default for KindInfo {
             cone: false,
             swims: None,
             motor: None,
+            wind: None,
+            magnet: None,
+            cut: false,
+            inside: Vec::new(),
             relief: None,
             water: None,
             trail: None,

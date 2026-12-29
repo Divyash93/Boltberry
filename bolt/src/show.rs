@@ -25,6 +25,8 @@ pub struct Show {
     places: Vec<Option<usize>>,
     effects: Vec<EffectInfo>,
     shake: f32,
+    /// What scripts drew in the last frame.
+    lines: Vec<shine::Line>,
     shaking: bool,
     flash: Cover,
     fade: Cover,
@@ -219,6 +221,10 @@ impl Show {
             engine.eye.ripples.clear();
             (self.shake, self.shaking, self.flash, self.fade) = Default::default();
         }
+        if time != self.time {
+            // In a pause they stay.
+            self.lines.clear();
+        }
         self.time = time;
         engine.eye.effects.step(dt);
         for asked in world.ctx.host.asked.drain(..) {
@@ -227,6 +233,10 @@ impl Show {
                     let count = if count.is_nan() { self.effects[effect].amount } else { count };
                     let direction = (!direction.is_nan()).then_some(direction);
                     engine.eye.effects.burst(effect, Burst { at: at.into(), count: count.round() as usize, direction, color: tone(color), over: 0.0 });
+                }
+                Asked::Line { kind, from, to, color, thick } => {
+                    let [r, g, b] = tone(color).unwrap_or([255; 3]);
+                    self.lines.push((kind, from.into(), to.into(), [r, g, b, 255], if thick.is_nan() { 3.0 } else { thick }));
                 }
                 Asked::Shake(n) if n.is_finite() => self.shake = self.shake.max(n.min(1000.0)),
                 Asked::Shake(_) => {}
@@ -248,7 +258,7 @@ impl Show {
         engine.eye.over = world.clear().collect();
         self.stream(engine, world, views[0].center, dt);
         self.lights(engine, world, &views[0]);
-        shine::trails(engine, world, dt);
+        shine::trails(engine, world, &self.lines, dt);
         shine::ripples(&engine.berries, world, &mut engine.eye.ripples, dt);
         self.shade(engine, world, time);
 
@@ -364,8 +374,8 @@ mod tests {
         assert_eq!((usual.exposure, usual.blur, usual.vignette_shape.size, usual.noise_seed), (0.5, 6.0, 0.6, 0.0));
         // Each one changes something, and nonsense is no harm.
         let plain = format!("{:?}", screen(|_| None, 1.0));
-        // The dark and the sun are lights.
-        for (i, c) in SCREEN.iter().enumerate().skip(1).filter(|s| !s.1.name.starts_with("sun")) {
+        // The dark and the sun are lights, and the last two are for the ear.
+        for (i, c) in SCREEN.iter().enumerate().skip(1).filter(|s| !s.1.name.starts_with("sun") && !["echo", "muffle"].contains(&s.1.name)) {
             let other = if c.first == c.range[1] { c.range[0] } else { c.range[1] };
             assert_ne!(format!("{:?}", screen(|k| (k == i).then_some(other), 1.0)), plain, "{}", c.name);
             assert_eq!(format!("{:?}", screen(|k| (k == i).then_some(f32::NAN), 1.0)), plain, "{}", c.name);

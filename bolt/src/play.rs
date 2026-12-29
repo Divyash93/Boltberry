@@ -961,6 +961,8 @@ impl Play {
         // With a tape, only frames that really happened come here.
         let held = self.monitor.held && dt == 0.0 && self.tape.is_none();
         let world = self.world.as_mut().unwrap();
+        // Slow motion: everything in the game gets less time.
+        let dt = dt * world.speed();
         world.point(input.window, input.mouse, input.wheel);
         world.ctx.host.keys = input.keys;
         world.typed.clone_from(&input.typed);
@@ -999,6 +1001,8 @@ impl Play {
         let view = world.views(input.window)[0];
         let [music, sounds] = world.volumes();
         engine.speaker.set_volumes(music, sounds);
+        let [echo, muffle] = ["echo", "muffle"].map(|name| world.program().find(&format!("effect {name}")).map_or(0.0, |place| world.ctx.host.shared[place]));
+        engine.speaker.set_room(echo, muffle);
         for (sound, volume, pitch, from) in world.ctx.host.played.drain(..) {
             let (loud, side) = heard(from.into(), view);
             engine.speaker.play_from(self.sounds[sound as usize], volume * loud, pitch, side);

@@ -147,6 +147,8 @@ pub struct Knot {
     /// With a colour it can be seen.
     pub color: Option<[Expr; 3]>,
     pub thick: Option<Expr>,
+    /// How far a hinge turns, or how far something slides.
+    pub limit: Option<[Expr; 2]>,
 }
 
 /// How two berries are tied to each other.
@@ -156,6 +158,10 @@ pub enum Tying {
     Rod,
     Spring,
     Hinge,
+    /// It moves only along one line.
+    Slide,
+    /// Both are like one thing, until it breaks.
+    Weld,
     /// Not a knot: it moves with the other one, its parent.
     Stick,
     /// The same for a `make` inside of a `make`. Its values say where the parent sees it. The parent was
@@ -809,7 +815,7 @@ fn read_make(r: &mut Reader, at: At, mut inside: Rows, lines: &mut Vec<Line>) ->
         read_make(&mut r, at, deeper, lines)?;
         // How many were made since the parent, with this one.
         let back = lines[mine..=first].iter().filter(|l| matches!(l.what, What::Make(..))).count();
-        let knot = Knot { new: child, to: name.clone(), how: Tying::Child(back), long: None, strength: None, at: None, breaks: None, color: None, thick: None };
+        let knot = Knot { new: child, to: name.clone(), how: Tying::Child(back), long: None, strength: None, at: None, breaks: None, color: None, thick: None, limit: None };
         lines.insert(first + 1, Line { at, what: What::Tie(knot) });
     }
     Ok(())
@@ -823,7 +829,7 @@ fn starts_stick(r: &Reader) -> bool {
 fn read_stick(r: &mut Reader, new: Option<String>) -> Result<What> {
     r.tokens = &r.tokens[2..];
     let to = r.any_name("the berry that takes it along, like: stick to Player")?;
-    Ok(What::Tie(Knot { new, to, how: Tying::Stick, long: None, strength: None, at: None, breaks: None, color: None, thick: None }))
+    Ok(What::Tie(Knot { new, to, how: Tying::Stick, long: None, strength: None, at: None, breaks: None, color: None, thick: None, limit: None }))
 }
 
 fn starts_tie(r: &Reader) -> bool {
@@ -840,21 +846,28 @@ fn read_tie(r: &mut Reader, new: Option<String>) -> Result<What> {
         Some(Token::Name(n)) if n == "rod" => Tying::Rod,
         Some(Token::Name(n)) if n == "spring" => Tying::Spring,
         Some(Token::Name(n)) if n == "hinge" => Tying::Hinge,
-        _ => return fail(r.at, format!("Tie it with what? There are rope, rod, spring and hinge, {EXAMPLE}")),
+        Some(Token::Name(n)) if n == "slide" => Tying::Slide,
+        Some(Token::Name(n)) if n == "weld" => Tying::Weld,
+        _ => return fail(r.at, format!("Tie it with what? There are rope, rod, spring, hinge, slide and weld, {EXAMPLE}")),
     };
     r.tokens = &r.tokens[1..];
-    let mut knot = Knot { new, to, how, long: None, strength: None, at: None, breaks: None, color: None, thick: None };
-    if how == Tying::Hinge {
+    let mut knot = Knot { new, to, how, long: None, strength: None, at: None, breaks: None, color: None, thick: None, limit: None };
+    let seen = matches!(how, Tying::Rope | Tying::Rod | Tying::Spring);
+    if how == Tying::Weld {
+        if !r.tokens.is_empty() && !matches!(r.tokens.first(), Some(Token::Name(n)) if n == "breaks") {
+            return fail(r.at, "A weld only knows when it breaks, like: tie to other weld breaks 5");
+        }
+    } else if how == Tying::Hinge {
         if r.word("at") {
             let x = r.expr()?;
             if !r.sign(",") {
                 return fail(r.at, "Write the point it turns around like this: tie to other hinge at x, y - 20");
             }
             knot.at = Some([x, r.expr()?]);
-        } else if !r.tokens.is_empty() && !matches!(r.tokens.first(), Some(Token::Name(n)) if n == "breaks") {
+        } else if !r.tokens.is_empty() && !matches!(r.tokens.first(), Some(Token::Name(n)) if n == "breaks" || n == "from") {
             return fail(r.at, "A hinge has no length and no colour. To choose the point it turns around: tie to other hinge at x, y - 20");
         }
-    } else if !r.tokens.is_empty() && !matches!(r.tokens.first(), Some(Token::Name(n)) if ["strength", "breaks", "color", "thick"].contains(&n.as_str())) {
+    } else if !r.tokens.is_empty() && !matches!(r.tokens.first(), Some(Token::Name(n)) if ["strength", "breaks", "color", "thick", "from"].contains(&n.as_str())) {
         knot.long = Some(r.expr()?);
     }
     while !r.tokens.is_empty() {
@@ -865,12 +878,22 @@ fn read_tie(r: &mut Reader, new: Option<String>) -> Result<What> {
             knot.strength = Some(r.expr()?);
         } else if r.word("breaks") {
             knot.breaks = Some(r.expr()?);
-        } else if how != Tying::Hinge && r.word("color") {
+        } else if seen && r.word("color") {
             knot.color = Some([r.expr()?, r.expr()?, r.expr()?]);
-        } else if how != Tying::Hinge && r.word("thick") {
+        } else if seen && r.word("thick") {
             knot.thick = Some(r.expr()?);
+        } else if matches!(how, Tying::Hinge | Tying::Slide) && r.word("from") {
+            let from = r.expr()?;
+            if !r.word("to") {
+                return fail(r.at, if how == Tying::Hinge { "Write how far it turns like this: tie to other hinge from -45 to 45" } else { "Write how far it slides like this: tie to other slide 90 from 0 to 200" });
+            }
+            knot.limit = Some([from, r.expr()?]);
+        } else if how == Tying::Slide {
+            return fail(r.at, "Behind slide there can be its direction, how far it goes, and when it breaks, like: tie to other slide 90 from 0 to 200 breaks 5");
+        } else if how == Tying::Hinge {
+            return fail(r.at, "Behind a hinge there can be: from -45 to 45, and breaks 5");
         } else {
-            return fail(r.at, "After the length there can be: strength 2 for a spring, color 160 120 80 to see it, thick 4, and breaks 5. A hinge has only: breaks 5");
+            return fail(r.at, "After the length there can be: strength 2 for a spring, color 160 120 80 to see it, thick 4, and breaks 5");
         }
     }
     if knot.thick.is_some() && knot.color.is_none() {

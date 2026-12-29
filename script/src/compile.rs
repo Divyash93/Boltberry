@@ -177,12 +177,13 @@ pub struct Wish {
     pub other_row: usize,
     /// How many berries are in [`Host::made`] so far.
     pub made: usize,
-    /// Length, strength, x and y, when it breaks, how thick it is, and its colour. NaN if the script does not say it.
+    /// Length or for a slide its direction, strength, x and y, when it breaks, how thick it is, its colour, and from
+    /// where to where it can turn or slide. NaN if the script does not say it.
     pub numbers: [f32; TIE_NUMBERS],
 }
 
 /// So many numbers belong to every `tie`.
-pub(crate) const TIE_NUMBERS: usize = 9;
+pub(crate) const TIE_NUMBERS: usize = 11;
 
 /// A function that finds out how far a line goes: it gets `world`, the place in [`Program::rays`],
 /// the row of this berry, and both ends.
@@ -328,12 +329,12 @@ pub(crate) unsafe extern "C" fn host_map(ctx: *mut Ctx, map: u32, x: f32, y: f32
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe extern "C" fn host_tie(
-    ctx: *mut Ctx, tie: u32, row: u64, other: u64, long: f32, strength: f32, x: f32, y: f32, breaks: f32, thick: f32, r: f32, g: f32, b: f32,
+    ctx: *mut Ctx, tie: u32, row: u64, other: u64, long: f32, strength: f32, x: f32, y: f32, breaks: f32, thick: f32, r: f32, g: f32, b: f32, from: f32, to: f32,
 ) {
     let host = unsafe { &mut (*ctx).host };
     if host.ties.len() < MOST_MADE {
         let (row, other_row, made) = (row as usize, other as usize, host.made.len());
-        host.ties.push(Wish { tie: tie as usize, row, other_row, made, numbers: [long, strength, x, y, breaks, thick, r, g, b] });
+        host.ties.push(Wish { tie: tie as usize, row, other_row, made, numbers: [long, strength, x, y, breaks, thick, r, g, b, from, to] });
     }
 }
 
@@ -372,11 +373,15 @@ pub(crate) unsafe extern "C" fn host_say(ctx: *mut Ctx, text: u32) -> f32 {
 }
 
 pub(crate) unsafe extern "C" fn host_find(ctx: *mut Ctx, what: u32) -> f32 {
-    if what != LENGTH {
+    if what != LENGTH && what != TOWARD {
         return unsafe { crate::lists::find(ctx, what) };
     }
     let host = unsafe { &mut (*ctx).host };
     let found = match what {
+        TOWARD => {
+            let [x, y, x2, y2] = std::array::from_fn(|i| host.values.get(i).copied().unwrap_or(0.0));
+            (y2 - y).atan2(x2 - x).to_degrees()
+        }
         LENGTH => words_of(host.values[0]).chars().count() as f32,
         _ => 0.0,
     };
@@ -385,6 +390,7 @@ pub(crate) unsafe extern "C" fn host_find(ctx: *mut Ctx, what: u32) -> f32 {
 }
 
 const LENGTH: u32 = Find::Length as u32;
+const TOWARD: u32 = Find::Toward as u32;
 
 pub(crate) unsafe extern "C" fn host_play(ctx: *mut Ctx, sound: u32, volume: f32, pitch: f32, x: f32, y: f32) {
     unsafe { (*ctx).host.played.push((sound, volume, pitch, [x, y])) }

@@ -235,6 +235,7 @@ fn find_bodies(program: &Program, kinds: &[KindId]) -> Vec<Body> {
             motor: k.motor.filter(|_| physics && k.turns).map(|_| [column("motor"), column("power")]),
             walks: physics && (k.chase.is_some() || program.blocks.iter().any(runs)),
             ignores: k.ignores.iter().map(|i| kinds[*i]).collect(),
+            on: k.columns.iter().position(|c| c.0 == boltberry_script::SOLID),
             bounce: k.bounce,
             friction,
             ..Body::new(*id, shape_of(k), moves)
@@ -373,7 +374,7 @@ pub fn shaded_text(k: &KindInfo) -> bool {
 /// Adds a table for the letters of every text.
 fn add_letters(program: &Program, berries: &mut Berries, p: &Pictures) -> Vec<Option<KindId>> {
     let add = |k: &KindInfo| {
-        (k.text.is_some() || k.label || k.tool == Some(Tool::Field)).then(|| {
+        (k.text.is_some() || k.label || matches!(k.tool, Some(Tool::Field | Tool::Options))).then(|| {
             let id = berries.add_kind(Kind {
                 texture: p.letters,
                 blend: Blend::Soft,
@@ -629,6 +630,11 @@ impl World {
         let mouse = self.mouse_at.map(|m| [self.seen(m), m]);
         menu::step(&self.program, &self.kinds, berries, &self.ctx.host.keys, sideways, mouse, self.eye, |k| !self.is_talk_kind(k));
         self.use_widgets(berries, dt);
+        for kind in (0..self.kinds.len()).filter(|k| self.program.kinds[*k].cut) {
+            if let Some(place) = self.program.find(&format!("mouse in {}", self.program.kinds[kind].name)) {
+                self.ctx.host.shared[place] = self.mouse_in_frame(berries, kind) as u8 as f32;
+            }
+        }
         self.saw(berries, Cause::Menu);
         self.mouse_at = None;
         if self.paused() {
@@ -665,10 +671,12 @@ impl World {
             // What is carried must be where it is now.
             self.take_children(berries);
             let start = self.timer();
+            crate::zones::step(&self.program, &self.kinds, berries, dt);
             crate::swim::step(&self.program, &self.kinds, berries, self.ctx.time, dt);
             berries.physics(&self.bodies, self.program.game.gravity, dt);
             self.took(Part::Physics, start);
             self.put_pivots(berries);
+            self.count_ties(berries);
         }
         self.saw(berries, Cause::Physics);
         self.take_children(berries);
@@ -686,6 +694,47 @@ impl World {
         self.saw(berries, Cause::Looks);
         self.look(berries, dt);
         self.come_near(berries);
+    }
+
+    /// How quickly the time of the game goes by. 1 is as usual.
+    pub fn speed(&self) -> f32 {
+        let speed = self.program.find("time speed").map_or(1.0, |place| self.ctx.host.shared[place]);
+        if speed.is_finite() { speed.clamp(0.0, 4.0) } else { 1.0 }
+    }
+
+    /// For scripts that want to know if something is still tied.
+    fn count_ties(&self, berries: &mut Berries) {
+        for (info, id) in self.program.kinds.iter().zip(&self.kinds) {
+            let Some(column) = info.columns.iter().position(|c| c.0 == boltberry_script::TIED) else { continue };
+            for row in 0..berries.table(*id).len() {
+                let count = berries.name(*id, row).map_or(0, |name| berries.count_ties(name));
+                berries.table_mut(*id).column_mut(column)[row] = count as f32;
+            }
+        }
+    }
+
+    /// The boxes in which a berry of this kind is seen, and if they stand still on the screen.
+    pub(super) fn frames_of(&self, berries: &Berries, kind: usize) -> Option<(bool, Vec<[Vec2; 2]>)> {
+        let info = &self.program.kinds[kind];
+        if !info.cut {
+            return None;
+        }
+        let mut all = Vec::new();
+        for frame in &info.inside {
+            let (frame_info, table) = (&self.program.kinds[*frame], berries.table(self.kinds[*frame]));
+            for row in (0..table.len()).filter(|row| !table.is_leaving(*row)) {
+                all.push([Vec2::new(table.column(X)[row], table.column(Y)[row]), half_of(frame_info, table, row)]);
+            }
+        }
+        Some((info.inside.first().is_some_and(|f| self.program.kinds[*f].fixed), all))
+    }
+
+    /// Is the mouse where a berry of this kind can be seen?
+    pub(super) fn mouse_in_frame(&self, berries: &Berries, kind: usize) -> bool {
+        self.frames_of(berries, kind).is_none_or(|(fixed, boxes)| {
+            let mouse = if fixed { self.mouse } else { self.seen(self.mouse) };
+            boxes.iter().any(|[middle, half]| (mouse - *middle).abs().cmple(*half).all())
+        })
     }
 
     /// Tells the game what fingers do. The keys must be in the input too. Call it before [`World::step`].
@@ -1264,6 +1313,12 @@ impl World {
         let dt = std::mem::take(&mut self.since);
         let start = self.timer();
         self.draw_shapes(berries, letters, [view, screen], dt);
+        for kind in (0..self.kinds.len()).filter(|k| self.program.kinds[*k].cut) {
+            let frames = self.frames_of(berries, kind);
+            for table in [Some(self.kinds[kind]), self.letters[kind], self.shapes[kind]].into_iter().flatten() {
+                berries.table_mut(table).inside.clone_from(&frames);
+            }
+        }
         let paused = self.paused();
         self.text_widths.clear();
         for i in 0..self.program.blocks.len() {

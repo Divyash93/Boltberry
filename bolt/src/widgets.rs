@@ -133,6 +133,11 @@ fn value_at(part: f32, [from, to]: [f32; 2], step: f32) -> f32 {
     value.clamp(from.min(to), from.max(to))
 }
 
+/// Which of its options a value means, counted from 0.
+fn choice_of(value: f32, widget: &Widget) -> usize {
+    (value.max(1.0) as usize - 1).min(widget.choices.len().saturating_sub(1))
+}
+
 /// Cuts words into lines that are not longer than `wide`.
 pub(super) fn lines(text: &str, wide: Option<f32>, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut all = Vec::new();
@@ -195,7 +200,7 @@ impl World {
     }
 
     fn mouse_is_over(&self, berries: &Berries, kind: usize, row: usize) -> bool {
-        self.mouse_from(berries, kind, row).abs().cmple(half_of(&self.program.kinds[kind], berries.table(self.kinds[kind]), row)).all()
+        self.mouse_from(berries, kind, row).abs().cmple(half_of(&self.program.kinds[kind], berries.table(self.kinds[kind]), row)).all() && self.mouse_in_frame(berries, kind)
     }
 
     /// Was this one clicked, or pressed while it is chosen?
@@ -374,6 +379,24 @@ impl World {
                 }
             }
         }
+        for (kind, widget) in self.tools(Tool::Options).filter(|t| !sleeps(t.0)) {
+            for row in self.rows(berries, kind) {
+                let pressed = |name: &str| self.ctx.host.keys[KEYS.iter().position(|k| *k == name).unwrap() + KEYS.len()] != 0;
+                let chosen = self.own(berries, kind, row, "chosen") != 0.0;
+                let mut way = if chosen { pressed("right") as i32 - pressed("left") as i32 } else { 0 };
+                if way == 0 && self.is_clicked(berries, kind, row) {
+                    // The left end goes back, everything else goes on.
+                    let half = half_of(&program.kinds[kind], berries.table(self.kinds[kind]), row);
+                    let back = clicks && self.mouse_is_over(berries, kind, row) && self.mouse_from(berries, kind, row).x < half.x * -0.4;
+                    way = if back { -1 } else { 1 };
+                }
+                if way != 0 {
+                    let count = widget.choices.len() as i32;
+                    let now = choice_of(self.source(berries, kind, row, widget.value), &widget) as i32;
+                    self.set_source(berries, kind, row, widget.value, ((now + way).rem_euclid(count) + 1) as f32);
+                }
+            }
+        }
         let mut opened = None;
         for (kind, _) in self.tools(Tool::Field).filter(|t| !sleeps(t.0)) {
             let clicked = |row: &usize| self.is_clicked(berries, kind, *row);
@@ -388,9 +411,9 @@ impl World {
         }
     }
 
-    /// Is a slider chosen? Then left and right belong to it.
+    /// Is a slider or one with options chosen? Then left and right belong to it.
     pub(super) fn slider_is_chosen(&self, berries: &Berries) -> bool {
-        self.tools(Tool::Slider).any(|(kind, _)| berries.table(self.kinds[kind]).column(column(&self.program.kinds[kind], "chosen")).iter().any(|c| *c != 0.0))
+        self.tools(Tool::Slider).chain(self.tools(Tool::Options)).any(|(kind, _)| berries.table(self.kinds[kind]).column(column(&self.program.kinds[kind], "chosen")).iter().any(|c| *c != 0.0))
     }
 
     /// Draws all shapes, and the words in fields.
@@ -399,12 +422,13 @@ impl World {
         for (kind, info) in program.kinds.iter().enumerate() {
             let Some(shapes) = self.shapes[kind] else { continue };
             berries.table_mut(shapes).clear();
-            if info.tool == Some(Tool::Field) {
+            let writes = matches!(info.tool, Some(Tool::Field | Tool::Options));
+            if writes {
                 berries.table_mut(self.letters[kind].expect("made for every field")).clear();
             }
             let size = Vec2::from(info.size).abs();
             // The first shape and the first letter of every berry that is bigger or slanted.
-            let words = self.letters[kind].filter(|_| info.tool == Some(Tool::Field));
+            let words = self.letters[kind].filter(|_| writes);
             let count = |berries: &Berries| [Some(shapes), words].map(|t| t.map_or(0, |t| berries.table(t).len()));
             let mut begins = Vec::new();
             for row in self.rows(berries, kind) {
@@ -419,7 +443,7 @@ impl World {
                 let bright = |color: [u8; 4]| if chosen { mix(color, 255, 0.16) } else { color };
                 // A bar or a slider is round at its ends, everything else a bit at its corners.
                 let radius = info.round.unwrap_or(match info.tool {
-                    Some(Tool::Field) => 8.0,
+                    Some(Tool::Field | Tool::Options) => 8.0,
                     _ => f32::MAX,
                 });
                 let Some(widget) = &info.widget else {
@@ -466,6 +490,39 @@ impl World {
                         let knob = size.y * 0.74;
                         let way = (size.x - size.y).max(0.0);
                         brush.round(Vec2::new(way * (at - 0.5), 0.0), Vec2::splat(knob), radius, [255, 255, 255, tone[3]]);
+                    }
+                    Tool::Options => {
+                        let ink = if light(tone) { [28, 26, 38, tone[3]] } else { [255, 255, 255, tone[3]] };
+                        let mut brush = Brush { table: berries.table_mut(shapes), place, angle };
+                        if info.drawn {
+                            brush.round(Vec2::ZERO, size + 3.0, radius + 1.5, mix(tone, if light(tone) { 0 } else { 255 }, if chosen { 0.55 } else { 0.14 }));
+                            brush.round(Vec2::ZERO, size, radius, bright(tone));
+                        }
+                        // An arrow at both ends, each out of two short lines.
+                        let arm = (size.y * 0.2).max(2.0);
+                        let thin = (size.y * 0.07).max(1.5);
+                        for side in [-1.0, 1.0] {
+                            for up in [-1.0, 1.0] {
+                                let tip = Vec2::new(side * (size.x * 0.5 - size.y * 0.36), 0.0);
+                                let turn = Vec2::from_angle(angle.to_radians());
+                                let middle = tip + Vec2::new(-side, up) * arm * 0.35;
+                                let mut line = Brush { table: berries.table_mut(shapes), place: place + turn.rotate(middle), angle: angle - 45.0 * side * up };
+                                line.round(Vec2::ZERO, Vec2::new(arm + thin, thin), thin * 0.5, [ink[0], ink[1], ink[2], (ink[3] as f32 * 0.7) as u8]);
+                            }
+                        }
+                        let view = views[info.fixed as usize];
+                        let font = info.font.map_or(Font::Plain, |i| Font::Own(i as u8));
+                        let mut text = self.ctx.host.words(widget.choices[choice_of(value, widget)]).to_string();
+                        let mut high = (size.y * 0.45).max(6.0);
+                        let (room, wide) = (size.x - size.y * 1.4, letters.seen_width(view, &text, high, font));
+                        if wide > room {
+                            high *= (room / wide).max(0.5);
+                        }
+                        while !text.is_empty() && letters.seen_width(view, &text, high, font) > room {
+                            text.pop();
+                        }
+                        let writing = Writing { text: &text, place, angle, size: high, color: ink, align: boltberry::Align::Center, font, room: false };
+                        letters.write(berries.table_mut(self.letters[kind].unwrap()), view, writing);
                     }
                     Tool::Field => {
                         let typing = self.own(berries, kind, row, "typing") != 0.0;

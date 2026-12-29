@@ -21,6 +21,8 @@ pub struct Widget {
     pub step: f32,
     /// What a field shows while nothing is in it: the number of these words.
     pub hint: f32,
+    /// The words of `options`, as numbers. The value is 1 for the first one.
+    pub choices: Vec<f32>,
     /// How many letters fit into a field.
     pub most: usize,
 }
@@ -31,6 +33,7 @@ pub enum Tool {
     Switch,
     Bar,
     Field,
+    Options,
 }
 
 /// Where a number comes from.
@@ -51,10 +54,11 @@ pub struct Written {
     pub ends: [Expr; 2],
     pub step: f32,
     pub hint: String,
+    pub choices: Vec<String>,
     pub most: usize,
 }
 
-pub(crate) const NAMES: [(&str, Tool); 4] = [("slider", Tool::Slider), ("switch", Tool::Switch), ("bar", Tool::Bar), ("field", Tool::Field)];
+pub(crate) const NAMES: [(&str, Tool); 5] = [("slider", Tool::Slider), ("switch", Tool::Switch), ("bar", Tool::Bar), ("field", Tool::Field), ("options", Tool::Options)];
 
 fn example(what: Tool) -> &'static str {
     match what {
@@ -62,14 +66,15 @@ fn example(what: Tool) -> &'static str {
         Tool::Switch => "Write which value it turns on and off, like: switch sound",
         Tool::Bar => "Write which value it shows, and from where to where, like: bar health 0 to 100",
         Tool::Field => "Write which value gets the words, like: field name. With a hint and at most 12 letters: field name \"Your name\" most 12",
+        Tool::Options => "Write which value it changes, and all choices in quotes, like: options difficulty \"Easy\" \"Normal\" \"Hard\". The first one is 1",
     }
 }
 
-/// Reads what stands behind `slider`, `switch`, `bar` or `field`.
+/// Reads what stands behind `slider`, `switch`, `bar`, `field` or `options`.
 pub(crate) fn read(at: At, what: Tool, tokens: &[Token]) -> Result<Setting> {
     let wrong = || Error { at, message: example(what).into() };
     let mut r = Reader { at, tokens };
-    let mut new = Written { what, value: Expr::Number(0.0), ends: [Expr::Number(0.0), Expr::Number(1.0)], step: 0.0, hint: String::new(), most: 40 };
+    let mut new = Written { what, value: Expr::Number(0.0), ends: [Expr::Number(0.0), Expr::Number(1.0)], step: 0.0, hint: String::new(), choices: Vec::new(), most: 40 };
     let name = |r: &mut Reader| -> Result<Expr> {
         let Some(Token::Name(name)) = r.tokens.first() else { return Err(wrong()) };
         let name = name.clone();
@@ -114,6 +119,15 @@ pub(crate) fn read(at: At, what: Tool, tokens: &[Token]) -> Result<Setting> {
             new.most = (number(&mut r)?.max(1.0) as usize).min(1000);
         }
     }
+    if what == Tool::Options {
+        while let Some(Token::Text(choice)) = r.tokens.first() {
+            new.choices.push(choice.clone());
+            r.tokens = &r.tokens[1..];
+        }
+        if new.choices.len() < 2 {
+            return Err(wrong());
+        }
+    }
     if r.tokens.is_empty() { Ok(Setting::Widget(new)) } else { Err(wrong()) }
 }
 
@@ -156,7 +170,7 @@ pub(crate) fn finish(kind: &mut KindInfo, given: &[&str], at: At) -> Result<()> 
     if let Some(other) = ["text", "bones", "video", "water", "endless", "stands", "corners", "relief", "shader", "frames"].iter().find(|n| has(n)) {
         return fail(at, format!("\"{what}\" does not go together with \"{other}\". Make two berries"));
     }
-    if kind.label && matches!(tool, Some(Tool::Slider | Tool::Switch | Tool::Field)) {
+    if kind.label && matches!(tool, Some(Tool::Slider | Tool::Switch | Tool::Field | Tool::Options)) {
         return fail(at, format!("A {what} has no label on it. Put a text berry next to it"));
     }
     if kind.round.is_some() && matches!(kind.picture, Picture::File(_)) {
@@ -168,13 +182,13 @@ pub(crate) fn finish(kind: &mut KindInfo, given: &[&str], at: At) -> Result<()> 
     }
     let Some(tool) = tool else { return Ok(()) };
     if !has("color") {
-        kind.color = if tool == Tool::Field { FIELD } else { ACCENT };
+        kind.color = if matches!(tool, Tool::Field | Tool::Options) { FIELD } else { ACCENT };
     }
     let usual = match tool {
         Tool::Slider => [220.0, 24.0],
         Tool::Switch => [52.0, 28.0],
         Tool::Bar => [200.0, 14.0],
-        Tool::Field => [280.0, 44.0],
+        Tool::Field | Tool::Options => [280.0, 44.0],
     };
     // One number is how wide it is.
     if !has("size") {

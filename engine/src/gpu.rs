@@ -8,7 +8,7 @@ use crate::picture::{FRAME_LEVELS, Picture, dimmed, smaller_and_smaller};
 use crate::shaders::ShaderId;
 use crate::sprites::Look;
 use bytemuck::cast_slice;
-use glam::Mat4;
+use glam::{Mat4, Vec2};
 use crate::video::{VideoPainter, VideoPicture};
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
@@ -567,6 +567,7 @@ impl Gpu {
         tables: &mut [Table],
         eye: &mut Sight,
     ) {
+        let cameras_of_eye = cameras;
         let mut encoder = self.device.create_command_encoder(&Default::default());
         for ((buffer, _), camera) in self.cameras.iter().zip(cameras) {
             self.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&camera.matrix));
@@ -674,6 +675,7 @@ impl Gpu {
                 }).forget_lifetime()
             };
             let mut pass = begin(&mut encoder, true);
+            let whole = [0, 0, self.config.width, self.config.height];
             // Solid things first, so soft edges blend with what is behind them.
             let mut done = 0;
             for wanted in [Blend::Cutout, Blend::Soft] {
@@ -702,14 +704,20 @@ impl Gpu {
                     }
                     let own = drawer.shade(&mut pass, i, OWN as u32 + 1);
                     let cameras = self.cameras_of(i, table);
+                    let cuts = match &table.inside {
+                        None => vec![whole],
+                        Some((fixed, boxes)) => boxes.iter().filter_map(|b| shown_part(cameras_of_eye[*fixed as usize], *b, [whole[2], whole[3]])).collect(),
+                    };
+                    for cut in cuts {
+                    if cut != whole {
+                        pass.set_scissor_rect(cut[0], cut[1], cut[2], cut[3]);
+                    }
                     if let (Some(mesh), Some(buffers), Some(meshes)) = (&table.mesh, &buffers.mesh, &self.meshes) {
                         for camera in cameras {
                             pass.set_bind_group(0, &camera.1, &[]);
                             meshes.draw(&mut pass, mesh, buffers, &self.textures, 0..mesh.parts.len());
                         }
-                        pass.set_pipeline(sprites);
-                        continue;
-                    }
+                    } else {
                     pass.set_bind_group(1, water.map_or(&self.textures[table.kind.texture.0 as usize].1, |w| w.scene()), &[]);
                     for (column, stream) in buffers.places.iter().enumerate() {
                         pass.set_vertex_buffer(column as u32, stream.buffer().slice(..));
@@ -719,7 +727,12 @@ impl Gpu {
                         pass.set_bind_group(0, &camera.1, &[]);
                         pass.draw(0..4, 0..buffers.near.unwrap_or(table.len() as u32));
                     }
-                    if own {
+                    }
+                    }
+                    if table.inside.is_some() {
+                        pass.set_scissor_rect(0, 0, whole[2], whole[3]);
+                    }
+                    if own || table.mesh.is_some() {
                         pass.set_pipeline(sprites);
                     }
                 }
@@ -736,6 +749,18 @@ impl Gpu {
         // Hands back finished upload buffers. Does not wait.
         let _ = self.device.poll(wgpu::PollType::Poll);
     }
+}
+
+/// Which pixels of the window a box covers: x, y, how wide and how high. None if it is outside.
+fn shown_part(camera: &Camera, [middle, half]: [Vec2; 2], size: [u32; 2]) -> Option<[u32; 4]> {
+    let corner = |x: f32, y: f32| camera.matrix.project_point3((middle + half * Vec2::new(x, y)).extend(0.0)).truncate();
+    let corners = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+    let size = Vec2::new(size[0] as f32, size[1] as f32);
+    let pixel = |p: Vec2| (Vec2::new(p.x + 1.0, 1.0 - p.y) * 0.5 * size).round().clamp(Vec2::ZERO, size);
+    let (low, high) = (corners.into_iter().reduce(Vec2::min)?, corners.into_iter().reduce(Vec2::max)?);
+    let (from, to) = (pixel(Vec2::new(low.x, high.y)), pixel(Vec2::new(high.x, low.y)));
+    let wide = to - from;
+    (wide.min_element() >= 1.0).then(|| [from.x as u32, from.y as u32, wide.x as u32, wide.y as u32])
 }
 
 impl Gpu {

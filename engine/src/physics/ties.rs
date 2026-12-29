@@ -17,6 +17,8 @@ pub enum Tie {
     Spring(f32),
     /// Both turn around one point. They do not push each other.
     Hinge,
+    /// `a` can only move along a line on `b`, which goes into this direction, in degrees. It does not turn there.
+    Slide(f32),
 }
 
 /// Ties that are too long become right at most this fast, in units per second.
@@ -41,6 +43,10 @@ pub(crate) struct Knot {
     pub young: u8,
     /// Colour and thickness, if it can be seen.
     pub look: Option<([u8; 4], f32)>,
+    /// How far a hinge turns, in degrees, or how far something slides. Counted from where it was at first.
+    pub limit: Option<[f32; 2]>,
+    /// How `a` was turned at first, seen from `b`, in radians.
+    pub rest: Option<f32>,
     /// Where ends that the game itself moves were in the last frame, and how they were turned.
     pub was: [Option<(Vec2, Vec2)>; 2],
 }
@@ -56,6 +62,8 @@ struct Now {
     arms: [Vec2; 2],
     /// How fast `a` should turn, seen from `b`, in radians each second, and with how much force.
     motor: Option<[f32; 2]>,
+    limit: Option<[f32; 2]>,
+    rest: f32,
     /// All pushes of this frame together.
     pushed: Vec2,
 }
@@ -98,7 +106,7 @@ impl Ties {
     pub(super) fn find_hinges(&mut self, berries: &Berries, bodies: &[Body], starts: &[u32], rows: &[(u32, u32)]) {
         self.knots.retain(|k| k.ends.iter().all(|e| berries.row(*e).is_some()));
         (self.pairs.clear(), self.posts.clear());
-        for knot in self.knots.iter().filter(|k| k.how == Tie::Hinge) {
+        for knot in self.knots.iter().filter(|k| matches!(k.how, Tie::Hinge | Tie::Slide(_))) {
             let place = |e: Berry| place_of(bodies, starts, rows, e, berries.row(e)?).map(|p| p.1);
             match knot.ends.map(place) {
                 [Some(a), Some(b)] => self.pairs.push((a.min(b), a.max(b))),
@@ -169,6 +177,7 @@ impl Ties {
             if let Some(at) = knot.at.take() {
                 knot.arms = [0, 1].map(|n| turn_back(ends[n].1, at - ends[n].0) + from[n]);
             }
+            let rest = *knot.rest.get_or_insert_with(|| ends[1].1.angle_to(ends[0].1));
             let arms = [knot.arms[0] - from[0], knot.arms[1] - from[1]];
             let mut motor = None;
             if knot.how == Tie::Hinge {
@@ -182,7 +191,7 @@ impl Ties {
                     }
                 }
             }
-            self.now.push(Now { knot: place_of_knot, a, b, how: knot.how, long: knot.long, arms, motor, pushed: Vec2::ZERO });
+            self.now.push(Now { knot: place_of_knot, a, b, how: knot.how, long: knot.long, arms, motor, limit: knot.limit, rest, pushed: Vec2::ZERO });
         }
     }
 
@@ -190,6 +199,7 @@ impl Ties {
     pub(super) fn pull(&mut self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
         for knot in &self.now {
             knot.drive(turns, h);
+            knot.stop(turns, h);
         }
         // There and back again, so a long chain does not hang on its last part.
         for knot in self.now.iter_mut().filter(|k| !matches!(k.how, Tie::Spring(_))) {
@@ -234,15 +244,55 @@ impl Now {
         b.by(-push * b.light);
     }
 
+    /// Keeps the angle between both where it may be.
+    fn stop(&self, turns: &mut [Turn], h: f32) {
+        let [low, high] = match (self.how, self.limit) {
+            (Tie::Slide(_), _) => [0.0; 2],
+            (Tie::Hinge, Some([a, b])) => [a.min(b), a.max(b)].map(f32::to_radians),
+            _ => return,
+        };
+        let [a, b] = turns.get_disjoint_mut([self.a as usize, self.b as usize]).expect("different things");
+        let light = a.light + b.light;
+        if light <= 0.0 {
+            return;
+        }
+        // From the middle of what is free, so it does not matter that a turn starts again after 360 degrees.
+        let middle = (low + high) * 0.5;
+        let angle = Vec2::from_angle(self.rest + middle).angle_to(Vec2::new(b.now.dot(a.now), b.now.perp_dot(a.now))) + middle;
+        let wrong = angle - angle.clamp(low, high);
+        if wrong == 0.0 || !wrong.is_finite() {
+            return;
+        }
+        let step = ((a.far - a.old_far) - (b.far - b.old_far)).abs() + 10.0 * h;
+        let push = -wrong.clamp(-step, step) / light;
+        a.by(push * a.light);
+        b.by(-push * b.light);
+    }
+
     fn pull(&mut self, quick: &mut [Quick], turns: &mut [Turn], h: f32) {
         let (a, b) = two(quick, self.a, self.b);
         let [ta, tb] = turns.get_disjoint_mut([self.a as usize, self.b as usize]).expect("different things");
-        let (ra, rb) = (ta.now.rotate(self.arms[0]), tb.now.rotate(self.arms[1]));
+        let (ra, mut rb) = (ta.now.rotate(self.arms[0]), tb.now.rotate(self.arms[1]));
         let far = a.at + ra - b.at - rb;
         // How they moved in this small step.
         let way = far - (a.before + ta.old.rotate(self.arms[0]) - b.before - tb.old.rotate(self.arms[1]));
         let light = a.light + b.light;
-        let push = if self.how == Tie::Hinge {
+        let push = if let Tie::Slide(degrees) = self.how {
+            let line = tb.now.rotate(Vec2::from_angle(degrees.to_radians()));
+            let along = far.dot(line);
+            let over = self.limit.map_or(0.0, |[p, q]| along - along.clamp(p.min(q), p.max(q)));
+            let wrong = line.perp() * far.dot(line.perp()) + line * over;
+            let long = wrong.length();
+            if long < 1e-5 {
+                return;
+            }
+            let n = wrong / long;
+            // It pushes on the other one where it is now.
+            rb = far + rb;
+            let (turn_a, turn_b) = (ra.perp_dot(n), rb.perp_dot(n));
+            let heavy = light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
+            n * (-long.min(way.dot(n).abs() + PULL * h) / heavy)
+        } else if self.how == Tie::Hinge {
             let fix = -far.clamp_length_max(way.length() + PULL * h);
             // How much each direction gives way to a push in each direction.
             let xx = light + ta.light * ra.y * ra.y + tb.light * rb.y * rb.y;

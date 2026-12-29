@@ -54,6 +54,8 @@ pub enum Num {
 pub enum Find {
     /// How many letters these words have.
     Length,
+    /// Into which direction one looks from one place to another, in degrees.
+    Toward,
     /// Where in a list this value is, or 0.
     Place,
     Sum,
@@ -531,7 +533,26 @@ impl Scope<'_> {
     }
 
     /// Is the mouse over this berry?
+    /// The column for `tied` or `solid`. Only there if a script uses that word.
+    fn special(&mut self, kind: usize, name: &str, first: f32) -> usize {
+        let columns = &mut self.all.kinds[kind].columns;
+        columns.iter().position(|c| c.0 == name).unwrap_or_else(|| {
+            columns.push((name.into(), first));
+            columns.len() - 1
+        })
+    }
+
     fn over(&mut self, kind: usize) -> Yes {
+        let all = self.over_all(kind);
+        if !self.all.kinds[kind].cut {
+            return all;
+        }
+        // What nobody sees can not be clicked.
+        let inside = self.hidden(format!("mouse in {}", self.all.kinds[kind].name), 0.0);
+        Yes::And(all.into(), Yes::Compare(Op::NotEqual, inside, Num::Const(0.0)).into())
+    }
+
+    fn over_all(&mut self, kind: usize) -> Yes {
         let info = &self.all.kinds[kind];
         let (name, text, size) = (info.name.clone(), info.text, info.size[1]);
         let near = |mouse: Num, middle: Num, half: Num| {
@@ -825,6 +846,8 @@ impl Scope<'_> {
                     "time" => Num::Time,
                     "width" => Num::Const(self.all.game.size[0]),
                     "height" => Num::Const(self.all.game.size[1]),
+                    "tied" if self.kind.is_some() => Num::Me(self.special(self.kind.unwrap(), crate::TIED, 0.0)),
+                    "solid" if self.kind.is_some_and(|k| self.all.kinds[k].body != Body::None) => Num::Me(self.special(self.kind.unwrap(), crate::SOLID, 1.0)),
                     "paused" => self.hidden("paused now", 0.0),
                     "phone" => self.hidden("phone now", 0.0),
                     "parent" if self.kind.is_some() => self.heir(at, self.kind.unwrap(), None)?,
@@ -861,6 +884,20 @@ impl Scope<'_> {
                 }
             }
             Expr::Of(owner, name) => match owner.as_str() {
+                "other" if name == "tied" && column_of(&self.all.kinds[self.other(at)?], "tied").is_none() => {
+                    let kind = self.other(at)?;
+                    Num::Other(self.special(kind, crate::TIED, 0.0))
+                }
+                "other" if name == "solid" && self.all.kinds[self.other(at)?].body != Body::None && column_of(&self.all.kinds[self.other(at)?], "solid").is_none() => {
+                    let kind = self.other(at)?;
+                    Num::Other(self.special(kind, crate::SOLID, 1.0))
+                }
+                "time" if !self.all.kinds.iter().any(|k| k.name == *owner) => {
+                    if name != "speed" {
+                        return fail(at, "\"time\" has only: speed");
+                    }
+                    self.hidden("time speed", 1.0)
+                }
                 "other" => Num::Other(self.column(at, self.other(at)?, name)?),
                 "me" => match self.kind {
                     Some(k) => Num::Me(self.column(at, k, name)?),
@@ -1074,7 +1111,8 @@ impl Scope<'_> {
         let [x, y] = knot.at.as_ref().map_or([None, None], |[x, y]| [Some(x), Some(y)]);
         let mut numbers = [const { Num::Const(f32::NAN) }; crate::TIE_NUMBERS];
         let [r, g, b] = knot.color.as_ref().map_or([None; 3], |[r, g, b]| [Some(r), Some(g), Some(b)]);
-        let all = [knot.long.as_ref(), knot.strength.as_ref(), x, y, knot.breaks.as_ref(), knot.thick.as_ref(), r, g, b];
+        let [from, to] = knot.limit.as_ref().map_or([None, None], |[from, to]| [Some(from), Some(to)]);
+        let all = [knot.long.as_ref(), knot.strength.as_ref(), x, y, knot.breaks.as_ref(), knot.thick.as_ref(), r, g, b, from, to];
         for (number, given) in numbers.iter_mut().zip(all) {
             if let Some(given) = given {
                 *number = self.num(at, given)?;
@@ -1147,7 +1185,7 @@ impl Scope<'_> {
             ("sin", One::Sin),
             ("cos", One::Cos),
         ];
-        let many = [("random", 2), ("min", 2), ("max", 2), ("clamp", 3), ("distance", 4)];
+        let many = [("random", 2), ("min", 2), ("max", 2), ("clamp", 3), ("distance", 4), ("toward", 4)];
         let wanted = one.iter().map(|(n, _)| (*n, 1)).chain(many);
         let Some((_, wanted)) = wanted.clone().find(|(n, _)| *n == name) else {
             let hint = guess(name, wanted.map(|(n, _)| n).chain(["count", "ray", "length", "has", "find", "sum", "highest", "lowest", "pick"]));
@@ -1162,6 +1200,7 @@ impl Scope<'_> {
         let mut n = n.into_iter().map(Box::new);
         let mut next = || n.next().unwrap();
         Ok(match name {
+            "toward" => Num::Host(Find::Toward, vec![*next(), *next(), *next(), *next()]),
             "random" => Num::Random(next(), next()),
             "min" => Num::Min(next(), next()),
             "max" => Num::Max(next(), next()),
@@ -1371,6 +1410,9 @@ impl Scope<'_> {
             What::Ask(ask) => {
                 let effect = match ask {
                     Ask::Burst { effect, .. } => effects::effect_named(self.all, at, effect)?,
+                    Ask::Line { from: None, .. } if self.kind.is_none() => {
+                        return fail(at, "In the game part, say where the line begins too, like: line from 0, 0 to 100, 50");
+                    }
                     Ask::Key(name) => self.action(at, name)?,
                     Ask::Rumble(..) => {
                         // So that the game can get ready for it.
@@ -1379,7 +1421,7 @@ impl Scope<'_> {
                     }
                     _ => 0,
                 };
-                effects::check_ask(ask, effect, self.kind.is_some(), |e| self.num(at, e))?
+                effects::check_ask(ask, effect, self.kind, |e| self.num(at, e))?
             }
             What::Talk(name) => {
                 let first = self.dialog(at, name)?;
@@ -1788,7 +1830,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         all.levels.push(name);
     }
     let (mut camera, mut saved, mut chases, mut tiles) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut ignores, mut written) = (Vec::new(), Vec::new());
+    let (mut ignores, mut written, mut insides) = (Vec::new(), Vec::new(), Vec::new());
     let (mut phone, mut presses) = (Vec::new(), Vec::new());
     for part in parts.iter().filter(|p| p.effect) {
         effects::check_effect(&mut all, part)?;
@@ -1894,6 +1936,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         // A setting that needs a body, and whether it must be one that moves.
         let mut power: Option<(At, f32)> = None;
         let mut bodily: Option<(At, &String, bool)> = None;
+        let mut zone: Vec<(&str, f32)> = Vec::new();
         let mut pivot = None;
         let mut autoplay = None;
         // Values that come with light and other things for the eye.
@@ -1976,7 +2019,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 ("label", _) => return fail(*at, "Write the words on it like this: label \"Start\""),
                 (_, Setting::Widget(new)) => {
                     if kind.tool.replace(new.what).is_some() {
-                        return fail(*at, "A berry can only be one of these: slider, switch, bar or field");
+                        return fail(*at, "A berry can only be one of these: slider, switch, bar, field or options");
                     }
                     written.push((all.kinds.len(), *at, new.clone()));
                 }
@@ -2107,6 +2150,21 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                 ("clear", _) => return fail(*at, "Write only: clear"),
                 ("chase", Setting::Words(w)) if w.len() == 1 => chases.push((all.kinds.len(), *at, w[0].clone())),
                 ("chase", _) => return fail(*at, "Write which berry it runs after, like: chase Player. How fast: speed = 90"),
+                ("inside", Setting::Words(w)) if w.len() == 1 => {
+                    insides.push((all.kinds.len(), *at, w[0].clone()));
+                    kind.cut = true;
+                }
+                ("inside", _) => return fail(*at, "Write the berry in whose box it is seen, like: inside Window"),
+                ("wind", Setting::Numbers(n)) if matches!(n.len(), 1 | 2) => {
+                    kind.wind = Some(*n.get(1).unwrap_or(&0.0));
+                    zone.push(("wind", n[0]));
+                }
+                ("wind", _) => return fail(*at, "Write how strong the wind is and where it blows to, like: wind 600 90. 0 is to the right, 90 is up"),
+                ("magnet", Setting::Numbers(n)) if n.len() == 2 && n[1] > 0.0 => {
+                    kind.magnet = Some(n[1]);
+                    zone.push(("magnet", n[0]));
+                }
+                ("magnet", _) => return fail(*at, "Write how strongly it pulls and how far, like: magnet 1500 200. Less than 0 pushes away"),
                 ("swims", Setting::Words(w)) if w.is_empty() => {
                     kind.swims = Some(2.0);
                     bodily = Some((*at, name, true));
@@ -2135,7 +2193,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
                     let known = [
                         "picture", "bones", "skin", "video", "frames", "text", "align", "color", "size", "layer", "reach", "box", "capsule", "solid", "platform",
                         "physics", "bounce", "friction", "weight", "gravity", "fixed", "always", "choice", "press", "label", "clip", "states", "chase", "use", "turns", "shape", "ignore", "parallax", "endless", "clear", "stands", "font", "corners", "slider", "switch", "bar", "field", "round", "wide", "letters", "group",
-                        "swims", "motor", "power", "light", "bright", "cone", "aim", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
+                        "swims", "motor", "power", "wind", "magnet", "inside", "options", "light", "bright", "cone", "aim", "shadow", "relief", "water", "waves", "reflect", "flow", "trail", "thick", "stream", "shader", "pivot", "track", "autoplay",
                     ];
                     let hint = guess(name, known.into_iter());
                     return fail(*at, format!("A berry has no setting \"{name}\"{hint}. For a value, write: {name} = 5"));
@@ -2269,6 +2327,14 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         ];
         for (_, columns) in own.into_iter().filter(|o| o.0) {
             kind.columns.extend(columns.iter().map(|(name, value)| (name.to_string(), *value)));
+        }
+        for (name, value) in zone {
+            // The last line counts.
+            kind.columns.retain(|c| c.0 != name);
+            kind.columns.push((name.into(), value));
+        }
+        if kind.cut && (kind.clear || kind.stands.is_some() || kind.water.is_some()) {
+            return fail(part.at, "\"inside\" does not go together with clear, stands or water");
         }
         if let Some((at, name)) = autoplay {
             let names = kind.animations();
@@ -2448,6 +2514,14 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         }
         all.kinds[kind].ignores.extend(found);
     }
+    for (kind, at, name) in insides {
+        let scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
+        let found = scope.kinds_named(at, &name)?;
+        if found.contains(&kind) {
+            return fail(at, "A berry can not be inside of itself. Use another berry as the frame");
+        }
+        all.kinds[kind].inside = found;
+    }
     for (kind, at, new) in written {
         let mut scope = Scope { all: &mut all, kind: Some(kind), other: None, locals: Vec::new(), word_locals: Vec::new(), local_count: 0, rays: Vec::new() };
         let mut source = |e: &crate::read::Expr, text: bool| {
@@ -2466,7 +2540,7 @@ fn check_with(parts: &[Part], added: &[Missing], missing: &Rc<RefCell<Option<Mis
         if matches!(value, Source::Fixed(_)) {
             return fail(at, "This can not be changed. Use a value of this berry or of the game");
         }
-        all.kinds[kind].widget = Some(Widget { what: new.what, value, ends, step: new.step, hint: number_of(&new.hint), most: new.most });
+        all.kinds[kind].widget = Some(Widget { what: new.what, value, ends, step: new.step, hint: number_of(&new.hint), choices: new.choices.iter().map(|c| number_of(c)).collect(), most: new.most });
     }
     for (kind, at, name) in chases {
         let Some(i) = all.kinds.iter().position(|k| k.name == name) else {

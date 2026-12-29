@@ -23,7 +23,7 @@ const fn control(name: &'static str, usual: f32, first: f32, range: [f32; 2]) ->
 }
 
 /// Every number of all screen effects.
-pub const SCREEN: [Control; 55] = [
+pub const SCREEN: [Control; 57] = [
     control("dark", 0.8, 0.0, [0.0, 1.0]),
     control("bloom", 0.6, 0.0, [0.0, 4.0]),
     control("vignette", 0.5, 0.0, [0.0, 1.0]),
@@ -79,6 +79,9 @@ pub const SCREEN: [Control; 55] = [
     control("sun", 0.5, 0.0, [0.0, 1.0]),
     control("sun.angle", 120.0, 120.0, [-360.0, 360.0]),
     control("sun.length", 80.0, 80.0, [0.0, 100_000.0]),
+    // These two are for the ear.
+    control("echo", 0.4, 0.0, [0.0, 1.0]),
+    control("muffle", 0.8, 0.0, [0.0, 1.0]),
 ];
 
 /// The place of a word in [`SCREEN`], for code that knows that it is there.
@@ -209,6 +212,8 @@ pub struct Shading {
 #[derive(Clone, Debug)]
 pub enum Ask {
     Burst { effect: String, count: Option<Expr>, at: Option<[Expr; 2]>, direction: Option<Expr>, color: Option<[Expr; 3]> },
+    /// A line that is there for one frame. Without a start it begins at the berry.
+    Line { from: Option<[Expr; 2]>, to: [Expr; 2], color: Option<[Expr; 3]>, thick: Option<Expr> },
     Shake(Expr),
     /// `shake on` and `shake off`
     Shaking(bool),
@@ -228,6 +233,8 @@ pub enum Ask {
 pub enum Asked {
     /// The place in [`crate::Program::effects`].
     Burst { effect: usize, at: [f32; 2], count: f32, direction: f32, color: [f32; 3] },
+    /// The place of its berry in [`crate::Program::kinds`], if it has one.
+    Line { kind: Option<usize>, from: [f32; 2], to: [f32; 2], color: [f32; 3], thick: f32 },
     Shake(f32),
     Shaking(bool),
     Flash { seconds: f32, color: [f32; 3] },
@@ -245,8 +252,9 @@ const FADE: u32 = 3;
 const RUMBLE: u32 = 4;
 const KEY: u32 = 5;
 const RESET_KEYS: u32 = 6;
+const LINE: u32 = 7;
 /// This number and all above it are bursts.
-const BURST: u32 = 7;
+const BURST: u32 = 8;
 
 impl Asked {
     pub(crate) fn new(what: u32, values: &[f32]) -> Self {
@@ -259,6 +267,7 @@ impl Asked {
             RUMBLE => Self::Rumble { strength: n(0), seconds: n(1) },
             KEY => Self::Key(n(0) as usize),
             RESET_KEYS => Self::ResetKeys,
+            LINE => Self::Line { from: [n(0), n(1)], to: [n(2), n(3)], color: [n(4), n(5), n(6)], thick: n(7), kind: (n(8) >= 0.0).then(|| n(8) as usize) },
             _ => Self::Burst { effect: (what - BURST) as usize, at: [n(0), n(1)], count: n(2), direction: n(3), color: [n(4), n(5), n(6)] },
         }
     }
@@ -317,6 +326,31 @@ pub(crate) fn read(r: &mut Reader) -> Result<Option<Ask>> {
             }
         }
         Ask::Burst { effect, count, at: place, direction, color: tint }
+    } else if matches!(r.tokens, [Token::Name(a), Token::Name(b), ..] if a == "line" && (b == "to" || b == "from")) {
+        r.tokens = &r.tokens[1..];
+        fn point(r: &mut Reader) -> Result<[Expr; 2]> {
+            let x = r.expr()?;
+            if !r.sign(",") {
+                return fail(r.at, "Write the end of the line like this: line to 100, -50");
+            }
+            Ok([x, r.expr()?])
+        }
+        let (mut from, mut to, mut tint, mut thick) = (None, None, None, None);
+        while !r.tokens.is_empty() {
+            if r.word("from") {
+                from = Some(point(r)?);
+            } else if r.word("to") {
+                to = Some(point(r)?);
+            } else if r.word("thick") {
+                thick = Some(r.expr()?);
+            } else if matches!(r.tokens, [Token::Name(n), ..] if n == "color") {
+                tint = color(r)?;
+            } else {
+                return fail(at, "Write it like this: line to x, y color 255 0 0 thick 3. It can begin somewhere else: line from 0, 0 to x, y");
+            }
+        }
+        let Some(to) = to else { return fail(at, "Where does the line go to? Like: line to Player.x, Player.y") };
+        Ask::Line { from, to, color: tint, thick }
     } else if r.word("shake") {
         if r.word("on") {
             Ask::Shaking(true)
@@ -370,9 +404,9 @@ pub(crate) fn effect_named(all: &mut Checked, at: At, name: &str) -> Result<usiz
     Ok(all.effects.len() - 1)
 }
 
-/// Turns an instruction into numbers. `effect` is the place of its effect or key, `me` is true in a
-/// berry, and `num` works out one number.
-pub(crate) fn check_ask(ask: &Ask, effect: usize, me: bool, mut num: impl FnMut(&Expr) -> Result<Num>) -> Result<Do> {
+/// Turns an instruction into numbers. `effect` is the place of its effect or key, `me` is the
+/// place of the berry, and `num` works out one number.
+pub(crate) fn check_ask(ask: &Ask, effect: usize, me: Option<usize>, mut num: impl FnMut(&Expr) -> Result<Num>) -> Result<Do> {
     const NONE: Num = Num::Const(f32::NAN);
     let mut list = |from: &[Option<&Expr>]| -> Result<Vec<Num>> { from.iter().map(|e| e.map_or(Ok(NONE), &mut num)).collect() };
     fn three(color: &Option<[Expr; 3]>) -> [Option<&Expr>; 3] {
@@ -382,12 +416,23 @@ pub(crate) fn check_ask(ask: &Ask, effect: usize, me: bool, mut num: impl FnMut(
         Ask::Burst { count, at: place, direction, color, .. } => {
             let mut values = match place {
                 Some([x, y]) => list(&[Some(x), Some(y)])?,
-                None if me => vec![Num::Me(X), Num::Me(Y)],
+                None if me.is_some() => vec![Num::Me(X), Num::Me(Y)],
                 None => vec![Num::Const(0.0); 2],
             };
             values.extend(list(&[count.as_ref(), direction.as_ref()])?);
             values.extend(list(&three(color))?);
             Do::Ask(BURST + effect as u32, values)
+        }
+        Ask::Line { from, to: [x, y], color, thick } => {
+            let mut values = match from {
+                Some([x, y]) => list(&[Some(x), Some(y)])?,
+                None => vec![Num::Me(X), Num::Me(Y)],
+            };
+            values.extend(list(&[Some(x), Some(y)])?);
+            values.extend(list(&three(color))?);
+            values.extend(list(&[thick.as_ref()])?);
+            values.push(Num::Const(me.map_or(-1.0, |k| k as f32)));
+            Do::Ask(LINE, values)
         }
         Ask::Shake(n) => Do::Ask(SHAKE, list(&[Some(n)])?),
         Ask::Rumble(strength, seconds) => Do::Ask(RUMBLE, list(&[Some(strength), Some(seconds)])?),

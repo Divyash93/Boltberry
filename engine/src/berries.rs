@@ -166,6 +166,9 @@ pub struct Table {
     pub pivot: Option<usize>,
     /// Rows that only look stretched for one picture, although their kind has no columns for it.
     pub tried: Vec<(usize, Stretch)>,
+    /// Only what is in one of these boxes is drawn: the middle and half of the size. With true they stand still on the
+    /// screen, like `fixed` berries. Whoever sets it does it again in every frame.
+    pub inside: Option<(bool, Vec<[Vec2; 2]>)>,
     pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
     pub(crate) turned: u64,
@@ -196,6 +199,7 @@ impl Table {
             looks_changed: false,
             mesh: None,
             far: None,
+            inside: None,
             stands: None,
             stretches: None,
             pivot: None,
@@ -502,17 +506,27 @@ impl Berries {
             return;
         }
         let long = long.unwrap_or(from.distance(to)).max(0.0);
-        let at = (how == Tie::Hinge).then(|| at.unwrap_or((from + to) * 0.5));
-        self.physics.ties.knots.push(Knot { ends: [a, b], how, long, at, arms: [Vec2::ZERO; 2], was: [None; 2], breaks: f32::INFINITY, strain: 0.0, young: YOUNG, look: None });
+        let at = match how {
+            Tie::Hinge => Some(at.unwrap_or((from + to) * 0.5)),
+            Tie::Slide(_) => Some(from),
+            _ => None,
+        };
+        self.physics.ties.knots.push(Knot { ends: [a, b], how, long, at, arms: [Vec2::ZERO; 2], was: [None; 2], breaks: f32::INFINITY, limit: None, rest: None, strain: 0.0, young: YOUNG, look: None });
     }
 
     /// For a knot that [`Berries::tie`] made: with which force it breaks, and its colour and thickness if it can be
-    /// seen. A force of 900 holds a berry with a weight of 1.
-    pub fn dress_tie(&mut self, a: Berry, b: Berry, how: Tie, breaks: f32, look: Option<([u8; 4], f32)>) {
+    /// seen. A force of 900 holds a berry with a weight of 1. `limit` is how far a hinge turns, in degrees, or how far
+    /// something slides, counted from now.
+    pub fn dress_tie(&mut self, a: Berry, b: Berry, how: Tie, breaks: f32, look: Option<([u8; 4], f32)>, limit: Option<[f32; 2]>) {
         let kind = |k: &Knot| std::mem::discriminant(&k.how) == std::mem::discriminant(&how);
         if let Some(knot) = self.physics.ties.knots.iter_mut().find(|k| kind(k) && (k.ends == [a, b] || k.ends == [b, a])) {
-            (knot.breaks, knot.look) = (breaks, look);
+            (knot.breaks, knot.look, knot.limit) = (breaks, look, limit);
         }
+    }
+
+    /// With how many others is it tied?
+    pub fn count_ties(&self, berry: Berry) -> usize {
+        self.physics.ties.knots.iter().filter(|k| k.ends.contains(&berry)).count()
     }
 
     /// Everything that is tied and can be seen: who, how, how long it is, its colour and its thickness.

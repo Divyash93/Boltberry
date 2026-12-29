@@ -51,6 +51,7 @@ mod touch;
 mod web;
 mod why;
 mod world;
+mod zones;
 
 #[cfg(not(target_arch = "wasm32"))]
 use boltberry::{Config, run};

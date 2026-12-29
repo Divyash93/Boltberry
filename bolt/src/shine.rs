@@ -100,8 +100,11 @@ pub fn sees(view: &View, at: Vec2, reach: f32) -> bool {
     !far.is_finite() || view.center.distance_squared(at) < far * far
 }
 
-/// The ribbons behind berries.
-pub fn trails(engine: &mut Engine, world: &World, dt: f32) {
+/// A line of a script: the kind it belongs to, both ends, its colour, and how thick it is.
+pub type Line = (Option<usize>, Vec2, Vec2, [u8; 4], f32);
+
+/// The ribbons behind berries, ropes, and lines.
+pub fn trails(engine: &mut Engine, world: &World, lines: &[Line], dt: f32) {
     let trails = &mut engine.eye.trails;
     trails.step(dt);
     for (kind, id) in world.program().kinds.iter().zip(world.kinds()) {
@@ -125,6 +128,11 @@ pub fn trails(engine: &mut Engine, world: &World, dt: f32) {
         let (Some(from), Some(to)) = (end(a), end(b)) else { continue };
         let Some(kind) = world.kinds().iter().position(|k| *k == a.kind()) else { continue };
         trails.rope(a.kind(), rope(from, to, how, long, falls), thick, color, world.program().kinds[kind].layer);
+    }
+    for (kind, from, to, color, thick) in lines {
+        // The game itself has no berry, so its lines are with those that are drawn first.
+        let Some(id) = world.kinds().get(kind.unwrap_or(0)) else { continue };
+        trails.rope(*id, vec![*from, *to], *thick, *color, world.program().kinds[kind.unwrap_or(0)].layer);
     }
     trails.finish();
 }
