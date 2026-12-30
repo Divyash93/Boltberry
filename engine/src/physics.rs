@@ -12,6 +12,7 @@
 //! Walls that touch in a row are joined to one long wall, so nothing trips over the gaps between
 //! tiles. Walls that did not move since the last frame are not looked at again.
 
+mod boxes;
 mod play;
 mod round;
 mod strips;
@@ -19,6 +20,7 @@ mod ties;
 mod turning;
 
 use crate::berries::{ANGLE, Berries, KindId, X, Y};
+use crate::cores::each;
 use glam::{Vec2, Vec4, Vec4Swizzles};
 pub use ties::Tie;
 pub(crate) use ties::{Knot, Ties, YOUNG};
@@ -143,7 +145,9 @@ struct Thing {
 }
 
 /// The part of a thing that changes while it is played. Small, so many fit into the fast memory.
+/// The order matters: `boxes.rs` reads four numbers at once.
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 struct Quick {
     at: Vec2,
     before: Vec2,
@@ -847,6 +851,8 @@ impl Physics {
         self.find_in_strips(berries, bodies, square, dt);
         self.play(berries, bodies, dt);
 
+        const PART: usize = 1500;
+        let (things, quick, stood, turning) = (&self.things, &self.quick, &self.ground, &self.turning);
         let mut rows = self.rows.as_slice();
         for (n, body) in bodies.iter().enumerate() {
             let Moves::Free { speed: [vx, vy], ground, .. } = body.moves else { continue };
@@ -854,20 +860,46 @@ impl Physics {
             if table.is_empty() {
                 continue;
             }
-            let [x, y, vx, vy, stands] = table.columns_mut([X, Y, vx, vy, ground]);
-            while let Some(((row, place), rest)) = rows.split_first()
-                && self.things[*place as usize].body == n as u16
-            {
-                let (row, place) = (*row as usize, *place as usize);
-                let t = &self.quick[place];
-                (x[row], y[row], vx[row], vy[row]) = (t.at.x, t.at.y, t.speed.x, t.speed.y);
-                stands[row] = self.ground[place] as u8 as f32;
-                rows = rest;
+            let many = rows.partition_point(|r| things[r.1 as usize].body <= n as u16);
+            let (mine, rest) = rows.split_at(many);
+            rows = rest;
+            // Everything that is written, cut into parts of rows that follow each other.
+            let mut columns = Vec::from(table.columns_mut([X, Y, vx, vy, ground]));
+            if let Some(spin) = body.turns {
+                columns = Vec::from(table.columns_mut([X, Y, vx, vy, ground, ANGLE, spin]));
             }
+            let mut begin = 0;
+            let mut parts = Vec::new();
+            for rows in mine.chunks(PART) {
+                let end = rows[rows.len() - 1].0 as usize + 1;
+                let cut = columns.iter_mut().map(|c| {
+                    let (mine, rest) = std::mem::take(c).split_at_mut(end - begin);
+                    *c = rest;
+                    mine
+                });
+                parts.push((begin, rows, cut.collect::<Vec<_>>()));
+                begin = end;
+            }
+            each(&mut parts, |_, (begin, rows, columns)| {
+                let (straight, turned) = columns.split_at_mut(5);
+                let [x, y, vx, vy, stands] = straight else { return };
+                for (row, place) in *rows {
+                    let (row, place) = (*row as usize - *begin, *place as usize);
+                    let t = &quick[place];
+                    let at = turning.origin(&things[place], place, t.at);
+                    (x[row], y[row], vx[row], vy[row]) = (at.x, at.y, t.speed.x, t.speed.y);
+                    stands[row] = stood[place] as u8 as f32;
+                    if let [angle, spin] = turned {
+                        let turn = &turning.turns[place];
+                        angle[row] += turn.far.to_degrees();
+                        spin[row] = turn.spin.to_degrees();
+                    }
+                }
+            });
         }
         if self.turning.on {
             self.turning.remember(&self.quick, &mut self.strips);
-            self.turning.write(berries, &self.things, &self.quick, &self.rows, &self.ground);
+            self.turning.keep_walkers(berries, &self.things, &self.quick, &self.rows, &self.ground);
         }
     }
 }

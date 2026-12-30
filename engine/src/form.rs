@@ -53,6 +53,8 @@ pub(crate) struct Hull {
     pub reach: f32,
     /// How thick it is where it is thinnest.
     pub thin: f32,
+    /// Half its size, if it is a box with its middle in the point it turns around. 0 if not.
+    boxy: Vec2,
 }
 
 /// How two hulls are to each other. The normal goes from the second to the first one.
@@ -90,13 +92,97 @@ fn nearest(a: [Vec2; 2], b: [Vec2; 2]) -> (f32, f32) {
     }
 }
 
+fn box_corners(h: Vec2) -> [Vec2; 4] {
+    [Vec2::new(-h.x, -h.y), Vec2::new(h.x, -h.y), h, Vec2::new(-h.x, h.y)]
+}
+
+/// How two boxes are to each other, before it is known where they touch.
+struct Boxes {
+    /// Where the other one is, seen from each.
+    there: [Vec2; 2],
+    /// How far the other one is out of its sides.
+    out: [Vec2; 2],
+}
+
+impl Boxes {
+    fn new(a: Vec2, me: Pose, b: Vec2, other: Pose) -> Self {
+        let far = other.at - me.at;
+        let there = [turn_back(me.turn, far), turn_back(other.turn, -far)];
+        let (c, s) = (me.turn.dot(other.turn).abs(), me.turn.perp_dot(other.turn).abs());
+        let wide = |h: Vec2| h * c + Vec2::new(h.y, h.x) * s;
+        Self { there, out: [there[0].abs() - a - wide(b), there[1].abs() - b - wide(a)] }
+    }
+
+    /// The same as [`Hull::sides`], but much faster.
+    fn meet(&self, a: Vec2, me: Pose, b: Vec2, other: Pose, far: f32) -> Meet {
+        let [far_a, far_b] = self.out.map(|o| o.max_element());
+        let mine = far_b <= far_a + 0.01;
+        let (which, half, pose, h, two, apart) = if mine { (0, a, me, b, other, far_a) } else { (1, b, other, a, me, far_b) };
+        if apart > far {
+            return Meet { normal: Vec2::Y, gap: apart, count: 0, spots: [(Vec2::ZERO, 0.0); 2] };
+        }
+        // All of this is seen from the one whose side it is. `n` is the way out of that side.
+        let (out, there) = (self.out[which], self.there[which]);
+        let (n, deep, wide) = if out.y >= out.x {
+            (Vec2::new(0.0, 1f32.copysign(there.y)), half.y, half.x)
+        } else {
+            (Vec2::new(1f32.copysign(there.x), 0.0), half.x, half.y)
+        };
+        // The side of the other one that looks at it.
+        let x = turn_back(pose.turn, two.turn);
+        let y = x.perp();
+        let (up_x, up_y) = (x.dot(n), y.dot(n));
+        let (middle, along) = if up_x.abs() > up_y.abs() {
+            (there - x * h.x.copysign(up_x), y * h.y)
+        } else {
+            (there - y * h.y.copysign(up_y), x * h.x)
+        };
+        let t = n.perp();
+        let (place, long) = (middle.dot(t), along.dot(t));
+        let along = if long < 0.0 { -along } else { along };
+        let long = long.abs().max(5e-7);
+        let turned = pose.turn.rotate(n);
+        let mut m = Meet { normal: if mine { -turned } else { turned }, gap: apart, count: 0, spots: [(Vec2::ZERO, 0.0); 2] };
+        let ends = [(-wide).max(place - long), wide.min(place + long)];
+        if apart > 0.0 && ends[0] > ends[1] {
+            // They are apart, and pass by each other.
+            return m;
+        }
+        for end in ends {
+            let p = middle + along * ((end - place) / long).clamp(-1.0, 1.0);
+            let gap = p.dot(n) - deep;
+            if gap <= far {
+                m.spots[m.count] = (pose.put(p - n * (gap * 0.5)), gap);
+                m.count += 1;
+            }
+        }
+        if m.count == 2 && m.spots[0].0.distance_squared(m.spots[1].0) < 1e-4 {
+            m.count = 1;
+        }
+        m
+    }
+}
+
 impl Hull {
+    /// True for a box with its middle in the point it turns around.
+    pub fn is_box(&self) -> bool {
+        self.boxy.x > 0.0
+    }
+
+    /// Half the sizes of two boxes, and how far they are apart at least. Nothing for other shapes.
+    pub fn boxes(&self, me: Pose, other: &Hull, there: Pose) -> Option<([Vec2; 2], f32)> {
+        (self.is_box() && other.is_box()).then(|| {
+            let [a, b] = Boxes::new(self.boxy, me, other.boxy, there).out;
+            ([self.boxy, other.boxy], a.max(b).max_element())
+        })
+    }
+
     fn new(corners: &[Vec2], edge: f32) -> Self {
         let count = corners.len().min(CORNERS);
         let mut points = [Vec2::ZERO; CORNERS];
         points[..count].copy_from_slice(&corners[..count]);
         let mut hull =
-            Self { points, normals: [Vec2::Y; CORNERS], count, edge, middle: Vec2::ZERO, round: 0.0, reach: 0.0, thin: 0.0 };
+            Self { points, normals: [Vec2::Y; CORNERS], count, edge, middle: Vec2::ZERO, round: 0.0, reach: 0.0, thin: 0.0, boxy: Vec2::ZERO };
         for i in 0..count {
             let side = points[(i + 1) % count] - points[i];
             hull.normals[i] = -side.perp().normalize_or(Vec2::NEG_Y);
@@ -109,6 +195,9 @@ impl Hull {
         hull.reach = used.iter().map(|p| p.length()).fold(0.0, f32::max) + edge;
         let deep = |i: usize| used.iter().map(|p| (points[i] - *p).dot(hull.normals[i])).fold(0.0, f32::max);
         hull.thin = if count < 3 { 0.0 } else { (0..count).map(deep).fold(f32::MAX, f32::min) } + edge * 2.0;
+        if edge == 0.0 && count == 4 && high.min_element() > 0.0 && points[..4] == box_corners(high) {
+            hull.boxy = high;
+        }
         hull
     }
 
@@ -194,6 +283,13 @@ impl Hull {
 
     /// How they touch. Spots that are more than `far` apart are left out.
     pub fn meet(&self, me: Pose, other: &Hull, there: Pose, far: f32) -> Meet {
+        if self.is_box() && other.is_box() {
+            return Boxes::new(self.boxy, me, other.boxy, there).meet(self.boxy, me, other.boxy, there, far);
+        }
+        self.meet_any(me, other, there, far)
+    }
+
+    fn meet_any(&self, me: Pose, other: &Hull, there: Pose, far: f32) -> Meet {
         let other = other.seen(there, me);
         let edge = self.edge + other.edge;
         // All of this is seen from `self`. At the end it is put into the world.
@@ -344,7 +440,6 @@ impl Form {
     /// `parts` are the corners of a free shape. Without any, it is `shape`. `more` makes it bigger
     /// on all sides.
     pub fn new(shape: Shape, parts: &[Vec<Vec2>], more: f32) -> Self {
-        let corners = |h: Vec2| [Vec2::new(-h.x, -h.y), Vec2::new(h.x, -h.y), h, Vec2::new(-h.x, h.y)];
         // Everything is weighed as if it was made of the same thing.
         let (hulls, mass, around) = match shape {
             _ if !parts.is_empty() => {
@@ -367,7 +462,7 @@ impl Form {
                 return form;
             }
             Shape::Round(r) => (Hull::new(&[Vec2::ZERO], r + more), 1.0, r * r * 0.5),
-            Shape::Box(h) => (Hull::new(&corners(h), more), 1.0, h.length_squared() / 3.0),
+            Shape::Box(h) => (Hull::new(&box_corners(h), more), 1.0, h.length_squared() / 3.0),
             Shape::Capsule(h) => {
                 let r = h.min_element();
                 let line = h - r;
@@ -510,6 +605,41 @@ mod tests {
             }
         }
         assert!(touching > 2000 && two > 500, "{touching} {two}");
+    }
+
+    #[test]
+    fn the_short_way_for_boxes_finds_the_same() {
+        let mut random = Random(17);
+        let (mut touching, mut two) = (0, 0);
+        for i in 0..20_000 {
+            let mut half = || Vec2::new(random.next() * 15.0 + 1.0, random.next() * 15.0 + 1.0);
+            let (a, b) = (form(Shape::Box(half())), form(Shape::Box(half())));
+            let (a, b) = (&a.hulls[0], &b.hulls[0]);
+            // Every third time they are not turned at all.
+            let mut turn = || if i % 3 == 0 { 0.0 } else { random.next() * 360.0 };
+            let turns = [turn(), turn()];
+            let (one, other) = (at(3.0, 5.0, turns[0]), at(random.next() * 60.0 - 30.0, random.next() * 60.0 - 30.0, turns[1]));
+            let (new, old) = (a.meet(one, b, other, 3.0), a.meet_any(one, b, other, 3.0));
+            assert!((new.gap - old.gap).abs() < 1e-3, "{new:?} {old:?}");
+            // Where two sides are equally good, it may take another one.
+            if new.normal.distance(old.normal) > 1e-3 {
+                continue;
+            }
+            if new.count == 0 && new.gap > 0.0 {
+                continue;
+            }
+            assert_eq!(new.count, old.count, "{new:?} {old:?}");
+            touching += (new.count > 0) as u32;
+            two += (new.count == 2) as u32;
+            let near = |p: (Vec2, f32), q: (Vec2, f32)| p.0.distance(q.0) < 0.01 && (p.1 - q.1).abs() < 0.01;
+            let (p, q) = (&new.spots, &old.spots);
+            if new.count == 1 {
+                assert!(near(p[0], q[0]), "{new:?} {old:?}");
+                continue;
+            }
+            assert!((near(p[0], q[0]) && near(p[1], q[1])) || (near(p[0], q[1]) && near(p[1], q[0])), "{new:?} {old:?}");
+        }
+        assert!(touching > 5000 && two > 2000, "{touching} {two}");
     }
 
     #[test]

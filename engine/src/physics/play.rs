@@ -5,6 +5,7 @@
 //! second edge at the same time, then over the others. So no two cores ever change the same thing,
 //! and everything happens the same way again on every computer.
 
+use super::boxes::{Boxes, Group, Things, Work, do_all};
 use super::round::Round;
 use super::turning::{Rough, Slides, Turn};
 use super::*;
@@ -20,6 +21,8 @@ pub(super) struct Touching {
     pub walls_from: usize,
     /// Free balls that can roll.
     pub round: Vec<Round>,
+    /// Free boxes that can tip over, and move little against each other.
+    pub boxes: Boxes,
     /// How far they all slid, for the next frame.
     pub slides: Slides,
 }
@@ -29,11 +32,12 @@ impl Touching {
         self.contacts.clear();
         self.rough.clear();
         self.round.clear();
+        self.boxes.clear();
         self.walls_from = 0;
     }
 
     fn is_empty(&self) -> bool {
-        self.contacts.is_empty() && self.rough.is_empty() && self.round.is_empty()
+        self.contacts.is_empty() && self.rough.is_empty() && self.round.is_empty() && self.boxes.is_empty()
     }
 }
 
@@ -73,6 +77,7 @@ struct Part<'a> {
     contacts: &'a mut [Contact],
     rough: &'a mut [Rough],
     round: &'a mut [Round],
+    groups: &'a mut [Group],
     walls_from: usize,
 }
 
@@ -133,6 +138,13 @@ impl Part<'_> {
         }
     }
 
+    /// The same for boxes that can tip over.
+    fn boxes(&mut self, what: Work, h: f32) {
+        let groups = std::mem::take(&mut self.groups);
+        do_all(groups, self, what, h);
+        self.groups = groups;
+    }
+
     /// Calls `f` for all balls that touch each other.
     fn round(&mut self, f: impl Fn(&mut Round, One, One)) {
         for c in &mut *self.round {
@@ -154,6 +166,20 @@ impl Part<'_> {
                 *walks = None;
             }
         }
+    }
+}
+
+impl Things for Part<'_> {
+    fn thing(&mut self, place: u32) -> (&mut Quick, &mut Turn) {
+        let i = place as usize - self.first;
+        (&mut self.quick[i], &mut self.turns[i])
+    }
+}
+
+impl Things for [Part<'_>] {
+    fn thing(&mut self, place: u32) -> (&mut Quick, &mut Turn) {
+        let n = find(self, place);
+        self[n].thing(place)
     }
 }
 
@@ -228,6 +254,7 @@ impl Lists<'_> {
                 contacts: &mut s.touching.contacts,
                 rough: &mut s.touching.rough,
                 round: &mut s.touching.round,
+                groups: &mut s.touching.boxes.groups,
                 walls_from: s.touching.walls_from,
             };
             first += s.many;
@@ -275,11 +302,15 @@ impl Physics {
                 }
             }
             part.round(|c, a, b| c.jump_back(a, b, h));
+            part.boxes(Work::JumpBack, h);
             [false, true].into_iter().for_each(|w| part.rough(w, walls, |c, a, b| c.jump_back(a, b, h)));
         };
         {
             let (mut parts, _) = lists.cut(strips, free);
-            edges(&mut parts, between, |parts, all| over(parts, all, |c, a, b| c.put_outside(a, b), |c, a, b| c.put_outside(a, b, forms, h), |c, a, b| c.put_outside(a, b)));
+            edges(&mut parts, between, |parts, all| {
+                over(parts, all, |c, a, b| c.put_outside(a, b), |c, a, b| c.put_outside(a, b, forms, h), |c, a, b| c.put_outside(a, b));
+                do_all(&mut all.boxes.groups, parts, Work::PutOutside, h);
+            });
         }
         for step in 0..steps {
             {
@@ -288,6 +319,7 @@ impl Physics {
                     if step == 0 {
                         part.upright(walls, |c, a, b, _, _| c.put_outside(a, b));
                         part.round(|c, a, b| c.put_outside(a, b));
+                        part.boxes(Work::PutOutside, h);
                         [false, true].into_iter().for_each(|w| part.rough(w, walls, |c, a, b| c.put_outside(a, b, forms, h)));
                     } else {
                         finish(part, walls);
@@ -306,6 +338,7 @@ impl Physics {
             let (mut parts, walls) = lists.cut(strips, free);
             edges(&mut parts, between, |parts, all| {
                 over(parts, all, |c, a, b| c.push(a, b, h), |c, a, b| c.push(a, b, forms, step, h), |c, a, b| c.press(a, b, h));
+                do_all(&mut all.boxes.groups, parts, Work::Push, h);
                 for c in all.contacts.iter().filter(|c| walking && c.push > 0.0 && c.normal.y.abs() > 0.5) {
                     let (upper, lower) = if c.normal.y > 0.0 { (c.a, c.b) } else { (c.b, c.a) };
                     if let Some(when) = parts[find(parts, upper)].one(upper as usize).walks {
@@ -316,6 +349,7 @@ impl Physics {
             });
             each(&mut parts, |_, part| {
                 part.round(|c, a, b| c.push(a, b, h));
+                part.boxes(Work::Push, h);
                 part.rough(false, walls, |c, a, b| c.push(a, b, forms, step, h));
                 part.upright(walls, |c, a, b, _, _| c.press(a, b, h));
                 if walking {
@@ -328,6 +362,7 @@ impl Physics {
             });
             edges(&mut parts, between, |parts, all| {
                 over(parts, all, |c, a, b| c.jump_back(a, b, h), |c, a, b| c.jump_back(a, b, h), |c, a, b| c.rub(a, b, &mut [], 0, h));
+                do_all(&mut all.boxes.groups, parts, Work::JumpBack, h);
                 for c in all.contacts.iter().filter(|c| c.push > 0.0) {
                     if let Some(upper) = c.stands() {
                         let part = &mut parts[find(parts, upper)];
@@ -341,7 +376,15 @@ impl Physics {
             each(&mut parts, |_, part| {
                 finish(part, walls);
                 part.turns.iter_mut().for_each(Turn::settle);
+                part.groups.iter().for_each(|f| f.stands(|place| part.ground[place as usize - part.first] = true));
             });
+            for edge in between.iter() {
+                let groups = [&edge.near, &edge.far].into_iter().flat_map(|t| &t.boxes.groups);
+                groups.for_each(|f| f.stands(|place| {
+                    let n = find(&parts, place);
+                    *parts[n].one(place as usize).ground = true;
+                }));
+            }
         }
         if tied {
             ties.tear(steps, h);

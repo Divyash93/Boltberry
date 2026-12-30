@@ -121,13 +121,13 @@ With one core, measured at the same time, 10,000 took 3.5, 3.3, 3.3 and 8.7 ms. 
 take twice as long.
 
 Things with `turns`, slopes, ropes and kinds that ignore each other are more work. So with them, all
-cores are used from 400 moving things on. With `turns`, one frame takes:
+cores are used from 400 moving things on. With `turns`, one frame takes (middle of three rounds):
 
 | Things that roll and tip over | Balls | Boxes | Balls in a wild pile | Boxes in a wild pile |
 |---:|---:|---:|---:|---:|
-| 1,000 | 0.7 ms | 0.8 ms | 0.9 ms | 2.1 ms |
-| 10,000 | 3.9 ms | 5.8 ms | 7.0 ms | 17.9 ms |
-| 30,000 | 14.1 ms | 22.3 ms | 24.3 ms | 67.8 ms |
+| 1,000 | 0.5 ms | 0.6 ms | 0.8 ms | 1.1 ms |
+| 10,000 | 3.8 ms | 4.1 ms | 7.9 ms | 11.0 ms |
+| 30,000 | 12.1 ms | 12.2 ms | 20.4 ms | 30.6 ms |
 
 A whole script game, where every ball also runs its own `every frame` lines (without drawing), takes
 1.2 ms for each frame with 2,000 balls and 5.9 ms with 10,000. With one core it was 2.8 and 12.3 ms.

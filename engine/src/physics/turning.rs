@@ -5,11 +5,12 @@
 //! things, so it can be looked at again after they turned a little without searching anew.
 
 use super::ties::Ties;
+use super::boxes::{ABOUT, Pair};
 use super::play::{One, Touching};
 use super::round::Round;
 use super::strips::Strips;
 use super::{Body, Moves, Quick, RECOVER, Thing};
-use crate::berries::{ANGLE, Berries, X, Y};
+use crate::berries::Berries;
 use crate::form::{Form, Pose, turn_of};
 use crate::stretch::Stretch;
 use crate::cores::each;
@@ -17,8 +18,9 @@ use crate::physics::Shape;
 use glam::Vec2;
 use std::collections::HashMap;
 
-/// Which way a thing is turned.
+/// Which way a thing is turned. The order matters: `boxes.rs` reads four numbers at once.
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 pub(super) struct Turn {
     /// Cosine and sine, now and before this small step.
     pub now: Vec2,
@@ -27,10 +29,10 @@ pub(super) struct Turn {
     pub far: f32,
     pub old_far: f32,
     pub spin: f32,
-    /// How far it rolled since `now` was worked out. See [`Turn::settle`].
-    pub loose: f32,
     /// How easily it is turned. 0 for upright things and walls.
     pub light: f32,
+    /// How far it rolled since `now` was worked out. See [`Turn::settle`].
+    pub loose: f32,
 }
 
 impl Turn {
@@ -39,7 +41,9 @@ impl Turn {
     pub fn by(&mut self, angle: f32) {
         self.far += angle;
         self.now = if angle.abs() < 0.05 {
-            (self.now + self.now.perp() * angle).normalize()
+            // Its length is nearly 1, so this is as good as the slow way to make it 1 again.
+            let now = self.now + self.now.perp() * angle;
+            now * (1.5 - 0.5 * now.length_squared())
         } else {
             Vec2::from_angle(angle).rotate(self.now)
         };
@@ -671,7 +675,8 @@ impl Turning {
         let (x, y) = (&self.bodies[i], &self.bodies[j]);
         let way = (one.speed - two.speed) * dt;
         let spin = |place: usize, form: &Form| form.reach * (self.turns[place].spin.abs() * dt).min(2.0);
-        let more = 2.0 + (one.falls - two.falls).abs() * dt * dt + spin(a, form_a) + spin(b, form_b);
+        let near = if b < self.walks.len() { ((form_a.reach + form_b.reach) * 0.05).clamp(0.5, 2.0) } else { 2.0 };
+        let more = near + (one.falls - two.falls).abs() * dt * dt + spin(a, form_a) + spin(b, form_b);
         let (pose_a, pose_b) = (Pose { at: one.at, turn: self.turns[a].now }, Pose { at: two.at, turn: self.turns[b].now });
         // Whoever comes first can change, but then the way they slid is the same.
         let (low, high) = (self.numbers[a].min(self.numbers[b]) as u64, self.numbers[a].max(self.numbers[b]) as u64);
@@ -696,6 +701,21 @@ impl Turning {
                 }
                 let part = if self.numbers[a] as u64 == low { n * 32 + m } else { m * 32 + n } as u64 & 255;
                 let name = high << 36 | low << 8 | part;
+                if let Some((half, apart)) = hull_a.boxes(pose_a, hull_b, pose_b) {
+                    let long = way.length();
+                    if apart > more + long {
+                        continue;
+                    }
+                    let free = b < self.walks.len() && !self.any_walk && self.turns[a].light + self.turns[b].light > 0.0;
+                    if free && long < 1.5 * hull_a.thin.min(hull_b.thin) {
+                        let (friction, bounce) = (x.friction.min(y.friction), x.bounce.max(y.bounce));
+                        // Those that are apart did not hold on to each other.
+                        let touch = apart < ABOUT;
+                        let slid = if touch { self.memory.get(name) } else { None };
+                        found.boxes.add(&Pair { a, b, half, touch, friction, bounce, name, slid });
+                        continue;
+                    }
+                }
                 found.rough.push(Rough {
                     slid: self.memory.get(name),
                     new: false,
@@ -740,7 +760,7 @@ impl Turning {
         let turns = &self.turns;
         let used = strips.used;
         let one = |all: &mut Touching| {
-            let Touching { rough, round, slides, .. } = all;
+            let Touching { rough, round, slides, boxes, .. } = all;
             slides.resize_with(used, Vec::new);
             slides.iter_mut().for_each(Vec::clear);
             let rough = rough.iter().filter_map(|c| {
@@ -755,6 +775,9 @@ impl Turning {
             for slide in round.chain(rough) {
                 slides[list_of(slide.0, used)].push(slide);
             }
+            for group in &boxes.groups {
+                group.remember(quick, turns, |slide| slides[list_of(slide.0, used)].push(slide));
+            }
         };
         each(&mut strips.strips[..used], |_, s| one(&mut s.touching));
         each(&mut strips.edges[..used], |_, e| [&mut e.near, &mut e.far].into_iter().for_each(one));
@@ -763,27 +786,26 @@ impl Turning {
         self.memory.fill(used, &inside.chain(over).collect::<Vec<_>>());
     }
 
-    /// Writes down what the short way does not know about.
-    pub fn write(&mut self, berries: &mut Berries, things: &[Thing], quick: &[Quick], rows: &[(u32, u32)], ground: &[bool]) {
-        let walks = self.any_slopes() && self.bodies.iter().any(|b| b.walks);
+    /// Where the x and y of a thing are, when the point it turns around is at `at`.
+    pub fn origin(&self, thing: &Thing, place: usize, at: Vec2) -> Vec2 {
+        if !self.on || !self.tilted[place] {
+            return at;
+        }
+        let middle = self.forms[thing.form as usize].middle;
+        if middle == Vec2::ZERO { at } else { at - self.turns[place].now.rotate(middle) }
+    }
+
+    /// Writes down which things that walk stood on the ground.
+    pub fn keep_walkers(&mut self, berries: &Berries, things: &[Thing], quick: &[Quick], rows: &[(u32, u32)], ground: &[bool]) {
+        if !self.any_slopes() || !self.bodies.iter().any(|b| b.walks) {
+            return;
+        }
         for (row, place) in rows {
             let (row, place) = (*row as usize, *place as usize);
             let i = things[place].body as usize;
             let body = &self.bodies[i];
-            let table = berries.table_mut(body.kind);
-            if body.is_rough() || self.slanted[things[place].form as usize] {
-                let turn = &self.turns[place];
-                let at = quick[place].at - turn.now.rotate(self.forms[things[place].form as usize].middle);
-                let [x, y] = table.columns_mut([X, Y]);
-                (x[row], y[row]) = (at.x, at.y);
-                if let Some(spin) = body.turns {
-                    let [angle, spin] = table.columns_mut([ANGLE, spin]);
-                    angle[row] += turn.far.to_degrees();
-                    spin[row] = turn.spin.to_degrees();
-                }
-            }
-            if walks && body.walks && ground[place] {
-                let (slot, life) = table.name_of(row);
+            if body.walks && ground[place] {
+                let (slot, life) = berries.table(body.kind).name_of(row);
                 let stood = &mut self.stood[i];
                 if stood.len() <= slot {
                     stood.resize(slot + 1, Stood { life: u32::MAX, speed: 0.0 });
@@ -800,6 +822,7 @@ mod tests {
     use super::super::{Shape, Tie};
     use super::*;
     use crate::OWN;
+    use crate::berries::{ANGLE, X, Y};
 
     const SPIN: usize = OWN + 3;
 
