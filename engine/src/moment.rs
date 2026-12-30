@@ -79,6 +79,7 @@ impl Page {
         fill(&mut table.leaving, &self.leaving);
         (table.changes, table.turned, table.tilted) = (self.changes, self.turned, self.tilted);
         (table.moved, table.looks_changed) = ([true; OWN], true);
+        table.touched.fill(true);
     }
 
     fn weight(&self, old: Option<&Page>) -> usize {

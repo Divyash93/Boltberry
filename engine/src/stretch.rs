@@ -21,6 +21,9 @@ pub struct Stretches {
     pub more: f32,
 }
 
+/// So many berries are looked at in one go.
+const PART: usize = 256;
+
 /// Nothing is thinner than this for others.
 const THIN: f32 = 0.01;
 
@@ -117,11 +120,71 @@ impl Table {
         if self.stretches.is_none() {
             return;
         }
-        for row in 0..self.len() {
-            let s = self.stretch(row).unwrap_or(Stretch::NONE);
-            let (size, look) = (self.kind.look.size * s.scale, self.looks[row]);
-            if look.size != size || look.shear != s.shear {
-                (self.looks[row].size, self.looks[row].shear) = (size, s.shear);
+        if !self.were_touched(self.stretches.unwrap().first) {
+            return;
+        }
+        for begin in (0..self.len()).step_by(PART) {
+            let rows = begin..self.len().min(begin + PART);
+            if self.is_plain(rows.clone()) {
+                continue;
+            }
+            for row in rows {
+                let s = self.stretch(row).unwrap_or(Stretch::NONE);
+                let (size, look) = (self.kind.look.size * s.scale, self.looks[row]);
+                if look.size != size || look.shear != s.shear {
+                    (self.looks[row].size, self.looks[row].shear) = (size, s.shear);
+                    self.looks_changed = true;
+                }
+            }
+        }
+    }
+
+    /// True if one of the four columns from here on could have changed since this was asked last. In most games most
+    /// looks stay as they are, and even reading them all takes time.
+    fn were_touched(&mut self, first: usize) -> bool {
+        self.touched[first..first + 4].iter_mut().fold(false, |any, touched| std::mem::take(touched) | any)
+    }
+
+    /// True if all of these are like their kind, and are drawn like that too. Most berries are, and this looks at
+    /// many of them at once: nothing in it depends on what came before.
+    fn is_plain(&self, rows: std::ops::Range<usize>) -> bool {
+        let Some(Stretches { first, .. }) = self.stretches else { return true };
+        let same = |column: usize, value: f32| self.columns[column][rows.clone()].iter().fold(true, |all, v| all & (*v == value));
+        let size = self.kind.look.size;
+        same(first, 1.0) && same(first + 1, 1.0) && same(first + 2, 1.0) && same(first + 3, 0.0)
+            && self.looks[rows.clone()].iter().fold(true, |all, l| all & (l.size.x == size.x) & (l.size.y == size.y) & (l.shear == 0.0))
+    }
+
+    /// Gives every berry the color that is in its own values: how see-through it is from 0 to 1, and then red,
+    /// green and blue from 0 to 255, in four columns from `first` on. `alpha` is the one of the whole kind.
+    // `clamp` would keep what is not a number.
+    #[allow(clippy::manual_clamp)]
+    pub fn show_colors(&mut self, first: usize, alpha: u8) {
+        if !self.were_touched(first) && self.alpha == alpha {
+            return;
+        }
+        self.alpha = alpha;
+        let [clear, red, green, blue] = std::array::from_fn(|i| &self.columns[first + i][..]);
+        let mut now = [0u32; PART];
+        for (part, looks) in self.looks.chunks_mut(PART).enumerate() {
+            let begin = part * PART;
+            let now = &mut now[..looks.len()];
+            let of = |column: &'_ [f32]| -> [f32; PART] {
+                let mut all = [0.0; PART];
+                all[..looks.len()].copy_from_slice(&column[begin..begin + looks.len()]);
+                all
+            };
+            let (clear, red, green, blue) = (of(clear), of(red), of(green), of(blue));
+            for (i, now) in now.iter_mut().enumerate() {
+                // What is not a number becomes 0 here. Safe: after that it is always between 0 and 255.
+                let byte = |v: f32| unsafe { v.max(0.0).min(255.0).to_int_unchecked::<i32>() } as u32;
+                let alpha = byte(alpha as f32 * clear[i].max(0.0).min(1.0) + 0.5);
+                *now = byte(red[i]) | byte(green[i]) << 8 | byte(blue[i]) << 16 | alpha << 24;
+            }
+            // Looks are only sent again when one of them changes.
+            let differs = looks.iter().zip(&*now).fold(false, |any, (look, now)| any | (u32::from_le_bytes(look.color) != *now));
+            if differs {
+                looks.iter_mut().zip(&*now).for_each(|(look, now)| look.color = now.to_le_bytes());
                 self.looks_changed = true;
             }
         }
@@ -143,6 +206,75 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Berries, Blend, Kind, Look, TextureId, OWN};
+
+    /// Berries with four values for the stretch, and four for the color.
+    fn crowd(count: usize) -> (Berries, crate::KindId) {
+        let mut b = Berries::default();
+        let id = b.add_kind(Kind {
+            texture: TextureId(0),
+            blend: Blend::Soft,
+            layer: 0.0,
+            look: Look::new(Vec2::new(40.0, 10.0)),
+            reach: 0.0,
+            half: None,
+            fields: vec![1.0, 1.0, 1.0, 0.0, 1.0, 255.0, 255.0, 255.0],
+            visible: true,
+            fixed: false,
+        });
+        b.table_mut(id).stretches = Some(Stretches { first: OWN, more: 0.0 });
+        (0..count).for_each(|i| drop(b.table_mut(id).add(i as f32, 0.0)));
+        b.table_mut(id).looks_changed = false;
+        (b, id)
+    }
+
+    #[test]
+    fn looks_follow_the_values_and_are_sent_only_when_they_change() {
+        let (mut b, id) = crowd(PART * 2 + 10);
+        let t = b.table_mut(id);
+        let last = PART * 2 + 9;
+        t.show_stretches();
+        t.show_colors(OWN + 4, 255);
+        assert!(!t.looks_changed, "everything is as it was");
+        // One of them, in the last part that is not full.
+        t.column_mut(OWN)[last] = 2.0;
+        t.show_stretches();
+        assert!(std::mem::take(&mut t.looks_changed));
+        assert_eq!((t.looks()[last].size, t.looks()[last - 1].size), (Vec2::new(80.0, 20.0), Vec2::new(40.0, 10.0)));
+        t.column_mut(OWN)[last] = 1.0;
+        t.show_stretches();
+        assert!(std::mem::take(&mut t.looks_changed) && t.looks()[last].size == Vec2::new(40.0, 10.0));
+        // The same numbers as with one berry after the other, also for broken ones.
+        for (i, v) in [-5.0, 0.0, 0.2, 0.5, 0.999, 1.0, 7.0, 99.5, 128.0, 254.9, 255.0, 300.0, f32::INFINITY, f32::NAN, f32::NEG_INFINITY].into_iter().enumerate() {
+            for alpha in [255, 100] {
+                (0..4).for_each(|c| t.column_mut(OWN + 4 + c)[PART + i] = v);
+                t.show_colors(OWN + 4, alpha);
+                let clear = (alpha as f32 * v.clamp(0.0, 1.0)).round() as u8;
+                assert_eq!(t.looks()[PART + i].color, [v as u8, v as u8, v as u8, clear], "{v}");
+                assert_eq!(t.looks()[last].color, [255, 255, 255, alpha]);
+            }
+        }
+        // Nobody touched the values, but somebody else changed the looks. That is put right too.
+        t.looks_mut()[3] = Look::new(Vec2::ONE);
+        t.show_stretches();
+        t.show_colors(OWN + 4, 100);
+        assert_eq!((t.looks()[3].size, t.looks()[3].color[3]), (Vec2::new(40.0, 10.0), 100));
+    }
+
+    #[test]
+    #[ignore = "only for measuring: cargo test --release -p boltberry -- --ignored --nocapture speed_of_looks"]
+    fn speed_of_looks() {
+        let (mut b, id) = crowd(50_000);
+        let t = b.table_mut(id);
+        let mut time = |name: &str, f: fn(&mut Table)| {
+            let mut all: Vec<_> = (0..300).map(|_| { let begin = std::time::Instant::now(); f(t); begin.elapsed().as_secs_f64() * 1000.0 }).collect();
+            all.sort_by(f64::total_cmp);
+            println!("{name}: {:.3} ms for 50,000", all[150]);
+        };
+        time("stretches", |t| { t.mark_moved(OWN); t.show_stretches() });
+        time("colors", |t| { t.mark_moved(OWN + 4); t.show_colors(OWN + 4, 255) });
+        time("nothing touched", |t| { t.show_stretches(); t.show_colors(OWN + 4, 255) });
+    }
 
     #[test]
     fn a_stretch_makes_shapes_bigger_but_not_what_is_only_for_feeling() {

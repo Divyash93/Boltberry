@@ -1280,13 +1280,10 @@ impl World {
                 }
             }
         }
-        for (kind, info) in self.kinds.iter().zip(&self.program.kinds).filter(|k| k.1.tint().is_some()) {
-            let table = berries.table_mut(*kind);
-            for row in 0..table.len() {
-                let color = color_of(info, table, row);
-                if table.looks()[row].color != color {
-                    table.looks_mut()[row].color = color;
-                }
+        for (kind, info) in self.kinds.iter().zip(&self.program.kinds) {
+            // Where the values are is the same for all of them. Looking for it takes longer than the rest.
+            if let Some(first) = info.tint() {
+                berries.table_mut(*kind).show_colors(first, info.color[3]);
             }
         }
         for (kind, moving) in self.kinds.iter().zip(&self.moving) {

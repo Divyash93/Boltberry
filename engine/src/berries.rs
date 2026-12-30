@@ -148,6 +148,10 @@ pub struct Table {
     pub(crate) columns: Vec<Vec<f32>>,
     /// Which of x, y, z and angle must be sent to the graphics card again.
     pub(crate) moved: [bool; OWN],
+    /// Which columns could have changed since the looks were made from them. See `stretch.rs`.
+    pub(crate) touched: Vec<bool>,
+    /// How see-through the kind was then.
+    pub(crate) alpha: u8,
     pub(crate) looks: Vec<Look>,
     pub(crate) slot_of_row: Vec<u32>,
     pub(crate) slots: Vec<Slot>,
@@ -190,6 +194,8 @@ impl Table {
         Self {
             columns: vec![Vec::new(); OWN + kind.fields.len()],
             moved: [false; OWN],
+            touched: vec![true; OWN + kind.fields.len()],
+            alpha: 255,
             kind,
             looks: Vec::new(),
             slot_of_row: Vec::new(),
@@ -317,6 +323,7 @@ impl Table {
         self.changes += 1;
         self.turned += 1;
         self.moved = [true; OWN];
+        self.touched.fill(true);
         row
     }
 
@@ -370,6 +377,7 @@ impl Table {
             self.changes += 1;
             self.turned += 1;
             self.moved = [true; OWN];
+            self.touched.fill(true);
         }
     }
 
@@ -385,6 +393,7 @@ impl Table {
     /// Asking for this sends every look in the table to the graphics card again.
     pub fn looks_mut(&mut self) -> &mut [Look] {
         self.looks_changed = true;
+        self.touched.fill(true);
         &mut self.looks
     }
 
@@ -422,6 +431,9 @@ impl Table {
         if let Some(moved) = self.moved.get_mut(column) {
             *moved = true;
             self.turned += (column == ANGLE) as u64;
+        }
+        if let Some(touched) = self.touched.get_mut(column) {
+            *touched = true;
         }
     }
 
