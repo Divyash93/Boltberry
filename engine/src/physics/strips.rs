@@ -1,21 +1,23 @@
 //! Many things at once, on all cores.
 //!
-//! The world is cut into strips with about the same number of things in each. What touches inside
-//! of a strip is worked out by whoever is free, and what touches over the edge of two strips comes
-//! one after the other. How the strips are cut only depends on where the things are, never on the
+//! The world is cut into strips with about the same number of things in each. `play.rs` tells how they
+//! are played. If there are only a few things, all are in one strip. How the strips are cut only depends on where the things are, never on the
 //! computer, so everything happens the same way again on every computer.
 
+use super::play::{Edge, Touching};
 use super::*;
 use crate::cores::each;
 
-/// From so many things that move freely on, strips are worth it.
+/// From so many things that move freely on, more than one strip is worth it.
 pub(super) const MANY: usize = 1500;
+/// The same if some of them turn, or lie on slopes. That is more work for each.
+const MANY_ROUGH: usize = 400;
 const STRIPS: usize = 16;
 /// So many squares around the middle of all things are looked at to cut the strips.
 const ACROSS: usize = 2048;
 
 #[derive(Default)]
-struct Strip {
+pub(super) struct Strip {
     /// The square and the number of each of its things.
     keys: Vec<(u64, u32)>,
     things: Vec<Thing>,
@@ -23,47 +25,37 @@ struct Strip {
     /// Around all of its things.
     around: Area,
     cells: Cells,
-    contacts: Vec<Contact>,
+    pub many: usize,
+    pub touching: Touching,
 }
 
 #[derive(Default)]
 pub(super) struct Strips {
-    strips: Vec<Strip>,
-    /// Which things of strip n touch something in the strips after it.
-    edges: Vec<Vec<Contact>>,
-    /// The same, all behind each other.
-    between: Vec<Contact>,
+    pub strips: Vec<Strip>,
+    /// What things of strip n touch in the strips after it.
+    pub edges: Vec<Edge>,
+    /// So many of them are used in this frame.
+    pub used: usize,
 }
 
-/// What one core works on in a small step.
-struct Part<'a> {
-    first: usize,
-    quick: &'a mut [Quick],
-    ground: &'a mut [bool],
-    contacts: &'a mut [Contact],
-}
-
-impl Part<'_> {
-    /// Calls `f` for each contact. Walls are never changed, so all can use them.
-    fn contacts(&mut self, free: usize, walls: &[Quick], f: impl Fn(&mut Contact, &mut Quick, &mut Quick, &mut [bool], usize)) {
-        for c in &mut *self.contacts {
-            let (a, b) = (c.a as usize, c.b as usize);
-            if b >= free {
-                f(c, &mut self.quick[a - self.first], &mut walls[b - free].clone(), self.ground, self.first);
-            } else {
-                let (a, b) = two(self.quick, (a - self.first) as u32, (b - self.first) as u32);
-                f(c, a, b, self.ground, self.first);
-            }
-        }
-    }
+/// Squares next to each other in a row have numbers next to each other.
+fn key_of(square: Vec2) -> u64 {
+    let [x, y] = [square.x, square.y].map(|n| (n as i32 as u32 ^ 1 << 31) as u64);
+    y << 32 | x
 }
 
 impl Strips {
     /// Which strip each thing belongs to. They are cut across the direction in which there is more.
-    fn cut(&mut self, things: &[Thing], per_unit: f32) {
+    fn cut(&mut self, things: &[Thing], per_unit: f32, many: usize) {
         self.strips.resize_with(STRIPS, Strip::default);
-        self.edges.resize_with(STRIPS, Vec::new);
+        self.edges.resize_with(STRIPS, Edge::default);
+        self.used = many;
         self.strips.iter_mut().for_each(|s| s.keys.clear());
+        if many == 1 {
+            let square = |t: &Thing| (t.at * per_unit).floor();
+            self.strips[0].keys.extend(things.iter().zip(0..).map(|(t, i)| (key_of(square(t)), i)));
+            return;
+        }
         let middle = things.iter().map(|t| t.at).sum::<Vec2>() / things.len() as f32;
         let wide = things.iter().map(|t| (t.at - middle).abs()).sum::<Vec2>();
         let axis = (wide.y > wide.x * 1.5) as usize;
@@ -79,142 +71,86 @@ impl Strips {
         for (i, t) in things.iter().enumerate() {
             // Things that are near each other in the world should be near each other in memory.
             let square = (t.at * per_unit).floor();
-            let [x, y] = [square.x, square.y].map(|n| (n as i32 as u32 ^ 1 << 31) as u64);
-            self.strips[strip_of[place(t.at)] as usize].keys.push((y << 32 | x, i as u32));
+            self.strips[strip_of[place(t.at)] as usize].keys.push((key_of(square), i as u32));
         }
     }
 }
 
 impl Physics {
-    /// Can this frame be played in strips? Things that turn, slopes, ropes and kinds that ignore
-    /// each other need to know more than one strip.
-    pub(super) fn fits_in_strips(&self) -> bool {
-        self.rows.len() >= MANY && !self.turning.needs_more() && self.ties.knots.is_empty()
-    }
-
-    /// Finds everything that can touch in this frame, like [`Physics::find_contacts`].
-    pub(super) fn find_in_strips(&mut self, bodies: &[Body], dt: f32) {
+    /// Finds everything that can touch in this frame.
+    pub(super) fn find_in_strips(&mut self, berries: &Berries, bodies: &[Body], square: f32, dt: f32) {
         let free = self.rows.len();
-        let square = self.usual_square();
-        self.prepare_walls(square, dt);
-        self.strips.cut(&self.things, 1.0 / square);
+        let many = free >= if self.turning.needs_more() { MANY_ROUGH } else { MANY };
         let common = self.things.iter().map(|t| t.speed).sum::<Vec2>() / free as f32;
-        let mut first = 0;
-        let mut begins = [0; STRIPS];
-        for (begin, strip) in begins.iter_mut().zip(&self.strips.strips) {
-            *begin = first;
-            first += strip.keys.len();
-        }
-        let (all, walls, joined, moving) = (&self.things, &self.wall_cells, &self.joined, &self.moving);
-        each(&mut self.strips.strips, |n, s| {
-            let first = begins[n];
-            s.keys.sort_unstable();
+        self.strips.cut(&self.things, 1.0 / square, if many { STRIPS } else { 1 });
+        let (used, few) = (self.strips.used, free <= FEW);
+        let all = &self.things;
+        each(&mut self.strips.strips[..used], |_, s| {
+            if !few {
+                s.keys.sort_unstable();
+            }
             s.things.clear();
             s.things.extend(s.keys.iter().map(|k| all[k.1 as usize]));
             s.areas.clear();
+            // Things that all fall together do not come nearer to each other. So for finding each
+            // other only the speed counts that is different from what they have in common.
             s.areas.extend(s.things.iter().map(|t| area_of(&Thing { speed: t.speed - common, ..*t }, dt)));
             s.around = s.areas.iter().copied().reduce(|a, b| Area(a.0.min(b.0))).unwrap_or_default();
-            s.cells.build(&s.areas, square);
-            s.contacts.clear();
-            let (things, contacts) = (&s.things, &mut s.contacts);
-            let mut add = |a: usize, two: &Thing, b: usize| contacts.extend(meet(&things[a], two, first + a, b, bodies, dt));
-            s.cells.pairs(&s.areas, |i, j| add(i as usize, &things[j as usize], first + j as usize));
+            if few { s.cells.few(&s.areas) } else { s.cells.build(&s.areas, square) }
+        });
+        self.things.clear();
+        let mut begins = [0; STRIPS];
+        for (begin, s) in begins.iter_mut().zip(&mut self.strips.strips[..used]) {
+            *begin = self.things.len();
+            s.many = s.things.len();
+            self.things.extend_from_slice(&s.things);
+            for (key, place) in s.keys.iter().zip(*begin..) {
+                self.rows[key.1 as usize].1 = place as u32;
+            }
+        }
+        self.things.extend_from_slice(&self.joined);
+        let moving = self.things.len();
+        self.things.extend_from_slice(&self.moving);
+        self.turning.place(berries, &self.things, &self.rows, moving - self.turning.slopes.len());
+        if !self.ties.knots.is_empty() {
+            self.ties.find_hinges(berries, bodies, &self.starts, &self.rows);
+        }
+
+        let (things, walls, turning, ties) = (&self.things, &self.wall_cells, &self.turning, &self.ties);
+        let special = turning.is_needed();
+        let add = |found: &mut Touching, a: usize, b: usize| {
+            let (one, two) = (&things[a], &things[b]);
+            if special && can_meet(one, two, dt) && turning.takes(things, a, b, dt, ties, found) {
+                return;
+            }
+            found.contacts.extend(meet(one, two, a, b, bodies, dt));
+        };
+        each(&mut self.strips.strips[..used], |n, s| {
+            let (first, found) = (begins[n], &mut s.touching);
+            found.clear();
+            s.cells.pairs(&s.areas, |i, j| add(found, first + i as usize, first + j as usize));
+            found.walls_from = found.rough.len();
             // Walls come last, so nothing ever ends up inside one.
-            for (i, t) in things.iter().enumerate() {
-                walls.near(&area_of(t, dt), |j| add(i, &joined[j as usize], free + j as usize));
-                moving.iter().zip(free + joined.len()..).for_each(|(wall, j)| add(i, wall, j));
+            for i in first..first + s.many {
+                walls.near(&area_of(&things[i], dt), |j| add(found, i, free + j as usize));
+                (moving..things.len()).for_each(|j| add(found, i, j));
             }
         });
-        let strips = &self.strips.strips;
-        each(&mut self.strips.edges, |n, edge| {
-            edge.clear();
+        let strips = &self.strips.strips[..used];
+        each(&mut self.strips.edges[..used], |n, edge| {
+            edge.near.clear();
+            edge.far.clear();
             let s = &strips[n];
             for (m, other) in strips.iter().enumerate().skip(n + 1) {
                 if s.keys.is_empty() || other.keys.is_empty() || !s.around.meets(&other.around) {
                     continue;
                 }
+                let found = if m == n + 1 { &mut edge.near } else { &mut edge.far };
                 for (i, area) in s.areas.iter().enumerate().filter(|a| other.around.meets(a.1)) {
-                    other.cells.near(area, |j| {
-                        let (a, b) = (begins[n] + i, begins[m] + j as usize);
-                        edge.extend(meet(&s.things[i], &other.things[j as usize], a, b, bodies, dt));
-                    });
+                    other.cells.near(area, |j| add(found, begins[n] + i, begins[m] + j as usize));
                 }
             }
         });
-        self.strips.between.clear();
-        self.things.clear();
-        for ((s, edge), first) in self.strips.strips.iter().zip(&mut self.strips.edges).zip(begins) {
-            self.strips.between.append(edge);
-            self.things.extend_from_slice(&s.things);
-            for (key, place) in s.keys.iter().zip(first..) {
-                self.rows[key.1 as usize].1 = place as u32;
-            }
-        }
-        self.things.extend_from_slice(&self.joined);
-        self.things.extend_from_slice(&self.moving);
-    }
-
-    /// Plays the small steps of one frame, like [`Physics::play`].
-    pub(super) fn play_in_strips(&mut self, dt: f32) {
-        let free = self.rows.len();
-        let (steps, h) = small_steps(dt);
-        let moving = self.things.len() - self.moving.len();
-        let mut parts = Vec::with_capacity(STRIPS);
-        let (mut quick, walls) = self.quick.split_at_mut(free);
-        let mut ground = &mut self.ground[..];
-        let mut first = 0;
-        for s in &mut self.strips.strips {
-            let many = s.keys.len();
-            let (mine, rest) = quick.split_at_mut(many);
-            let (stands, others) = ground.split_at_mut(many);
-            parts.push(Part { first, quick: mine, ground: stands, contacts: &mut s.contacts });
-            (quick, ground, first) = (rest, others, first + many);
-        }
-        let between = &mut self.strips.between;
-        // The two things of a contact between strips.
-        fn over(parts: &mut [Part], c: &mut Contact, f: impl Fn(&mut Contact, &mut Quick, &mut Quick)) {
-            let find = |n: u32| parts.partition_point(|p| p.first <= n as usize) - 1;
-            let (i, j) = (find(c.a), find(c.b));
-            let [one, other] = parts.get_disjoint_mut([i, j]).expect("different strips");
-            let (a, b) = (c.a as usize - one.first, c.b as usize - other.first);
-            f(c, &mut one.quick[a], &mut other.quick[b]);
-        }
-        fn stand(parts: &mut [Part], c: &Contact) {
-            if let Some(upper) = c.stands().map(|n| n as usize).filter(|_| c.push > 0.0) {
-                let i = parts.partition_point(|p| p.first <= upper) - 1;
-                let part = &mut parts[i];
-                part.ground[upper - part.first] = true;
-            }
-        }
-
-        between.iter_mut().for_each(|c| over(&mut parts, c, |c, a, b| c.put_outside(a, b)));
-        for step in 0..steps {
-            {
-                let walls = &*walls;
-                each(&mut parts, |_, part| {
-                    if step == 0 {
-                        part.contacts(free, walls, |c, a, b, _, _| c.put_outside(a, b));
-                    } else {
-                        // What the small step before left over.
-                        part.contacts(free, walls, |c, a, b, ground, first| c.rub(a, b, ground, first, h));
-                    }
-                    part.quick.iter_mut().for_each(|t| t.move_on(h));
-                });
-            }
-            walls[moving - free..].iter_mut().for_each(|t| t.move_on(h));
-            between.iter_mut().for_each(|c| over(&mut parts, c, |c, a, b| c.press(a, b, h)));
-            let walls = &*walls;
-            each(&mut parts, |_, part| {
-                part.contacts(free, walls, |c, a, b, _, _| c.press(a, b, h));
-                part.quick.iter_mut().for_each(|t| t.speed = (t.at - t.before) / h);
-            });
-            for c in &mut *between {
-                over(&mut parts, c, |c, a, b| c.rub(a, b, &mut [], 0, h));
-                stand(&mut parts, c);
-            }
-        }
-        let walls = &*walls;
-        each(&mut parts, |_, part| part.contacts(free, walls, |c, a, b, ground, first| c.rub(a, b, ground, first, h)));
     }
 }
 
@@ -269,6 +205,71 @@ mod tests {
         for (n, (one, many)) in one.iter().zip(&many).enumerate() {
             assert!(one == many, "different in frame {n}");
         }
+    }
+
+    /// 1000 balls that roll and boxes that tip over, on slopes, with a wall that moves, two chained
+    /// to each other, and something upright that walks.
+    fn rolling() -> Test {
+        let mut t = Test::new();
+        let (balls, boxes) = (t.free(Shape::Round(8.0)), t.free(SMALL));
+        (t.bodies[balls].turns, t.bodies[boxes].turns) = (Some(OWN + 3), Some(OWN + 3));
+        t.bodies[balls].bounce = 0.3;
+        t.wall(0.0, -100.0, 1600.0, 200.0);
+        t.wall(-800.0, 500.0, 200.0, 1400.0);
+        t.wall(800.0, 500.0, 200.0, 1400.0);
+        let slope = t.wall(-300.0, 60.0, 300.0, 20.0);
+        t.set(slope, crate::berries::ANGLE, 0, -20.0);
+        let mut random = 9u32;
+        for i in 0..1000 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = (random >> 8) as f32 / (1 << 24) as f32 * 1300.0 - 650.0;
+            t.add([balls, boxes][i % 2], x, 120.0 + i as f32 * 0.6);
+        }
+        let name = |t: &Test, body: usize, row| t.berries.name(t.bodies[body].kind, row).unwrap();
+        let (a, b) = (name(&t, balls, 0), name(&t, boxes, 0));
+        t.berries.tie(a, b, Tie::Rope, None, None);
+        let player = t.free(Shape::Capsule(Vec2::new(10.0, 16.0)));
+        t.bodies[player].walks = true;
+        t.add(player, -300.0, 100.0);
+        t.wall(300.0, -5.0, 120.0, 40.0);
+        t
+    }
+
+    #[test]
+    fn rolling_is_the_same_on_one_core_and_on_many() {
+        let (mut a, mut b) = (rolling(), rolling());
+        let (one, many) = (alone(|| play(&mut a, 0..200)), play(&mut b, 0..200));
+        for (n, (one, many)) in one.iter().zip(&many).enumerate() {
+            assert!(one == many, "different in frame {n}");
+        }
+        for body in [0, 1] {
+            for row in 0..500 {
+                let at = Vec2::new(b.get(body, X, row), b.get(body, Y, row));
+                assert!(at.x.abs() < 700.0 && at.y > 0.0 && at.y < 1000.0, "{at} is outside");
+            }
+        }
+    }
+
+    #[test]
+    fn a_big_pile_of_rolling_balls_comes_to_rest() {
+        let mut t = Test::new();
+        let balls = t.free(Shape::Round(8.0));
+        t.bodies[balls].turns = Some(OWN + 3);
+        t.wall(0.0, -100.0, 1200.0, 200.0);
+        t.wall(-600.0, 500.0, 200.0, 1400.0);
+        t.wall(600.0, 500.0, 200.0, 1400.0);
+        for i in 0..1000 {
+            t.add(balls, (i % 60) as f32 * 16.4 - 484.0 + (i * 7 % 5) as f32 * 0.4, 10.0 + (i / 60) as f32 * 18.0);
+        }
+        t.run(12.0);
+        let mut all: Vec<Vec2> = (0..1000).map(|r| Vec2::new(t.get(balls, X, r), t.get(balls, Y, r))).collect();
+        let fast = (0..1000).filter(|r| Vec2::new(t.get(balls, OWN, *r), t.get(balls, OWN + 1, *r)).length() > 15.0).count();
+        assert!(all.iter().all(|p| p.x.abs() < 494.0 && p.y > 6.0), "one is outside");
+        assert!(fast < 50, "{fast} still move");
+        all.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let near = |i: usize, a: Vec2| all[i + 1..].iter().take_while(|b| b.x - a.x < 13.0).filter(|b| b.distance(a) < 13.0).count();
+        let deep: usize = all.iter().enumerate().map(|(i, a)| near(i, *a)).sum();
+        assert!(deep < 10, "{deep} pairs are deep in each other");
     }
 
     #[test]

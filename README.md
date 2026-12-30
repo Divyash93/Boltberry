@@ -120,9 +120,14 @@ With one core, measured at the same time, 10,000 took 3.5, 3.3, 3.3 and 8.7 ms. 
 1,500 moving things on. So 10,000 fit well into a game at 60 FPS, and 30,000 in a pile only just. When other programs are busy it can
 take twice as long.
 
-As soon as a game has things with `turns`, slopes, ropes or kinds that ignore each other, its physics
-uses one core. Things with `turns` also need up to about twice as long as others on one core: 10,000 boxes in towers 7.7 ms, and in a wild pile
-about 20 ms (measured on a hot laptop).
+Things with `turns`, slopes, ropes and kinds that ignore each other are more work. So with them, all
+cores are used from 400 moving things on. With `turns`, one frame takes:
+
+| Things that roll and tip over | Balls | Boxes | Balls in a wild pile | Boxes in a wild pile |
+|---:|---:|---:|---:|---:|
+| 1,000 | 0.7 ms | 0.8 ms | 0.9 ms | 2.1 ms |
+| 10,000 | 3.9 ms | 5.8 ms | 7.0 ms | 17.9 ms |
+| 30,000 | 14.1 ms | 22.3 ms | 24.3 ms | 67.8 ms |
 
 A whole script game, where every ball also runs its own `every frame` lines (without drawing), takes
 1.2 ms for each frame with 2,000 balls and 5.9 ms with 10,000. With one core it was 2.8 and 12.3 ms.

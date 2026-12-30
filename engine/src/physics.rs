@@ -4,6 +4,7 @@
 //! has none, and a capsule is a thin line with an edge. Most of them stay upright and do not spin, so
 //! one short sum finds every contact, and a contact is only a direction and a distance.
 //! Things that turn, slopes and free shapes are in `turning.rs`, and what is tied together in `ties.rs`.
+//! `strips.rs` finds what touches, and `play.rs` plays it, both on all cores.
 //! Each frame is played in a few small steps. In every step all things move freely first, then
 //! overlapping ones are pushed apart, and how far that moved them becomes their new speed. That
 //! is simple, never blows up, and stacks stand still.
@@ -11,6 +12,8 @@
 //! Walls that touch in a row are joined to one long wall, so nothing trips over the gaps between
 //! tiles. Walls that did not move since the last frame are not looked at again.
 
+mod play;
+mod round;
 mod strips;
 mod ties;
 mod turning;
@@ -480,15 +483,9 @@ pub(crate) struct Physics {
     things: Vec<Thing>,
     /// The row of each free thing, kind by kind, and its place in `things`.
     rows: Vec<(u32, u32)>,
-    /// For putting things that are near each other in the world near each other in memory.
-    squares: Vec<u32>,
-    counts: Vec<u32>,
-    sorted: Vec<Thing>,
     quick: Vec<Quick>,
     ground: Vec<bool>,
     areas: Vec<Area>,
-    cells: Cells,
-    contacts: Vec<Contact>,
     /// The walls as the game placed them, and joined to longer ones.
     walls: Vec<Thing>,
     joined: Vec<Thing>,
@@ -742,11 +739,12 @@ impl Physics {
                 });
                 if rough {
                     let spin = body.turns.map_or(0.0, |c| table.column(c)[row]);
-                    self.turning.free(i, table.column(ANGLE)[row], spin, dt, self.things.last_mut().unwrap());
+                    self.turning.free(i, table.column(ANGLE)[row], spin, self.things.len() - 1);
                 }
             }
         }
         self.starts.push(self.rows.len() as u32);
+        self.turning.turn_all(&mut self.things, dt);
         if self.walls_stand_still(berries, bodies) {
             return;
         }
@@ -819,34 +817,6 @@ impl Physics {
         }
     }
 
-    /// Puts free things that are in the same square of the world one after the other. The computer
-    /// is much faster with things that are near each other in memory.
-    fn sort(&mut self, square: f32) {
-        self.cells.cut(self.things.len(), square);
-        self.squares.clear();
-        self.counts.clear();
-        self.counts.resize(self.cells.mask as usize + 1, 0);
-        for t in &self.things {
-            let [x, y] = self.cells.square(t.at);
-            let n = self.cells.number(x, y) as u32;
-            self.squares.push(n);
-            self.counts[n as usize] += 1;
-        }
-        let mut sum = 0;
-        for count in &mut self.counts {
-            sum += std::mem::replace(count, sum);
-        }
-        self.sorted.clear();
-        self.sorted.resize(self.things.len(), self.things[0]);
-        for ((t, n), row) in self.things.iter().zip(&self.squares).zip(&mut self.rows) {
-            let place = &mut self.counts[*n as usize];
-            self.sorted[*place as usize] = *t;
-            row.1 = *place;
-            *place += 1;
-        }
-        std::mem::swap(&mut self.things, &mut self.sorted);
-    }
-
     /// Squares as wide as a usual thing. Rounded, so they rarely change.
     fn usual_square(&self) -> f32 {
         let sum: f32 = self.things.iter().map(|t| t.half.max_element()).sum();
@@ -863,109 +833,6 @@ impl Physics {
         }
     }
 
-    fn find_contacts(&mut self, berries: &Berries, bodies: &[Body], dt: f32) {
-        let free = self.rows.len();
-        let square = self.usual_square();
-        if free > FEW {
-            self.sort(square);
-        } else {
-            self.rows.iter_mut().zip(0..).for_each(|(row, place)| row.1 = place);
-        }
-        self.prepare_walls(square, dt);
-        self.things.extend_from_slice(&self.joined);
-        let moving = self.things.len();
-        self.things.extend_from_slice(&self.moving);
-        self.turning.place(berries, &self.things, &self.rows, moving - self.turning.slopes.len());
-        if !self.ties.knots.is_empty() {
-            self.ties.find_hinges(berries, bodies, &self.starts, &self.rows);
-        }
-        // Things that all fall together do not come nearer to each other. So for finding each
-        // other only the speed counts that is different from what they have in common.
-        let common = self.things[..free].iter().map(|t| t.speed).sum::<Vec2>() / free as f32;
-        self.areas.clear();
-        self.areas.extend(self.things[..free].iter().map(|t| area_of(&Thing { speed: t.speed - common, ..*t }, dt)));
-        if free > FEW { self.cells.build(&self.areas, square) } else { self.cells.few(&self.areas) }
-
-        self.contacts.clear();
-        let (things, contacts) = (&self.things, &mut self.contacts);
-        let (turning, ties) = (&mut self.turning, &self.ties);
-        let special = turning.is_needed();
-        let mut add = |turning: &mut Turning, a: usize, b: usize| {
-            let (one, two) = (&things[a], &things[b]);
-            if special && can_meet(one, two, dt) && turning.takes(things, a, b, dt, ties) {
-                return;
-            }
-            contacts.extend(meet(one, two, a, b, bodies, dt));
-        };
-        self.cells.pairs(&self.areas, |i, j| add(turning, i as usize, j as usize));
-        turning.walls_begin();
-        // Walls come last, so nothing ever ends up inside one.
-        for i in 0..free {
-            self.wall_cells.near(&area_of(&things[i], dt), |j| add(turning, i, free + j as usize));
-            (moving..things.len()).for_each(|j| add(turning, i, j));
-        }
-    }
-
-    /// Plays the small steps of one frame, one thing after the other.
-    fn play(&mut self, berries: &Berries, bodies: &[Body], dt: f32) {
-        let free = self.rows.len();
-        // Walls that stand still need nothing.
-        let moving = self.things.len() - self.moving.len();
-        let (turning, ties) = (&mut self.turning, &mut self.ties);
-        if !ties.knots.is_empty() {
-            let middle: Vec<Vec2> = self.things[..free].iter().map(|t| turning.form(t.form as usize).middle).collect();
-            ties.place(berries, bodies, &self.starts, &self.rows, |i| middle[i], &mut self.things, &mut turning.turns, dt);
-        }
-        self.quick.clear();
-        self.quick.extend(self.things.iter().map(Quick::new));
-        let things = &mut self.quick;
-        for c in &self.contacts {
-            let (a, b) = two(things, c.a, c.b);
-            c.put_outside(a, b);
-        }
-
-        let (steps, h) = small_steps(dt);
-        // Everything that asks for `rough` or `tied` is left out if there are only upright things.
-        let (rough, tied) = (!turning.is_empty(), !ties.knots.is_empty());
-        if rough {
-            turning.put_outside(&self.things, things, h);
-        }
-        for step in 0..steps {
-            things[..free].iter_mut().for_each(|t| t.move_on(h));
-            things[moving..].iter_mut().for_each(|t| t.move_on(h));
-            if turning.on {
-                turning.move_on(moving, h);
-            }
-            if tied {
-                ties.pull(things, &mut turning.turns, h);
-            }
-            if rough {
-                turning.push(turning.free_ones(), &self.things, things, &mut self.ground, step, h);
-            }
-            for c in &mut self.contacts {
-                let (a, b) = two(things, c.a, c.b);
-                c.press(a, b, h);
-            }
-            if rough {
-                turning.held(&self.contacts, step);
-                turning.push(turning.wall_ones(), &self.things, things, &mut self.ground, step, h);
-            }
-            for t in &mut things[..free] {
-                t.speed = (t.at - t.before) / h;
-            }
-            for c in &self.contacts {
-                let (a, b) = two(things, c.a, c.b);
-                c.rub(a, b, &mut self.ground, 0, h);
-            }
-            if turning.on {
-                turning.new_speeds(things, h);
-            }
-        }
-        if tied {
-            ties.tear(steps, h);
-        }
-    }
-
     /// Moves everything on by `dt` seconds. `pull` is how fast falling things become faster.
     pub fn step(&mut self, berries: &mut Berries, bodies: &[Body], pull: f32, dt: f32) {
         let speed = |kind| bodies.iter().find(|b| b.kind == kind).and_then(|b| if let Moves::Free { speed, .. } = b.moves { Some(speed) } else { None });
@@ -975,17 +842,10 @@ impl Physics {
         if free == 0 || dt <= 0.0 {
             return;
         }
-        let strips = self.fits_in_strips();
-        if strips { self.find_in_strips(bodies, dt) } else { self.find_contacts(berries, bodies, dt) }
-        self.ground.clear();
-        self.ground.resize(free, false);
-        if strips {
-            self.quick.clear();
-            self.quick.extend(self.things.iter().map(Quick::new));
-            self.play_in_strips(dt);
-        } else {
-            self.play(berries, bodies, dt);
-        }
+        let square = self.usual_square();
+        self.prepare_walls(square, dt);
+        self.find_in_strips(berries, bodies, square, dt);
+        self.play(berries, bodies, dt);
 
         let mut rows = self.rows.as_slice();
         for (n, body) in bodies.iter().enumerate() {
@@ -1006,7 +866,7 @@ impl Physics {
             }
         }
         if self.turning.on {
-            self.turning.remember(&self.quick);
+            self.turning.remember(&self.quick, &mut self.strips);
             self.turning.write(berries, &self.things, &self.quick, &self.rows, &self.ground);
         }
     }

@@ -223,7 +223,7 @@ mod tests {
             fixed: false,
         });
         b.table_mut(id).stretches = Some(Stretches { first: OWN, more: 0.0 });
-        (0..count).for_each(|i| drop(b.table_mut(id).add(i as f32, 0.0)));
+        (0..count).for_each(|i| _ = b.table_mut(id).add(i as f32, 0.0));
         b.table_mut(id).looks_changed = false;
         (b, id)
     }

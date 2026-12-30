@@ -322,6 +322,14 @@ pub(crate) struct Form {
 }
 
 impl Form {
+    /// How thick it is, if it is a ball that turns around its middle. 0 if not.
+    pub fn ball(&self) -> f32 {
+        match &self.hulls[..] {
+            [hull] if hull.count == 1 && hull.points[0] == Vec2::ZERO => hull.edge,
+            _ => 0.0,
+        }
+    }
+
     /// The same for a berry that is bigger or slanted. `more` is already in `shape`.
     pub fn stretched(shape: Shape, parts: &[Vec<Vec2>], more: f32, s: Stretch) -> Self {
         if parts.is_empty() && s.shear == 0.0 {

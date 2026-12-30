@@ -5,14 +5,17 @@
 //! things, so it can be looked at again after they turned a little without searching anew.
 
 use super::ties::Ties;
-use super::{Body, Contact, Moves, Quick, RECOVER, Thing, two};
+use super::play::{One, Touching};
+use super::round::Round;
+use super::strips::Strips;
+use super::{Body, Moves, Quick, RECOVER, Thing};
 use crate::berries::{ANGLE, Berries, X, Y};
 use crate::form::{Form, Pose, turn_of};
 use crate::stretch::Stretch;
+use crate::cores::each;
 use crate::physics::Shape;
 use glam::Vec2;
 use std::collections::HashMap;
-use std::ops::Range;
 
 /// Which way a thing is turned.
 #[derive(Clone, Copy, Debug)]
@@ -24,12 +27,14 @@ pub(super) struct Turn {
     pub far: f32,
     pub old_far: f32,
     pub spin: f32,
+    /// How far it rolled since `now` was worked out. See [`Turn::settle`].
+    pub loose: f32,
     /// How easily it is turned. 0 for upright things and walls.
     pub light: f32,
 }
 
 impl Turn {
-    pub const NONE: Self = Self { now: Vec2::X, old: Vec2::X, far: 0.0, old_far: 0.0, spin: 0.0, light: 0.0 };
+    pub const NONE: Self = Self { now: Vec2::X, old: Vec2::X, far: 0.0, old_far: 0.0, spin: 0.0, loose: 0.0, light: 0.0 };
 
     pub fn by(&mut self, angle: f32) {
         self.far += angle;
@@ -38,6 +43,35 @@ impl Turn {
         } else {
             Vec2::from_angle(angle).rotate(self.now)
         };
+    }
+
+    /// For balls: like [`Turn::by`], but much faster, because for other balls it only matters how
+    /// far it turned. For everything else, `settle` must come after it.
+    pub fn roll(&mut self, angle: f32) {
+        self.far += angle;
+        self.loose += angle;
+    }
+
+    pub fn settle(&mut self) {
+        if self.loose != 0.0 {
+            self.far -= self.loose;
+            let loose = std::mem::take(&mut self.loose);
+            self.by(loose);
+        }
+    }
+
+    /// One small step without anything in the way.
+    pub fn move_on(&mut self, h: f32) {
+        self.settle();
+        (self.old, self.old_far) = (self.now, self.far);
+        if self.spin != 0.0 {
+            self.by(self.spin * h);
+        }
+    }
+
+    /// How far it turned becomes how fast it spins.
+    pub fn new_spin(&mut self, h: f32) {
+        self.spin = ((self.far - self.old_far) / h).clamp(-0.5 / h, 0.5 / h);
     }
 }
 
@@ -50,10 +84,13 @@ struct Spot {
 }
 
 /// Two hulls that are near each other in this frame.
-struct Rough {
-    a: u32,
-    b: u32,
+pub(super) struct Rough {
+    pub a: u32,
+    pub b: u32,
+    forms: [u16; 2],
     hulls: [u16; 2],
+    /// True if `b` is a wall.
+    wall: bool,
     friction: f32,
     bounce: f32,
     /// Only from above, like a platform.
@@ -80,388 +117,16 @@ struct Rough {
     name: u64,
 }
 
-/// Remembers for two things how far they slid, from one frame to the next. Without it, things that
-/// lie on each other would creep a little in every frame.
-#[derive(Clone, Default)]
-struct Memory {
-    /// A name and what belongs to it. The place of a name comes from the name itself.
-    places: Vec<(u64, f32)>,
-}
-
-const NOBODY: u64 = u64::MAX;
-
-/// With more forms than this, all are made again.
-const MOST_FORMS: usize = 20_000;
-
-impl Memory {
-    fn find(&self, name: u64) -> usize {
-        let last = self.places.len() - 1;
-        let mut i = (name.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & last;
-        while self.places[i].0 != name && self.places[i].0 != NOBODY {
-            i = (i + 1) & last;
-        }
-        i
-    }
-
-    fn get(&self, name: u64) -> Option<f32> {
-        let known = self.places.get(if self.places.is_empty() { 0 } else { self.find(name) })?;
-        (known.0 == name).then_some(known.1)
-    }
-
-    fn fill(&mut self, many: usize, all: impl Iterator<Item = (u64, f32)>) {
-        self.places.clear();
-        self.places.resize((many * 2).next_power_of_two().max(8), (NOBODY, 0.0));
-        for (name, far) in all {
-            let i = self.find(name);
-            self.places[i] = (name, far);
-        }
-    }
-}
-
-/// Something that walks: the last speed it had, to notice when the script lets it jump.
-#[derive(Clone, Copy, Default)]
-struct Stood {
-    life: u32,
-    speed: f32,
-}
-
-#[derive(Default)]
-pub(super) struct Turning {
-    /// True if anything in this frame needs this.
-    pub on: bool,
-    /// True if a script says that kinds ignore each other.
-    any_ignored: bool,
-    ignored: Vec<bool>,
-    bodies: Vec<Body>,
-    /// Those of the bodies, and then others that single things have.
-    forms: Vec<Form>,
-    /// For every form: true if it is slanted, so nothing upright fits it.
-    slanted: Vec<bool>,
-    /// The place of every form that a single thing has.
-    own: HashMap<(u16, [u32; 3]), u16>,
-    /// How each free thing is turned, in the order of `rows`.
-    first: Vec<Vec2>,
-    pub slopes: Vec<(Thing, Vec2)>,
-    /// For all walls that move in this frame.
-    pub moving: Vec<Turn>,
-    /// For every thing, by its place.
-    pub turns: Vec<Turn>,
-    /// True for things that need this, by their place.
-    tilted: Vec<bool>,
-    spinning: Vec<u32>,
-    rough: Vec<Rough>,
-    /// From here on, one of the two is a wall.
-    walls_from: usize,
-    stood: Vec<Vec<Stood>>,
-    /// Things that a script lets walk, and that stood on the ground. In which small step
-    /// something else held them, or None if they do not walk now.
-    walks: Vec<Option<u32>>,
-    walking: Vec<u32>,
-    memory: Memory,
-    /// The number of each thing that stays the same while nothing comes or goes, by its place.
-    numbers: Vec<u32>,
-}
-
-pub(super) fn is_tilted(angle: f32) -> bool {
-    angle % 360.0 != 0.0 && angle.is_finite()
-}
-
-/// See [`super::Kept`].
-pub(super) struct Kept {
-    bodies: Vec<Body>,
-    stood: Vec<Vec<Stood>>,
-    memory: Memory,
-}
-
-impl Kept {
-    pub fn weight(&self) -> usize {
-        self.stood.iter().map(|s| s.len() * size_of::<Stood>()).sum::<usize>() + self.memory.places.len() * size_of::<(u64, f32)>()
-    }
-}
-
-impl Turning {
-    pub fn keep(&self) -> Kept {
-        Kept { bodies: self.bodies.clone(), stood: self.stood.clone(), memory: self.memory.clone() }
-    }
-
-    pub fn go_back(&mut self, kept: &Kept) {
-        // The kinds first, or what stood would be forgotten.
-        self.begin(&kept.bodies);
-        self.stood.clone_from(&kept.stood);
-        self.memory = kept.memory.clone();
-    }
-
-    /// Looks at what kinds there are. Only does something when they changed. True if all numbers of
-    /// forms are other ones now.
-    pub fn begin(&mut self, bodies: &[Body]) -> bool {
-        let changed = self.bodies != bodies;
-        // Things that grow leave many forms behind.
-        let full = self.forms.len() > MOST_FORMS;
-        if changed || full {
-            self.forms = bodies.iter().map(|b| Form::new(b.shape, &b.parts, 0.0).centered()).collect();
-            self.slanted.clear();
-            self.slanted.resize(bodies.len(), false);
-            self.own.clear();
-        }
-        if changed {
-            self.bodies = bodies.to_vec();
-            let ignores = |a: &Body, b: &Body| a.ignores.contains(&b.kind) || b.ignores.contains(&a.kind);
-            self.ignored = bodies.iter().flat_map(|a| bodies.iter().map(move |b| ignores(a, b))).collect();
-            self.any_ignored = self.ignored.contains(&true);
-            self.stood.clear();
-        }
-        self.first.clear();
-        self.rough.clear();
-        self.walls_from = 0;
-        self.walking.clear();
-        changed || full
-    }
-
-    fn own_form(&mut self, name: (u16, [u32; 3]), slanted: bool, make: impl FnOnce(&Self) -> Form) -> Option<u16> {
-        if let Some(known) = self.own.get(&name) {
-            return Some(*known);
-        }
-        let new = u16::try_from(self.forms.len()).ok().filter(|n| *n < u16::MAX)?;
-        let form = make(self);
-        self.forms.push(form);
-        self.slanted.push(slanted);
-        self.own.insert(name, new);
-        Some(new)
-    }
-
-    /// The form of a thing that is not like the others of its body.
-    pub fn stretched(&mut self, body: usize, s: Stretch) -> u16 {
-        let name = (body as u16, [s.scale.x, s.scale.y, s.shear].map(f32::to_bits));
-        let make = |t: &Self| Form::stretched(t.bodies[body].shape, &t.bodies[body].parts, 0.0, s).centered();
-        self.own_form(name, s.shear != 0.0, make).unwrap_or(body as u16)
-    }
-
-    /// The form of an upright wall, which may be joined out of many.
-    pub fn joined(&mut self, wall: &Thing) -> u16 {
-        let form = &self.forms[wall.form as usize];
-        if wall.edge != 0.0 || (form.half(Vec2::X) - wall.half).abs().max_element() < 0.001 {
-            return wall.form;
-        }
-        // No thing is slanted that much, so this name is free.
-        let name = (wall.body, [wall.half.x.to_bits(), wall.half.y.to_bits(), f32::INFINITY.to_bits()]);
-        self.own_form(name, false, |_| Form::new(Shape::Box(wall.half), &[], 0.0)).unwrap_or(wall.form)
-    }
-
-    /// True if this never fits the short way for upright things.
-    fn is_bent(&self, thing: &Thing) -> bool {
-        !self.bodies[thing.body as usize].parts.is_empty() || self.slanted[thing.form as usize]
-    }
-
-    pub fn form(&self, body: usize) -> &Form {
-        &self.forms[body]
-    }
-
-    /// Makes a free thing out of an upright one.
-    pub fn free(&mut self, body: usize, angle: f32, spin: f32, dt: f32, t: &mut Thing) {
-        let turn = if self.bodies[body].turns.is_some() { turn_of(angle) } else { Vec2::X };
-        let form = &self.forms[t.form as usize];
-        t.at += turn.rotate(form.middle);
-        t.before = t.at;
-        t.half = form.half(turn) + form.reach * (spin.to_radians().abs() * dt).min(1.0);
-        self.first.push(turn);
-    }
-
-    /// Makes a wall that is turned or has a free shape.
-    pub fn wall(&self, angle: f32, wall: Thing) -> (Thing, Vec2) {
-        let turn = turn_of(angle);
-        let form = &self.forms[wall.form as usize];
-        let at = wall.at + turn.rotate(form.middle);
-        (Thing { at, before: at, half: form.half(turn), edge: 0.0, ..wall }, turn)
-    }
-
-    /// The same for one that moves or turns in this frame. It begins where it `was`.
-    pub fn moving_wall(&mut self, was: (Vec2, f32), now: (Vec2, f32), dt: f32, wall: Thing) -> Thing {
-        let form = &self.forms[wall.form as usize];
-        let (from, to) = (turn_of(was.1), turn_of(now.1));
-        let (start, end) = (was.0 + from.rotate(form.middle), now.0 + to.rotate(form.middle));
-        let spin = from.angle_to(to) / dt;
-        self.moving.push(Turn { now: from, old: from, spin, ..Turn::NONE });
-        let half = if spin == 0.0 { form.half(from) } else { Vec2::splat(form.reach) };
-        Thing { at: start, before: start, speed: (end - start) / dt, half, ..wall }
-    }
-
-    /// Everything that must be known about the things once they have their places.
-    /// `first_slope` is the place of the first wall that is not upright.
-    pub fn place(&mut self, berries: &Berries, things: &[Thing], rows: &[(u32, u32)], first_slope: usize) {
-        self.on |= !self.slopes.is_empty() || self.moving.iter().zip(&things[things.len() - self.moving.len()..]).any(|(t, thing)| {
-            t.now != Vec2::X || t.spin != 0.0 || self.is_bent(thing)
-        });
-        if !self.on {
-            return;
-        }
-        self.turns.clear();
-        self.turns.resize(things.len(), Turn::NONE);
-        self.tilted.clear();
-        self.tilted.resize(things.len(), false);
-        self.spinning.clear();
-        self.walks.clear();
-        self.walks.resize(rows.len(), None);
-        self.numbers.clear();
-        self.numbers.extend(0..things.len() as u32);
-        let mut first = self.first.iter();
-        for (n, (row, place)) in rows.iter().enumerate() {
-            self.numbers[*place as usize] = n as u32;
-            let (row, place) = (*row as usize, *place as usize);
-            let i = things[place].body as usize;
-            let body = &self.bodies[i];
-            if !body.is_rough() && !self.slanted[things[place].form as usize] {
-                continue;
-            }
-            self.tilted[place] = true;
-            let now = *first.next().expect("one for each");
-            let turn = &mut self.turns[place];
-            (turn.now, turn.old) = (now, now);
-            if let Some(spin) = body.turns {
-                let spin = berries.table(body.kind).column(spin)[row].to_radians();
-                turn.spin = if spin.is_finite() { spin } else { 0.0 };
-                turn.light = things[place].light * self.forms[things[place].form as usize].light;
-                self.spinning.push(place as u32);
-            }
-        }
-        for (i, (_, turn)) in self.slopes.iter().enumerate() {
-            self.turns[first_slope + i] = Turn { now: *turn, old: *turn, ..Turn::NONE };
-            self.tilted[first_slope + i] = true;
-        }
-        let moving = things.len() - self.moving.len();
-        for (i, turn) in self.moving.iter().enumerate() {
-            self.turns[moving + i] = *turn;
-            self.tilted[moving + i] = self.is_bent(&things[moving + i]) || turn.now != Vec2::X || turn.spin != 0.0;
-        }
-        self.find_walkers(berries, things, rows);
-    }
-
-    fn any_slopes(&self) -> bool {
-        !self.slopes.is_empty() || self.moving.iter().any(|t| t.now != Vec2::X || t.spin != 0.0)
-    }
-
-    /// Things that a script lets walk follow the ground up and down, and do not slide on slopes.
-    /// If the script changed how fast they go up, they jump.
-    fn find_walkers(&mut self, berries: &Berries, things: &[Thing], rows: &[(u32, u32)]) {
-        self.stood.resize_with(self.bodies.len(), Vec::new);
-        if !self.any_slopes() || !self.bodies.iter().any(|b| b.walks) {
-            return;
-        }
-        for (row, place) in rows {
-            let thing = &things[*place as usize];
-            let i = thing.body as usize;
-            let (body, row) = (&self.bodies[i], *row as usize);
-            let Moves::Free { ground, .. } = body.moves else { continue };
-            if !body.walks || body.turns.is_some() || thing.falls >= 0.0 {
-                continue;
-            }
-            let table = berries.table(body.kind);
-            let (slot, life) = table.name_of(row);
-            let known = self.stood[i].get(slot).is_some_and(|s| s.life == life && s.speed == thing.speed.y);
-            if known && table.column(ground)[row] == 1.0 {
-                self.walks[*place as usize] = Some(u32::MAX);
-                self.walking.push(*place);
-            }
-        }
-    }
-
-    /// Takes care of two things that are near each other, if they need more than the short way.
-    pub fn takes(&mut self, things: &[Thing], a: usize, b: usize, dt: f32, ties: &Ties) -> bool {
-        let (one, two) = (&things[a], &things[b]);
-        let (i, j) = (one.body as usize, two.body as usize);
-        if self.any_ignored && self.ignored[i * self.bodies.len() + j] {
-            return true;
-        }
-        if !self.on {
-            return false;
-        }
-        if ties.keep_apart(things, a, b) {
-            return true;
-        }
-        if !self.tilted[a] && !self.tilted[b] {
-            return false;
-        }
-        let (form_a, form_b) = (&self.forms[one.form as usize], &self.forms[two.form as usize]);
-        let (x, y) = (&self.bodies[i], &self.bodies[j]);
-        let way = (one.speed - two.speed) * dt;
-        let spin = |place: usize, form: &Form| form.reach * (self.turns[place].spin.abs() * dt).min(2.0);
-        let more = 2.0 + (one.falls - two.falls).abs() * dt * dt + spin(a, form_a) + spin(b, form_b);
-        let (pose_a, pose_b) = (Pose { at: one.at, turn: self.turns[a].now }, Pose { at: two.at, turn: self.turns[b].now });
-        for (n, hull_a) in form_a.hulls.iter().enumerate() {
-            for (m, hull_b) in form_b.hulls.iter().enumerate() {
-                // Can these two parts meet in this frame?
-                let from = pose_a.put(hull_a.middle) - pose_b.put(hull_b.middle);
-                let nearest = from + way * (-from.dot(way) / way.length_squared().max(1e-9)).clamp(0.0, 1.0);
-                if nearest.length_squared() > (hull_a.round + hull_b.round + more).powi(2) {
-                    continue;
-                }
-                // Whoever comes first can change, but then the way they slid is the same.
-                let (low, high) = (self.numbers[a].min(self.numbers[b]) as u64, self.numbers[a].max(self.numbers[b]) as u64);
-                let part = if self.numbers[a] as u64 == low { n * 32 + m } else { m * 32 + n } as u64 & 255;
-                let name = high << 36 | low << 8 | part;
-                self.rough.push(Rough {
-                    slid: self.memory.get(name),
-                    new: false,
-                    name,
-                    a: a as u32,
-                    b: b as u32,
-                    hulls: [n as u16, m as u16],
-                    friction: x.friction.min(y.friction),
-                    bounce: x.bounce.max(y.bounce),
-                    one_way: y.moves == Moves::Platform,
-                    ready: false,
-                    over: false,
-                    gap: 0.0,
-                    seen: (Vec2::INFINITY, 0.0, 0.0),
-                    normal: Vec2::Y,
-                    turned: 0.0,
-                    count: 0,
-                    spots: [Spot { a: Vec2::ZERO, b: Vec2::ZERO, gap: 0.0 }; 2],
-                    push: 0.0,
-                    came: 0.0,
-                    middle: Spot { a: Vec2::ZERO, b: Vec2::ZERO, gap: 0.0 },
-                });
-            }
-        }
-        true
-    }
-
-    /// All contacts between free things were found. From now on it is about walls.
-    pub fn walls_begin(&mut self) {
-        self.walls_from = self.rough.len();
-    }
-
-    /// False if all things are upright and nobody ignores another.
-    pub fn is_needed(&self) -> bool {
-        self.on || self.any_ignored
-    }
-
-    /// The same, before everything has its place.
-    pub fn needs_more(&self) -> bool {
-        self.is_needed() || !self.slopes.is_empty() || self.moving.iter().any(|t| t.now != Vec2::X || t.spin != 0.0)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rough.is_empty()
-    }
-
-    pub fn free_ones(&self) -> Range<usize> {
-        0..self.walls_from
-    }
-
-    pub fn wall_ones(&self) -> Range<usize> {
-        self.walls_from..self.rough.len()
-    }
-
+impl Rough {
     /// Finds out where the two touch.
-    fn look(&mut self, i: usize, things: &[Thing], quick: &[Quick], h: f32) {
-        let c = &mut self.rough[i];
-        let (a, b) = (c.a as usize, c.b as usize);
-        let (one, two, turn_a, turn_b) = (&quick[a], &quick[b], &self.turns[a], &self.turns[b]);
-        let (form_a, form_b) = (&self.forms[things[a].form as usize], &self.forms[things[b].form as usize]);
+    fn look(&mut self, one: &One, two: &One, forms: &[Form], h: f32) {
+        let c = self;
+        let (form_a, form_b) = (&forms[c.forms[0] as usize], &forms[c.forms[1] as usize]);
+        let walks = c.wall && one.walks.is_some();
+        let (one, two, turn_a, turn_b) = (&*one.quick, &*two.quick, &*one.turn, &*two.turn);
         let seen = (one.at - two.at, turn_a.far, turn_b.far);
         // They were apart, and did not move enough since then to touch.
         let moved = seen.0.distance(c.seen.0) + (seen.1 - c.seen.1).abs() * form_a.reach + (seen.2 - c.seen.2).abs() * form_b.reach;
-        let walks = self.walks.get(a).is_some_and(Option::is_some) && b >= self.walks.len();
         // This far above the ground, something that walks is pulled down to it.
         let most = if walks { ((one.at.x - one.before.x) - (two.at.x - two.before.x)).abs() * 1.8 + 0.3 } else { 0.0 };
         if moved < c.gap - most {
@@ -511,215 +176,591 @@ impl Turning {
     }
 
     /// Whatever the game itself moved into something is put outside, without making it faster.
-    pub fn put_outside(&mut self, things: &[Thing], quick: &mut [Quick], h: f32) {
-        for i in 0..self.rough.len() {
-            self.look(i, things, quick, 0.0);
-            let c = &mut self.rough[i];
-            if !c.ready {
-                continue;
-            }
-            let (a, b) = two(quick, c.a, c.b);
-            if c.gap < -0.05 && c.normal.y > 0.5 && b.light == 0.0 && self.walks.get(c.a as usize).is_some_and(Option::is_some) {
-                a.at.y -= c.gap / c.normal.y;
-            } else if c.gap < -0.05 {
-                let part = c.normal * -c.gap / (a.light + b.light) * if b.light == 0.0 { 1.0 } else { 0.5 };
-                a.at += part * a.light;
-                b.at -= part * b.light;
-            }
-            // Fast ones may slide on to the next wall. Then it is better to look again.
-            let along = (a.speed - b.speed).dot(c.normal.perp()).abs() * h;
-            if along > 0.05 && b.light == 0.0 {
-                (c.ready, c.gap, c.seen.0) = (false, 0.0, Vec2::INFINITY);
-            }
-        }
-    }
-
-    /// Turns everything on by one small step. `walls` is the place of the first wall that moves.
-    pub fn move_on(&mut self, walls: usize, h: f32) {
-        for place in &self.spinning {
-            let t = &mut self.turns[*place as usize];
-            (t.old, t.old_far) = (t.now, t.far);
-            t.by(t.spin * h);
-        }
-        for t in &mut self.turns[walls..] {
-            (t.old, t.old_far) = (t.now, t.far);
-            t.by(t.spin * h);
-        }
-    }
-
-    /// Notices which things that walk are held by something upright.
-    pub fn held(&mut self, contacts: &[Contact], step: u32) {
-        if self.walking.is_empty() {
+    pub fn put_outside(&mut self, one: One, two: One, forms: &[Form], h: f32) {
+        self.look(&one, &two, forms, 0.0);
+        let c = self;
+        if !c.ready {
             return;
         }
-        for c in contacts.iter().filter(|c| c.push > 0.0 && c.normal.y.abs() > 0.5) {
-            let (upper, lower) = if c.normal.y > 0.0 { (c.a, c.b) } else { (c.b, c.a) };
-            if let Some(Some(when)) = self.walks.get_mut(upper as usize) {
-                *when = step;
-            }
-            // Something is above it. Between that and a slope there may be no room.
-            if let Some(walks) = self.walks.get_mut(lower as usize) {
-                *walks = None;
-            }
+        let (a, b) = (one.quick, two.quick);
+        if c.gap < -0.05 && c.normal.y > 0.5 && b.light == 0.0 && one.walks.is_some() {
+            a.at.y -= c.gap / c.normal.y;
+        } else if c.gap < -0.05 {
+            let part = c.normal * -c.gap / (a.light + b.light) * if b.light == 0.0 { 1.0 } else { 0.5 };
+            a.at += part * a.light;
+            b.at -= part * b.light;
+        }
+        // Fast ones may slide on to the next wall. Then it is better to look again.
+        let along = (a.speed - b.speed).dot(c.normal.perp()).abs() * h;
+        if along > 0.05 && b.light == 0.0 {
+            (c.ready, c.gap, c.seen.0) = (false, 0.0, Vec2::INFINITY);
         }
     }
 
     /// Pushes things apart that overlap, and holds them where they rub on each other.
-    pub fn push(&mut self, which: Range<usize>, things: &[Thing], quick: &mut [Quick], ground: &mut [bool], step: u32, h: f32) {
-        for i in which {
-            self.rough[i].push = 0.0;
-            if self.rough[i].over {
-                continue;
-            }
-            let c = &mut self.rough[i];
-            let turned = (self.turns[c.a as usize].far - self.turns[c.b as usize].far - c.turned).abs();
-            if c.ready && turned > 0.2 {
-                // It lies on another side by now.
-                (c.ready, c.gap, c.seen.0) = (false, 0.0, Vec2::INFINITY);
-            }
-            if !c.ready {
-                self.look(i, things, quick, h);
-                if !self.rough[i].ready {
-                    continue;
-                }
-            }
-            let c = &mut self.rough[i];
-            let (a, b) = two(quick, c.a, c.b);
-            let [ta, tb] = self.turns.get_disjoint_mut([c.a as usize, c.b as usize]).expect("different things");
-            let n = c.normal;
-            let arms = c.spots.map(|s| [ta.now.rotate(s.a), tb.now.rotate(s.b)]);
-            let deep = |k: usize| -((a.at + arms[k][0] - b.at - arms[k][1]).dot(n) + c.spots[k].gap);
-            let deeps = [deep(0), if c.count == 2 { deep(1) } else { f32::MIN }];
-
-            if n.y > 0.5
-                && b.light == 0.0
-                && let Some(Some(held)) = self.walks.get(c.a as usize)
-            {
-                // It walks. The ground only moves it up and down, never to the side.
-                let up = deeps[0].max(deeps[1]) / n.y;
-                let way = (a.at.x - a.before.x) - (b.at.x - b.before.x);
-                if up > 0.0 || (*held != step && -up <= way.abs() * 1.8 + 0.3) {
-                    a.at.y += up;
-                    let most = c.friction * a.falls.abs() * h * h;
-                    a.at.x -= way.clamp(-most, most);
-                    ground[c.a as usize] = true;
-                }
-                continue;
-            }
-            if deeps[0].max(deeps[1]) <= 0.0 {
-                c.slid = None;
-                continue;
-            }
-
-            let light = a.light + b.light;
-            let turn = arms.map(|[ra, rb]| [ra.perp_dot(n), rb.perp_dot(n)]);
-            let speed = |k: usize| (a.speed - b.speed).dot(n) + ta.spin * turn[k][0] - tb.spin * turn[k][1];
-            let came = [speed(0), speed(1)];
-            // Things that already move apart need less, or they would become faster and faster.
-            let deep = [0, 1].map(|k| deeps[k].min(((RECOVER - came[k]) * h).max(0.0)));
-            let both = |k: usize, l: usize| light + ta.light * turn[k][0] * turn[l][0] + tb.light * turn[k][1] * turn[l][1];
-            let [k0, k1, mix] = [both(0, 0), both(1, 1), both(0, 1)];
-            let mut push = [0.0; 2];
-            let under = k0 * k1 - mix * mix;
-            if c.count == 2 && under > 1e-3 * k0 * k1 {
-                // Both at once, so it does not tip to the side that comes first.
-                push = [(k1 * deep[0] - mix * deep[1]) / under, (k0 * deep[1] - mix * deep[0]) / under];
-            }
-            if push[0] <= 0.0 || push[1] <= 0.0 {
-                let first = deep[0].max(0.0) / k0;
-                let second = deep[1].max(0.0) / k1;
-                push = if mix * first >= deep[1] || (second == 0.0 && first > 0.0) { [first, 0.0] } else { [0.0, second] };
-            }
-            let all = push[0] + push[1];
-            if all <= 0.0 {
-                c.slid = None;
-                continue;
-            }
-            a.at += n * (all * a.light);
-            b.at -= n * (all * b.light);
-            ta.by(ta.light * (turn[0][0] * push[0] + turn[1][0] * push[1]));
-            tb.by(-tb.light * (turn[0][1] * push[0] + turn[1][1] * push[1]));
-            if n.y < -0.5
-                && let Some(walks) = self.walks.get_mut(c.a as usize)
-            {
-                *walks = None;
-            }
-            c.push = all;
-            let part = push[1] / all;
-            c.came = came[0] + (came[1] - came[0]) * part;
-            c.middle = Spot { a: c.spots[0].a.lerp(c.spots[1].a, part), b: c.spots[0].b.lerp(c.spots[1].b, part), gap: 0.0 };
-
-            // Walls at the side are not sticky for upright things.
-            if n.y.abs() > 0.5 || ta.light > 0.0 || tb.light > 0.0 {
-                let (ra, rb) = (ta.now.rotate(c.middle.a), tb.now.rotate(c.middle.b));
-                let (was_a, was_b) = (ta.old.rotate(c.middle.a), tb.old.rotate(c.middle.b));
-                let t = n.perp();
-                let now = (a.at + ra - b.at - rb).dot(t);
-                let before = (a.before + was_a - b.before - was_b).dot(t);
-                let slip = match c.slid {
-                    Some(slid) if !c.new => now + slid,
-                    slid => now - before + slid.unwrap_or(0.0),
-                };
-                c.new = false;
-                let (turn_a, turn_b) = (ra.perp_dot(t), rb.perp_dot(t));
-                let heavy = light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
-                let hold = (-slip / heavy).clamp(-c.friction * all, c.friction * all);
-                // If it could not be held, it begins anew from where it is now.
-                let held = (slip / heavy).abs() <= c.friction * all;
-                c.slid = Some(if held { slip - now } else { -(now + hold * heavy) });
-                a.at += t * (hold * a.light);
-                b.at -= t * (hold * b.light);
-                ta.by(ta.light * turn_a * hold);
-                tb.by(-tb.light * turn_b * hold);
-            }
-            if n.y.abs() > 0.5
-                && let Some(ground) = ground.get_mut(if n.y > 0.0 { c.a } else { c.b } as usize)
-            {
-                *ground = true;
+    pub fn push(&mut self, one: One, two: One, forms: &[Form], step: u32, h: f32) {
+        self.push = 0.0;
+        if self.over {
+            return;
+        }
+        if self.ready && (one.turn.far - two.turn.far - self.turned).abs() > 0.2 {
+            // It lies on another side by now.
+            (self.ready, self.gap, self.seen.0) = (false, 0.0, Vec2::INFINITY);
+        }
+        if !self.ready {
+            self.look(&one, &two, forms, h);
+            if !self.ready {
+                return;
             }
         }
+        let c = self;
+        let (a, b, ta, tb) = (one.quick, two.quick, one.turn, two.turn);
+        let n = c.normal;
+        let arms = c.spots.map(|s| [ta.now.rotate(s.a), tb.now.rotate(s.b)]);
+        let deep = |k: usize| -((a.at + arms[k][0] - b.at - arms[k][1]).dot(n) + c.spots[k].gap);
+        let deeps = [deep(0), if c.count == 2 { deep(1) } else { f32::MIN }];
+
+        if n.y > 0.5
+            && b.light == 0.0
+            && let Some(held) = *one.walks
+        {
+            // It walks. The ground only moves it up and down, never to the side.
+            let up = deeps[0].max(deeps[1]) / n.y;
+            let way = (a.at.x - a.before.x) - (b.at.x - b.before.x);
+            if up > 0.0 || (held != step && -up <= way.abs() * 1.8 + 0.3) {
+                a.at.y += up;
+                let most = c.friction * a.falls.abs() * h * h;
+                a.at.x -= way.clamp(-most, most);
+                *one.ground = true;
+            }
+            return;
+        }
+        if deeps[0].max(deeps[1]) <= 0.0 {
+            c.slid = None;
+            return;
+        }
+
+        let light = a.light + b.light;
+        let turn = arms.map(|[ra, rb]| [ra.perp_dot(n), rb.perp_dot(n)]);
+        let speed = |k: usize| (a.speed - b.speed).dot(n) + ta.spin * turn[k][0] - tb.spin * turn[k][1];
+        let came = [speed(0), speed(1)];
+        // Things that already move apart need less, or they would become faster and faster.
+        let deep = [0, 1].map(|k| deeps[k].min(((RECOVER - came[k]) * h).max(0.0)));
+        let both = |k: usize, l: usize| light + ta.light * turn[k][0] * turn[l][0] + tb.light * turn[k][1] * turn[l][1];
+        let [k0, k1, mix] = [both(0, 0), both(1, 1), both(0, 1)];
+        let mut push = [0.0; 2];
+        let under = k0 * k1 - mix * mix;
+        if c.count == 2 && under > 1e-3 * k0 * k1 {
+            // Both at once, so it does not tip to the side that comes first.
+            push = [(k1 * deep[0] - mix * deep[1]) / under, (k0 * deep[1] - mix * deep[0]) / under];
+        }
+        if push[0] <= 0.0 || push[1] <= 0.0 {
+            let first = deep[0].max(0.0) / k0;
+            let second = deep[1].max(0.0) / k1;
+            push = if mix * first >= deep[1] || (second == 0.0 && first > 0.0) { [first, 0.0] } else { [0.0, second] };
+        }
+        let all = push[0] + push[1];
+        if all <= 0.0 {
+            c.slid = None;
+            return;
+        }
+        a.at += n * (all * a.light);
+        b.at -= n * (all * b.light);
+        ta.by(ta.light * (turn[0][0] * push[0] + turn[1][0] * push[1]));
+        tb.by(-tb.light * (turn[0][1] * push[0] + turn[1][1] * push[1]));
+        if n.y < -0.5 {
+            *one.walks = None;
+        }
+        c.push = all;
+        let part = push[1] / all;
+        c.came = came[0] + (came[1] - came[0]) * part;
+        c.middle = Spot { a: c.spots[0].a.lerp(c.spots[1].a, part), b: c.spots[0].b.lerp(c.spots[1].b, part), gap: 0.0 };
+
+        // Walls at the side are not sticky for upright things.
+        if n.y.abs() > 0.5 || ta.light > 0.0 || tb.light > 0.0 {
+            let (ra, rb) = (ta.now.rotate(c.middle.a), tb.now.rotate(c.middle.b));
+            let (was_a, was_b) = (ta.old.rotate(c.middle.a), tb.old.rotate(c.middle.b));
+            let t = n.perp();
+            let now = (a.at + ra - b.at - rb).dot(t);
+            let before = (a.before + was_a - b.before - was_b).dot(t);
+            let slip = match c.slid {
+                Some(slid) if !c.new => now + slid,
+                slid => now - before + slid.unwrap_or(0.0),
+            };
+            c.new = false;
+            let (turn_a, turn_b) = (ra.perp_dot(t), rb.perp_dot(t));
+            let heavy = light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
+            let hold = (-slip / heavy).clamp(-c.friction * all, c.friction * all);
+            // If it could not be held, it begins anew from where it is now.
+            let held = (slip / heavy).abs() <= c.friction * all;
+            c.slid = Some(if held { slip - now } else { -(now + hold * heavy) });
+            a.at += t * (hold * a.light);
+            b.at -= t * (hold * b.light);
+            ta.by(ta.light * turn_a * hold);
+            tb.by(-tb.light * turn_b * hold);
+        }
+        if n.y.abs() > 0.5 {
+            *if n.y > 0.0 { one.ground } else { two.ground } = true;
+        }
+    }
+
+    /// Bouncy ones jump back, once it is known how fast they are.
+    pub fn jump_back(&self, one: One, two: One, h: f32) {
+        let c = self;
+        if c.push <= 0.0 {
+            return;
+        }
+        let (a, b, ta, tb) = (one.quick, two.quick, one.turn, two.turn);
+        let bounces = c.bounce > 0.0 && c.came < -(20.0 + 2.0 * a.falls.abs().max(b.falls.abs()) * h);
+        let turn_a = ta.now.rotate(c.middle.a).perp_dot(c.normal);
+        let turn_b = tb.now.rotate(c.middle.b).perp_dot(c.normal);
+        let speed = (a.speed - b.speed).dot(c.normal) + ta.spin * turn_a - tb.spin * turn_b;
+        let heavy = a.light + b.light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
+        // Being put outside must not make it fly away, or a pile would never lie still.
+        let push = if bounces { (-c.came * c.bounce - speed).max(0.0) } else { c.came.max(0.0).min(speed) - speed } / heavy;
+        a.speed += c.normal * (push * a.light);
+        b.speed -= c.normal * (push * b.light);
+        ta.spin += ta.light * turn_a * push;
+        tb.spin -= tb.light * turn_b * push;
+    }
+}
+
+/// Remembers for two things how far they slid, from one frame to the next. Without it, things that
+/// lie on each other would creep a little in every frame.
+#[derive(Clone, Default)]
+struct Memory {
+    /// A name and what belongs to it. The place of a name comes from the name itself. There is
+    /// more than one list, so that many cores can fill them.
+    lists: Vec<Vec<(u64, f32)>>,
+}
+
+/// What belongs into each list of the [`Memory`].
+pub(super) type Slides = Vec<Vec<(u64, f32)>>;
+
+fn mixed(name: u64) -> u64 {
+    name.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+fn list_of(name: u64, lists: usize) -> usize {
+    ((mixed(name) >> 48) as usize * lists) >> 16
+}
+
+const NOBODY: u64 = u64::MAX;
+
+/// With more forms than this, all are made again.
+const MOST_FORMS: usize = 20_000;
+
+impl Memory {
+    fn find(list: &[(u64, f32)], name: u64) -> usize {
+        let last = list.len() - 1;
+        let mut i = (mixed(name) >> 20) as usize & last;
+        while list[i].0 != name && list[i].0 != NOBODY {
+            i = (i + 1) & last;
+        }
+        i
+    }
+
+    fn get(&self, name: u64) -> Option<f32> {
+        let list = self.lists.get(list_of(name, self.lists.len()))?;
+        let known = list[Self::find(list, name)];
+        (known.0 == name).then_some(known.1)
+    }
+
+    /// Each of `all` has one part for every list.
+    fn fill(&mut self, lists: usize, all: &[&Slides]) {
+        self.lists.resize_with(lists, Vec::new);
+        each(&mut self.lists, |n, list| {
+            let mine = || all.iter().filter_map(|part| part.get(n)).flatten();
+            list.clear();
+            list.resize((mine().count() * 2).next_power_of_two().max(8), (NOBODY, 0.0));
+            for one in mine() {
+                let i = Self::find(list, one.0);
+                list[i] = *one;
+            }
+        });
+    }
+}
+
+/// Something that walks: the last speed it had, to notice when the script lets it jump.
+#[derive(Clone, Copy, Default)]
+struct Stood {
+    life: u32,
+    speed: f32,
+}
+
+/// A free thing that is not upright, before the things are sorted.
+struct First {
+    place: u32,
+    angle: f32,
+    spin: f32,
+    turn: Vec2,
+}
+
+#[derive(Default)]
+pub(super) struct Turning {
+    /// True if anything in this frame needs this.
+    pub on: bool,
+    /// True if a script says that kinds ignore each other.
+    any_ignored: bool,
+    ignored: Vec<bool>,
+    bodies: Vec<Body>,
+    /// Those of the bodies, and then others that single things have.
+    pub forms: Vec<Form>,
+    /// For every form: how thick it is, if it is a ball. 0 if not.
+    balls: Vec<f32>,
+    /// For every form: true if it is slanted, so nothing upright fits it.
+    slanted: Vec<bool>,
+    /// The place of every form that a single thing has.
+    own: HashMap<(u16, [u32; 3]), u16>,
+    /// How each free thing is turned, in the order of `rows`.
+    first: Vec<First>,
+    pub slopes: Vec<(Thing, Vec2)>,
+    /// For all walls that move in this frame.
+    pub moving: Vec<Turn>,
+    /// For every thing, by its place.
+    pub turns: Vec<Turn>,
+    /// True for things that need this, by their place.
+    tilted: Vec<bool>,
+    stood: Vec<Vec<Stood>>,
+    /// Things that a script lets walk, and that stood on the ground. In which small step
+    /// something else held them, or None if they do not walk now.
+    pub walks: Vec<Option<u32>>,
+    pub any_walk: bool,
+    memory: Memory,
+    /// The number of each thing that stays the same while nothing comes or goes, by its place.
+    numbers: Vec<u32>,
+}
+
+pub(super) fn is_tilted(angle: f32) -> bool {
+    angle % 360.0 != 0.0 && angle.is_finite()
+}
+
+/// See [`super::Kept`].
+pub(super) struct Kept {
+    bodies: Vec<Body>,
+    stood: Vec<Vec<Stood>>,
+    memory: Memory,
+}
+
+impl Kept {
+    pub fn weight(&self) -> usize {
+        self.stood.iter().map(|s| s.len() * size_of::<Stood>()).sum::<usize>() + self.memory.lists.iter().map(|l| l.len() * size_of::<(u64, f32)>()).sum::<usize>()
+    }
+}
+
+impl Turning {
+    pub fn keep(&self) -> Kept {
+        Kept { bodies: self.bodies.clone(), stood: self.stood.clone(), memory: self.memory.clone() }
+    }
+
+    pub fn go_back(&mut self, kept: &Kept) {
+        // The kinds first, or what stood would be forgotten.
+        self.begin(&kept.bodies);
+        self.stood.clone_from(&kept.stood);
+        self.memory = kept.memory.clone();
+    }
+
+    /// Looks at what kinds there are. Only does something when they changed. True if all numbers of
+    /// forms are other ones now.
+    pub fn begin(&mut self, bodies: &[Body]) -> bool {
+        let changed = self.bodies != bodies;
+        // Things that grow leave many forms behind.
+        let full = self.forms.len() > MOST_FORMS;
+        if changed || full {
+            self.forms = bodies.iter().map(|b| Form::new(b.shape, &b.parts, 0.0).centered()).collect();
+            self.balls = self.forms.iter().map(Form::ball).collect();
+            self.slanted.clear();
+            self.slanted.resize(bodies.len(), false);
+            self.own.clear();
+        }
+        if changed {
+            self.bodies = bodies.to_vec();
+            let ignores = |a: &Body, b: &Body| a.ignores.contains(&b.kind) || b.ignores.contains(&a.kind);
+            self.ignored = bodies.iter().flat_map(|a| bodies.iter().map(move |b| ignores(a, b))).collect();
+            self.any_ignored = self.ignored.contains(&true);
+            self.stood.clear();
+        }
+        self.first.clear();
+        self.any_walk = false;
+        changed || full
+    }
+
+    fn own_form(&mut self, name: (u16, [u32; 3]), slanted: bool, make: impl FnOnce(&Self) -> Form) -> Option<u16> {
+        if let Some(known) = self.own.get(&name) {
+            return Some(*known);
+        }
+        let new = u16::try_from(self.forms.len()).ok().filter(|n| *n < u16::MAX)?;
+        let form = make(self);
+        self.balls.push(form.ball());
+        self.forms.push(form);
+        self.slanted.push(slanted);
+        self.own.insert(name, new);
+        Some(new)
+    }
+
+    /// The form of a thing that is not like the others of its body.
+    pub fn stretched(&mut self, body: usize, s: Stretch) -> u16 {
+        let name = (body as u16, [s.scale.x, s.scale.y, s.shear].map(f32::to_bits));
+        let make = |t: &Self| Form::stretched(t.bodies[body].shape, &t.bodies[body].parts, 0.0, s).centered();
+        self.own_form(name, s.shear != 0.0, make).unwrap_or(body as u16)
+    }
+
+    /// The form of an upright wall, which may be joined out of many.
+    pub fn joined(&mut self, wall: &Thing) -> u16 {
+        let form = &self.forms[wall.form as usize];
+        if wall.edge != 0.0 || (form.half(Vec2::X) - wall.half).abs().max_element() < 0.001 {
+            return wall.form;
+        }
+        // No thing is slanted that much, so this name is free.
+        let name = (wall.body, [wall.half.x.to_bits(), wall.half.y.to_bits(), f32::INFINITY.to_bits()]);
+        self.own_form(name, false, |_| Form::new(Shape::Box(wall.half), &[], 0.0)).unwrap_or(wall.form)
+    }
+
+    /// True if this never fits the short way for upright things.
+    fn is_bent(&self, thing: &Thing) -> bool {
+        !self.bodies[thing.body as usize].parts.is_empty() || self.slanted[thing.form as usize]
+    }
+
+    pub fn form(&self, body: usize) -> &Form {
+        &self.forms[body]
+    }
+
+    /// Keeps for later that this free thing is not simply upright.
+    pub fn free(&mut self, body: usize, angle: f32, spin: f32, place: usize) {
+        let angle = if self.bodies[body].turns.is_some() { angle } else { 0.0 };
+        self.first.push(First { place: place as u32, angle, spin, turn: Vec2::X });
+    }
+
+    /// Makes free things that are not upright out of upright ones.
+    pub fn turn_all(&mut self, things: &mut [Thing], dt: f32) {
+        const MANY: usize = 1000;
+        let forms = &self.forms;
+        let mut parts = Vec::new();
+        let (mut rest, mut begin) = (things, 0);
+        for first in self.first.chunks_mut(MANY) {
+            let end = first.last().unwrap().place as usize + 1;
+            let (mine, others) = std::mem::take(&mut rest).split_at_mut(end - begin);
+            parts.push((first, mine, begin));
+            (rest, begin) = (others, end);
+        }
+        each(&mut parts, |_, (first, things, begin)| {
+            for one in first.iter_mut() {
+                let t = &mut things[one.place as usize - *begin];
+                one.turn = turn_of(one.angle);
+                let form = &forms[t.form as usize];
+                t.at += one.turn.rotate(form.middle);
+                t.before = t.at;
+                t.half = form.half(one.turn) + form.reach * (one.spin.to_radians().abs() * dt).min(1.0);
+            }
+        });
+    }
+
+    /// Makes a wall that is turned or has a free shape.
+    pub fn wall(&self, angle: f32, wall: Thing) -> (Thing, Vec2) {
+        let turn = turn_of(angle);
+        let form = &self.forms[wall.form as usize];
+        let at = wall.at + turn.rotate(form.middle);
+        (Thing { at, before: at, half: form.half(turn), edge: 0.0, ..wall }, turn)
+    }
+
+    /// The same for one that moves or turns in this frame. It begins where it `was`.
+    pub fn moving_wall(&mut self, was: (Vec2, f32), now: (Vec2, f32), dt: f32, wall: Thing) -> Thing {
+        let form = &self.forms[wall.form as usize];
+        let (from, to) = (turn_of(was.1), turn_of(now.1));
+        let (start, end) = (was.0 + from.rotate(form.middle), now.0 + to.rotate(form.middle));
+        let spin = from.angle_to(to) / dt;
+        self.moving.push(Turn { now: from, old: from, spin, ..Turn::NONE });
+        let half = if spin == 0.0 { form.half(from) } else { Vec2::splat(form.reach) };
+        Thing { at: start, before: start, speed: (end - start) / dt, half, ..wall }
+    }
+
+    /// Everything that must be known about the things once they have their places.
+    /// `first_slope` is the place of the first wall that is not upright.
+    pub fn place(&mut self, berries: &Berries, things: &[Thing], rows: &[(u32, u32)], first_slope: usize) {
+        self.on |= !self.slopes.is_empty() || self.moving.iter().zip(&things[things.len() - self.moving.len()..]).any(|(t, thing)| {
+            t.now != Vec2::X || t.spin != 0.0 || self.is_bent(thing)
+        });
+        if !self.on {
+            return;
+        }
+        self.turns.clear();
+        self.turns.resize(things.len(), Turn::NONE);
+        self.tilted.clear();
+        self.tilted.resize(things.len(), false);
+        self.walks.clear();
+        self.walks.resize(rows.len(), None);
+        self.numbers.clear();
+        self.numbers.extend(0..things.len() as u32);
+        let mut first = self.first.iter();
+        for (n, (row, place)) in rows.iter().enumerate() {
+            self.numbers[*place as usize] = n as u32;
+            let (row, place) = (*row as usize, *place as usize);
+            let i = things[place].body as usize;
+            let body = &self.bodies[i];
+            if !body.is_rough() && !self.slanted[things[place].form as usize] {
+                continue;
+            }
+            self.tilted[place] = true;
+            let now = first.next().expect("one for each").turn;
+            let turn = &mut self.turns[place];
+            (turn.now, turn.old) = (now, now);
+            if let Some(spin) = body.turns {
+                let spin = berries.table(body.kind).column(spin)[row].to_radians();
+                turn.spin = if spin.is_finite() { spin } else { 0.0 };
+                turn.light = things[place].light * self.forms[things[place].form as usize].light;
+            }
+        }
+        for (i, (_, turn)) in self.slopes.iter().enumerate() {
+            self.turns[first_slope + i] = Turn { now: *turn, old: *turn, ..Turn::NONE };
+            self.tilted[first_slope + i] = true;
+        }
+        let moving = things.len() - self.moving.len();
+        for (i, turn) in self.moving.iter().enumerate() {
+            self.turns[moving + i] = *turn;
+            self.tilted[moving + i] = self.is_bent(&things[moving + i]) || turn.now != Vec2::X || turn.spin != 0.0;
+        }
+        self.find_walkers(berries, things, rows);
+    }
+
+    fn any_slopes(&self) -> bool {
+        !self.slopes.is_empty() || self.moving.iter().any(|t| t.now != Vec2::X || t.spin != 0.0)
+    }
+
+    /// Things that a script lets walk follow the ground up and down, and do not slide on slopes.
+    /// If the script changed how fast they go up, they jump.
+    fn find_walkers(&mut self, berries: &Berries, things: &[Thing], rows: &[(u32, u32)]) {
+        self.stood.resize_with(self.bodies.len(), Vec::new);
+        if !self.any_slopes() || !self.bodies.iter().any(|b| b.walks) {
+            return;
+        }
+        for (row, place) in rows {
+            let thing = &things[*place as usize];
+            let i = thing.body as usize;
+            let (body, row) = (&self.bodies[i], *row as usize);
+            let Moves::Free { ground, .. } = body.moves else { continue };
+            if !body.walks || body.turns.is_some() || thing.falls >= 0.0 {
+                continue;
+            }
+            let table = berries.table(body.kind);
+            let (slot, life) = table.name_of(row);
+            let known = self.stood[i].get(slot).is_some_and(|s| s.life == life && s.speed == thing.speed.y);
+            if known && table.column(ground)[row] == 1.0 {
+                self.walks[*place as usize] = Some(u32::MAX);
+                self.any_walk = true;
+            }
+        }
+    }
+
+    /// Takes care of two things that are near each other, if they need more than the short way.
+    pub fn takes(&self, things: &[Thing], a: usize, b: usize, dt: f32, ties: &Ties, found: &mut Touching) -> bool {
+        let (one, two) = (&things[a], &things[b]);
+        let (i, j) = (one.body as usize, two.body as usize);
+        if self.any_ignored && self.ignored[i * self.bodies.len() + j] {
+            return true;
+        }
+        if !self.on {
+            return false;
+        }
+        if ties.keep_apart(things, a, b) {
+            return true;
+        }
+        if !self.tilted[a] && !self.tilted[b] {
+            return false;
+        }
+        let (form_a, form_b) = (&self.forms[one.form as usize], &self.forms[two.form as usize]);
+        let (x, y) = (&self.bodies[i], &self.bodies[j]);
+        let way = (one.speed - two.speed) * dt;
+        let spin = |place: usize, form: &Form| form.reach * (self.turns[place].spin.abs() * dt).min(2.0);
+        let more = 2.0 + (one.falls - two.falls).abs() * dt * dt + spin(a, form_a) + spin(b, form_b);
+        let (pose_a, pose_b) = (Pose { at: one.at, turn: self.turns[a].now }, Pose { at: two.at, turn: self.turns[b].now });
+        // Whoever comes first can change, but then the way they slid is the same.
+        let (low, high) = (self.numbers[a].min(self.numbers[b]) as u64, self.numbers[a].max(self.numbers[b]) as u64);
+        let reach = [self.balls[one.form as usize], self.balls[two.form as usize]];
+        if reach[0] > 0.0 && reach[1] > 0.0 && b < self.walks.len() && !self.any_walk {
+            let from = one.at - two.at;
+            let nearest = from + way * (-from.dot(way) / way.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            if nearest.length_squared() <= (reach[0] + reach[1] + 2.0 + (one.falls - two.falls).abs() * dt * dt).powi(2) {
+                let name = high << 36 | low << 8;
+                let slid = self.memory.get(name).unwrap_or(0.0);
+                found.round.push(Round::new(a, b, reach, x.friction.min(y.friction), x.bounce.max(y.bounce), name, slid));
+            }
+            return true;
+        }
+        for (n, hull_a) in form_a.hulls.iter().enumerate() {
+            for (m, hull_b) in form_b.hulls.iter().enumerate() {
+                // Can these two parts meet in this frame?
+                let from = pose_a.put(hull_a.middle) - pose_b.put(hull_b.middle);
+                let nearest = from + way * (-from.dot(way) / way.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                if nearest.length_squared() > (hull_a.round + hull_b.round + more).powi(2) {
+                    continue;
+                }
+                let part = if self.numbers[a] as u64 == low { n * 32 + m } else { m * 32 + n } as u64 & 255;
+                let name = high << 36 | low << 8 | part;
+                found.rough.push(Rough {
+                    slid: self.memory.get(name),
+                    new: false,
+                    name,
+                    a: a as u32,
+                    b: b as u32,
+                    forms: [one.form, two.form],
+                    hulls: [n as u16, m as u16],
+                    wall: b >= self.walks.len(),
+                    friction: x.friction.min(y.friction),
+                    bounce: x.bounce.max(y.bounce),
+                    one_way: y.moves == Moves::Platform,
+                    ready: false,
+                    over: false,
+                    gap: 0.0,
+                    seen: (Vec2::INFINITY, 0.0, 0.0),
+                    normal: Vec2::Y,
+                    turned: 0.0,
+                    count: 0,
+                    spots: [Spot { a: Vec2::ZERO, b: Vec2::ZERO, gap: 0.0 }; 2],
+                    push: 0.0,
+                    came: 0.0,
+                    middle: Spot { a: Vec2::ZERO, b: Vec2::ZERO, gap: 0.0 },
+                });
+            }
+        }
+        true
+    }
+
+    /// False if all things are upright and nobody ignores another.
+    pub fn is_needed(&self) -> bool {
+        self.on || self.any_ignored
+    }
+
+    /// The same, before everything has its place.
+    pub fn needs_more(&self) -> bool {
+        self.is_needed() || !self.slopes.is_empty() || self.moving.iter().any(|t| t.now != Vec2::X || t.spin != 0.0)
     }
 
     /// Keeps in mind how far things slid, for the next frame.
-    pub fn remember(&mut self, quick: &[Quick]) {
+    pub fn remember(&mut self, quick: &[Quick], strips: &mut Strips) {
         let turns = &self.turns;
-        let one = |c: &Rough| {
-            let (a, b) = (&quick[c.a as usize], &quick[c.b as usize]);
-            let arms = turns[c.a as usize].now.rotate(c.middle.a) - turns[c.b as usize].now.rotate(c.middle.b);
-            Some((c.name, c.slid.filter(|_| c.push > 0.0)? + (a.at - b.at + arms).dot(c.normal.perp())))
-        };
-        let all = self.rough.iter().filter_map(one);
-        self.memory.fill(self.rough.len(), all);
-    }
-
-    /// How far things turned becomes how fast they spin. Then bouncy ones jump back.
-    pub fn new_speeds(&mut self, quick: &mut [Quick], h: f32) {
-        for place in &self.spinning {
-            let t = &mut self.turns[*place as usize];
-            t.spin = ((t.far - t.old_far) / h).clamp(-0.5 / h, 0.5 / h);
-        }
-        for place in &self.walking {
-            // The ground lifts it, and does not throw it up.
-            if self.walks[*place as usize].is_some() {
-                let speed = &mut quick[*place as usize].speed;
-                speed.y = speed.y.min(0.0);
+        let used = strips.used;
+        let one = |all: &mut Touching| {
+            let Touching { rough, round, slides, .. } = all;
+            slides.resize_with(used, Vec::new);
+            slides.iter_mut().for_each(Vec::clear);
+            let rough = rough.iter().filter_map(|c| {
+                let (a, b) = (&quick[c.a as usize], &quick[c.b as usize]);
+                let arms = turns[c.a as usize].now.rotate(c.middle.a) - turns[c.b as usize].now.rotate(c.middle.b);
+                Some((c.name, c.slid.filter(|_| c.push > 0.0)? + (a.at - b.at + arms).dot(c.normal.perp())))
+            });
+            let round = round.iter().filter_map(|c| {
+                let (a, b) = (c.a as usize, c.b as usize);
+                c.remember(quick[a].at - quick[b].at, [turns[a].far, turns[b].far])
+            });
+            for slide in round.chain(rough) {
+                slides[list_of(slide.0, used)].push(slide);
             }
-        }
-        for c in self.rough.iter().filter(|c| c.push > 0.0) {
-            let (a, b) = two(quick, c.a, c.b);
-            let bounces = c.bounce > 0.0 && c.came < -(20.0 + 2.0 * a.falls.abs().max(b.falls.abs()) * h);
-            let [ta, tb] = self.turns.get_disjoint_mut([c.a as usize, c.b as usize]).expect("different things");
-            let turn_a = ta.now.rotate(c.middle.a).perp_dot(c.normal);
-            let turn_b = tb.now.rotate(c.middle.b).perp_dot(c.normal);
-            let speed = (a.speed - b.speed).dot(c.normal) + ta.spin * turn_a - tb.spin * turn_b;
-            let heavy = a.light + b.light + ta.light * turn_a * turn_a + tb.light * turn_b * turn_b;
-            // Being put outside must not make it fly away, or a pile would never lie still.
-            let push = if bounces { (-c.came * c.bounce - speed).max(0.0) } else { c.came.max(0.0).min(speed) - speed } / heavy;
-            a.speed += c.normal * (push * a.light);
-            b.speed -= c.normal * (push * b.light);
-            ta.spin += ta.light * turn_a * push;
-            tb.spin -= tb.light * turn_b * push;
-        }
+        };
+        each(&mut strips.strips[..used], |_, s| one(&mut s.touching));
+        each(&mut strips.edges[..used], |_, e| [&mut e.near, &mut e.far].into_iter().for_each(one));
+        let inside = strips.strips[..used].iter().map(|s| &s.touching.slides);
+        let over = strips.edges[..used].iter().flat_map(|e| [&e.near.slides, &e.far.slides]);
+        self.memory.fill(used, &inside.chain(over).collect::<Vec<_>>());
     }
 
     /// Writes down what the short way does not know about.
@@ -875,6 +916,44 @@ mod tests {
         assert!((v - wanted).abs() < wanted * 0.06, "{v}, not {wanted}");
         let round = -t.get(ball, SPIN, 0).to_radians() * 10.0;
         assert!((round - v).abs() < v * 0.05, "it goes {v} but rolls {round}");
+    }
+
+    #[test]
+    fn a_ball_that_spins_takes_another_one_along() {
+        let mut t = Test::new();
+        let balls = turning(&mut t, Shape::Round(10.0));
+        t.bodies[balls].moves = Moves::Free { speed: [OWN, OWN + 1], ground: OWN + 2, weight: 1.0, falls: 0.0 };
+        // They fly into each other, and only the left one spins. Like two wheels, the other one then
+        // turns the other way, and what goes up here goes down there.
+        t.add(balls, -30.0, 0.0);
+        t.add(balls, 30.0, 0.0);
+        t.set(balls, OWN, 0, 100.0);
+        t.set(balls, OWN, 1, -100.0);
+        t.set(balls, SPIN, 0, 720.0);
+        t.run(0.5);
+        let get = |column, row| t.get(balls, column, row);
+        assert!(get(SPIN, 1) < -10.0 && get(SPIN, 0) < 720.0, "spins {} and {}", get(SPIN, 0), get(SPIN, 1));
+        let (up, down) = (get(OWN + 1, 1), get(OWN + 1, 0));
+        assert!(up > 1.0 && (up + down).abs() < 0.1, "{up} and {down}");
+        assert!(get(X, 1) - get(X, 0) > 19.0);
+    }
+
+    #[test]
+    fn fast_balls_do_not_fly_through_each_other() {
+        let mut t = Test::new();
+        let balls = turning(&mut t, Shape::Round(4.0));
+        t.bodies[balls].moves = Moves::Free { speed: [OWN, OWN + 1], ground: OWN + 2, weight: 1.0, falls: 0.0 };
+        for i in 0..20 {
+            let y = i as f32 * 500.0;
+            t.add(balls, -300.0 - i as f32 * 3.0, y);
+            t.add(balls, 0.0, y);
+            t.set(balls, OWN, i * 2, 6000.0);
+        }
+        t.run(0.3);
+        for i in 0..20 {
+            assert!(t.get(balls, X, i * 2) < t.get(balls, X, i * 2 + 1), "ball {i} is through");
+            assert!(t.get(balls, OWN, i * 2 + 1) > 1000.0);
+        }
     }
 
     #[test]
