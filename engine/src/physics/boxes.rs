@@ -363,24 +363,12 @@ impl Group {
         (arms, [deep(0), deep(1)])
     }
 
-    /// Whatever the game itself moved into something is put outside, without making it faster.
+    /// Finds out where they touch before anything moves. Those that lie in each other are not put
+    /// outside at once like at walls: in a pile all would push each other around for ever.
     #[inline(always)]
-    fn put_outside(&mut self, all: &mut (impl Things + ?Sized)) {
-        let (mut a, mut b) = (Them::load(&self.a, all), Them::load(&self.b, all));
-        if !self.look(&a, &b, false) {
-            return;
-        }
-        let [d0, d1] = self.deep(&a, &b).1;
-        let deep = d0.max(d1);
-        let yes = deep.cmpgt(Vec4::splat(0.05));
-        if !yes.any() {
-            return;
-        }
-        let part = Vec4::select(yes, deep * 0.5 / (a.light + b.light), Vec4::ZERO);
-        a.at = a.at + self.normal * (part * a.light);
-        b.at = b.at - self.normal * (part * b.light);
-        a.keep_places(&self.a, all);
-        b.keep_places(&self.b, all);
+    fn first_look(&mut self, all: &mut (impl Things + ?Sized)) {
+        let (a, b) = (Them::load(&self.a, all), Them::load(&self.b, all));
+        self.look(&a, &b, false);
     }
 
     /// Pushes them apart if they overlap, and holds them where they rub on each other.
@@ -519,7 +507,7 @@ impl Group {
 /// What is done with every group in a small step.
 #[derive(Clone, Copy)]
 pub(super) enum Work {
-    PutOutside,
+    Look,
     Push,
     JumpBack,
 }
@@ -528,7 +516,7 @@ pub(super) enum Work {
 fn work(groups: &mut [Group], all: &mut (impl Things + ?Sized), what: Work, h: f32) {
     for group in groups {
         match what {
-            Work::PutOutside => group.put_outside(all),
+            Work::Look => group.first_look(all),
             Work::Push => group.push(all, h),
             Work::JumpBack => group.jump_back(all, h),
         }
@@ -674,7 +662,7 @@ mod tests {
             who.dedup();
             assert_eq!(who.len(), many);
         }
-        work(&mut boxes.groups, &mut all, Work::PutOutside);
+        work(&mut boxes.groups, &mut all, Work::Look);
         for _ in 0..8 {
             all.0.iter_mut().for_each(|q| q.move_on(1.0 / 240.0));
             all.1.iter_mut().for_each(|t| t.move_on(1.0 / 240.0));

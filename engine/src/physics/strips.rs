@@ -23,8 +23,8 @@ pub(super) struct Strip {
     things: Vec<Thing>,
     areas: Vec<Area>,
     /// Around all of its things.
-    around: Area,
-    cells: Cells,
+    pub around: Area,
+    pub cells: Cells,
     pub many: usize,
     pub touching: Touching,
 }
@@ -111,14 +111,18 @@ impl Physics {
         self.things.extend_from_slice(&self.joined);
         let moving = self.things.len();
         self.things.extend_from_slice(&self.moving);
+        self.resting.wake(&mut self.things, &self.rows, moving, &self.strips.strips[..used], &begins, common, dt);
         self.turning.place(berries, &self.things, &self.rows, moving - self.turning.slopes.len());
         if !self.ties.knots.is_empty() {
             self.ties.find_hinges(berries, bodies, &self.starts, &self.rows);
         }
 
-        let (things, walls, turning, ties) = (&self.things, &self.wall_cells, &self.turning, &self.ties);
+        let (things, walls, turning, ties, resting) = (&self.things, &self.wall_cells, &self.turning, &self.ties, &self.resting);
         let special = turning.is_needed();
         let add = |found: &mut Touching, a: usize, b: usize| {
+            if resting.is_asleep(a) && resting.is_asleep(b) {
+                return;
+            }
             let (one, two) = (&things[a], &things[b]);
             if special && can_meet(one, two, dt) && turning.takes(things, a, b, dt, ties, found) {
                 return;
@@ -131,7 +135,7 @@ impl Physics {
             s.cells.pairs(&s.areas, |i, j| add(found, first + i as usize, first + j as usize));
             found.walls_from = found.rough.len();
             // Walls come last, so nothing ever ends up inside one.
-            for i in first..first + s.many {
+            for i in (first..first + s.many).filter(|i| !resting.is_asleep(*i)) {
                 walls.near(&area_of(&things[i], dt), |j| add(found, i, free + j as usize));
                 (moving..things.len()).for_each(|j| add(found, i, j));
             }

@@ -309,7 +309,7 @@ impl Physics {
             let (mut parts, _) = lists.cut(strips, free);
             edges(&mut parts, between, |parts, all| {
                 over(parts, all, |c, a, b| c.put_outside(a, b), |c, a, b| c.put_outside(a, b, forms, h), |c, a, b| c.put_outside(a, b));
-                do_all(&mut all.boxes.groups, parts, Work::PutOutside, h);
+                do_all(&mut all.boxes.groups, parts, Work::Look, h);
             });
         }
         for step in 0..steps {
@@ -319,7 +319,7 @@ impl Physics {
                     if step == 0 {
                         part.upright(walls, |c, a, b, _, _| c.put_outside(a, b));
                         part.round(|c, a, b| c.put_outside(a, b));
-                        part.boxes(Work::PutOutside, h);
+                        part.boxes(Work::Look, h);
                         [false, true].into_iter().for_each(|w| part.rough(w, walls, |c, a, b| c.put_outside(a, b, forms, h)));
                     } else {
                         finish(part, walls);

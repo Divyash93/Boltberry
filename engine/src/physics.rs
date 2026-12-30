@@ -14,6 +14,7 @@
 
 mod boxes;
 mod play;
+mod rest;
 mod round;
 mod strips;
 mod ties;
@@ -24,6 +25,8 @@ use crate::cores::each;
 use glam::{Vec2, Vec4, Vec4Swizzles};
 pub use ties::Tie;
 pub(crate) use ties::{Knot, Ties, YOUNG};
+use rest::{PART, Resting};
+use std::sync::Arc;
 use strips::Strips;
 use turning::{Turn, Turning, is_tilted};
 
@@ -491,8 +494,10 @@ pub(crate) struct Physics {
     ground: Vec<bool>,
     areas: Vec<Area>,
     /// The walls as the game placed them, and joined to longer ones.
-    walls: Vec<Thing>,
+    walls: Arc<Vec<(Thing, Vec2)>>,
     joined: Vec<Thing>,
+    /// True if `joined` does not belong to these walls any more.
+    join_again: bool,
     wall_cells: Cells,
     wall_square: f32,
     /// Where each wall was in the last frame, for walls that the game moves.
@@ -505,6 +510,7 @@ pub(crate) struct Physics {
     starts: Vec<u32>,
     turning: Turning,
     strips: Strips,
+    resting: Resting,
     pub ties: Ties,
 }
 
@@ -514,6 +520,9 @@ pub(crate) struct Kept {
     places: Vec<Vec<(u32, Vec2, f32)>>,
     knots: Vec<Knot>,
     turning: turning::Kept,
+    resting: rest::Kept,
+    /// Shared by all moments between which no wall changed.
+    walls: Arc<Vec<(Thing, Vec2)>>,
 }
 
 impl Kept {
@@ -522,6 +531,7 @@ impl Kept {
         self.places.iter().map(|p| p.len() * size_of::<(u32, Vec2, f32)>()).sum::<usize>()
             + self.knots.len() * size_of::<Knot>()
             + self.turning.weight()
+            + self.resting.weight()
     }
 }
 
@@ -660,13 +670,16 @@ fn two(things: &mut [Quick], a: u32, b: u32) -> (&mut Quick, &mut Quick) {
 
 impl Physics {
     pub fn keep(&self) -> Kept {
-        Kept { places: self.places.clone(), knots: self.ties.knots.clone(), turning: self.turning.keep() }
+        Kept { places: self.places.clone(), knots: self.ties.knots.clone(), turning: self.turning.keep(), resting: self.resting.keep(), walls: self.walls.clone() }
     }
 
     pub fn go_back(&mut self, kept: &Kept) {
         self.places.clone_from(&kept.places);
         self.ties.knots.clone_from(&kept.knots);
         self.turning.go_back(&kept.turning);
+        self.resting.go_back(&kept.resting);
+        self.walls.clone_from(&kept.walls);
+        self.join_again = true;
         // The walls are looked at again.
         self.still.clear();
     }
@@ -704,7 +717,7 @@ impl Physics {
     /// `carried` are the rows that hang on another berry, sorted. They do not fall and push nobody.
     fn gather(&mut self, berries: &Berries, bodies: &[Body], carried: &[(KindId, usize)], pull: f32, dt: f32) {
         (self.things.clear(), self.rows.clear(), self.starts.clear());
-        let fresh = self.turning.begin(bodies);
+        let (fresh, new) = self.turning.begin(bodies);
         if fresh {
             // The numbers of all shapes are new.
             self.still.clear();
@@ -749,12 +762,13 @@ impl Physics {
         }
         self.starts.push(self.rows.len() as u32);
         self.turning.turn_all(&mut self.things, dt);
+        self.resting.compare(berries, bodies, &self.rows, &self.starts, &self.things, &self.turning, &self.ties, new, pull);
         if self.walls_stand_still(berries, bodies) {
             return;
         }
         (self.moving.clear(), self.turning.moving.clear());
-        let old = std::mem::take(&mut self.walls);
-        let old_slopes = std::mem::take(&mut self.turning.slopes);
+        // First those that stand upright, then all others.
+        let (mut walls, mut slopes) = (Vec::new(), Vec::new());
         for (i, body) in bodies.iter().enumerate() {
             if matches!(body.moves, Moves::Free { .. }) {
                 continue;
@@ -804,14 +818,23 @@ impl Physics {
                     }
                 } else if slope {
                     let slope = self.turning.wall(angle, wall);
-                    self.turning.slopes.push(slope);
+                    slopes.push(slope);
                 } else {
-                    self.walls.push(wall);
+                    walls.push((wall, Vec2::X));
                 }
             }
         }
-        if fresh || self.walls != old || self.turning.slopes != old_slopes {
-            self.joined.clone_from(&self.walls);
+        let upright = walls.len();
+        walls.extend_from_slice(&slopes);
+        let other = *self.walls != walls || self.turning.slopes.len() != slopes.len();
+        self.turning.slopes = slopes;
+        if other {
+            self.resting.walls_changed(self.walls.iter(), walls.iter());
+            self.walls = Arc::new(walls);
+        }
+        if fresh || other || std::mem::take(&mut self.join_again) {
+            self.joined.clear();
+            self.joined.extend(self.walls[..upright].iter().map(|w| w.0));
             join(&mut self.joined);
             for wall in &mut self.joined {
                 wall.form = self.turning.joined(wall);
@@ -843,7 +866,7 @@ impl Physics {
         let carried = berries.carry(speed, dt);
         self.gather(berries, bodies, &carried, pull, dt);
         let free = self.rows.len();
-        if free == 0 || dt <= 0.0 {
+        if free == 0 || dt <= 0.0 || (self.resting.all_asleep() && self.moving.is_empty()) {
             return;
         }
         let square = self.usual_square();
@@ -851,11 +874,12 @@ impl Physics {
         self.find_in_strips(berries, bodies, square, dt);
         self.play(berries, bodies, dt);
 
-        const PART: usize = 1500;
         let (things, quick, stood, turning) = (&self.things, &self.quick, &self.ground, &self.turning);
+        let (mut known, mut events, mut sleepers) = (std::mem::take(&mut self.resting.known), Vec::new(), 0);
+        let resting = &self.resting;
         let mut rows = self.rows.as_slice();
         for (n, body) in bodies.iter().enumerate() {
-            let Moves::Free { speed: [vx, vy], ground, .. } = body.moves else { continue };
+            let Moves::Free { speed: [vx, vy], ground, falls, .. } = body.moves else { continue };
             let table = berries.table_mut(body.kind);
             if table.is_empty() {
                 continue;
@@ -863,6 +887,10 @@ impl Physics {
             let many = rows.partition_point(|r| things[r.1 as usize].body <= n as u16);
             let (mine, rest) = rows.split_at(many);
             rows = rest;
+            if mine.iter().all(|r| resting.is_asleep(r.1 as usize)) {
+                sleepers += mine.len();
+                continue;
+            }
             // Everything that is written, cut into parts of rows that follow each other.
             let mut columns = Vec::from(table.columns_mut([X, Y, vx, vy, ground]));
             if let Some(spin) = body.turns {
@@ -870,6 +898,9 @@ impl Physics {
             }
             let mut begin = 0;
             let mut parts = Vec::new();
+            let mut known = known[n].as_mut_slice();
+            // What a script lets walk is always awake.
+            let pull = if body.walks { 0.0 } else { -pull * falls };
             for rows in mine.chunks(PART) {
                 let end = rows[rows.len() - 1].0 as usize + 1;
                 let cut = columns.iter_mut().map(|c| {
@@ -877,30 +908,48 @@ impl Physics {
                     *c = rest;
                     mine
                 });
-                parts.push((begin, rows, cut.collect::<Vec<_>>()));
+                let cut = cut.collect::<Vec<_>>();
+                let (rests, others) = std::mem::take(&mut known).split_at_mut(end - begin);
+                known = others;
+                parts.push((begin, rows, cut, rests, Vec::new(), 0));
                 begin = end;
             }
-            each(&mut parts, |_, (begin, rows, columns)| {
+            each(&mut parts, |_, (begin, rows, columns, rests, events, many)| {
                 let (straight, turned) = columns.split_at_mut(5);
                 let [x, y, vx, vy, stands] = straight else { return };
                 for (row, place) in *rows {
                     let (row, place) = (*row as usize - *begin, *place as usize);
+                    if resting.is_asleep(place) {
+                        *many += 1;
+                        continue;
+                    }
                     let t = &quick[place];
-                    let at = turning.origin(&things[place], place, t.at);
-                    (x[row], y[row], vx[row], vy[row]) = (at.x, at.y, t.speed.x, t.speed.y);
-                    stands[row] = stood[place] as u8 as f32;
-                    if let [angle, spin] = turned {
+                    let mut at = turning.origin(&things[place], place, t.at);
+                    let (mut speed, mut way, mut spins) = (t.speed, 0.0, 0.0);
+                    if let [angle, _] = turned {
                         let turn = &turning.turns[place];
                         angle[row] += turn.far.to_degrees();
-                        spin[row] = turn.spin.to_degrees();
+                        (way, spins) = (angle[row], turn.spin.to_degrees());
+                    }
+                    events.extend(rests[row].after([&mut at, &mut speed], way, &mut spins, (things[place].half, turning.form(things[place].form as usize).reach), pull, dt));
+                    *many += rests[row].sleeps() as usize;
+                    (x[row], y[row], vx[row], vy[row]) = (at.x, at.y, speed.x, speed.y);
+                    stands[row] = stood[place] as u8 as f32;
+                    if let [_, spin] = turned {
+                        spin[row] = spins;
                     }
                 }
             });
+            for part in parts {
+                events.extend(part.4);
+                sleepers += part.5;
+            }
         }
         if self.turning.on {
             self.turning.remember(&self.quick, &mut self.strips);
             self.turning.keep_walkers(berries, &self.things, &self.quick, &self.rows, &self.ground);
         }
+        (self.resting.known, self.resting.events, self.resting.many) = (known, events, sleepers);
     }
 }
 

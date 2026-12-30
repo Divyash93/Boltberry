@@ -189,10 +189,9 @@ impl Rough {
         let (a, b) = (one.quick, two.quick);
         if c.gap < -0.05 && c.normal.y > 0.5 && b.light == 0.0 && one.walks.is_some() {
             a.at.y -= c.gap / c.normal.y;
-        } else if c.gap < -0.05 {
-            let part = c.normal * -c.gap / (a.light + b.light) * if b.light == 0.0 { 1.0 } else { 0.5 };
-            a.at += part * a.light;
-            b.at -= part * b.light;
+        } else if c.gap < -0.05 && b.light == 0.0 {
+            // Only out of walls. If all in a pile did it to each other, it would never lie still.
+            a.at -= c.normal * c.gap;
         }
         // Fast ones may slide on to the next wall. Then it is better to look again.
         let along = (a.speed - b.speed).dot(c.normal.perp()).abs() * h;
@@ -464,9 +463,9 @@ impl Turning {
         self.memory = kept.memory.clone();
     }
 
-    /// Looks at what kinds there are. Only does something when they changed. True if all numbers of
-    /// forms are other ones now.
-    pub fn begin(&mut self, bodies: &[Body]) -> bool {
+    /// Looks at what kinds there are. Only does something when they changed. The first answer is true
+    /// if all numbers of forms are other ones now, the second one if the kinds changed.
+    pub fn begin(&mut self, bodies: &[Body]) -> (bool, bool) {
         let changed = self.bodies != bodies;
         // Things that grow leave many forms behind.
         let full = self.forms.len() > MOST_FORMS;
@@ -486,7 +485,7 @@ impl Turning {
         }
         self.first.clear();
         self.any_walk = false;
-        changed || full
+        (changed || full, changed)
     }
 
     fn own_form(&mut self, name: (u16, [u32; 3]), slanted: bool, make: impl FnOnce(&Self) -> Form) -> Option<u16> {

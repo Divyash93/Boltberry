@@ -176,6 +176,8 @@ pub struct Table {
     pub(crate) changes: u64,
     /// How often an angle could have changed, and if any was not 0 when that was looked at last.
     pub(crate) turned: u64,
+    /// Another number whenever a row belongs to another berry than before.
+    pub(crate) order: u64,
     pub(crate) tilted: (u64, bool),
     /// The shape for touching, if it can turn or has free corners.
     form: Option<Box<FormInfo>>,
@@ -212,6 +214,7 @@ impl Table {
             tried: Vec::new(),
             changes: 0,
             turned: 1,
+            order: 1,
             tilted: (0, false),
             form: None,
         }
@@ -319,6 +322,7 @@ impl Table {
         });
         self.slots[slot as usize].row = row as u32;
         self.slot_of_row.push(slot);
+        self.order += 1;
         self.looks_changed = true;
         self.changes += 1;
         self.turned += 1;
@@ -369,6 +373,7 @@ impl Table {
                 column.swap_remove(row);
             }
             self.slot_of_row.swap_remove(row);
+            self.order += 1;
             if let Some(&moved) = self.slot_of_row.get(row) {
                 self.slots[moved as usize].row = row as u32;
             }

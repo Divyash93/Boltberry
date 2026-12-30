@@ -107,27 +107,30 @@ A game at 60 FPS has 16.7 ms for each frame. Measure it yourself, about 5 second
 
     cargo run --release -p boltberry --example touch_speed
 
-Physics, same laptop, on all CPU cores. This is the usual (middle) time for one frame. The first three
-columns stand in towers of ten. "Wild pile" is balls thrown on one big pile, which is the most work:
+Physics, same laptop, on all CPU cores. This is the usual (middle) time for one frame, middle of three
+rounds. Things that lie still fall asleep and cost nearly nothing: those in the first column stand in
+towers of ten. "Wild pile" is thrown on one big pile just now, which is the most work:
 
-| Things that move | Balls | Boxes | Capsules | Balls in a wild pile |
+| Things that move | Boxes that stand still | Boxes that fall | Balls in a wild pile | Boxes in a wild pile |
 |---:|---:|---:|---:|---:|
-| 1,000 | 0.3 ms | 0.3 ms | 0.3 ms | 1.0 ms |
-| 10,000 | 2.0 ms | 1.9 ms | 1.9 ms | 4.0 ms |
-| 30,000 | 8.1 ms | 7.6 ms | 5.8 ms | 14.8 ms |
+| 1,000 | 0.03 ms | 0.3 ms | 0.5 ms | 0.7 ms |
+| 10,000 | 0.3 ms | 1.8 ms | 3.3 ms | 3.4 ms |
+| 30,000 | 1.1 ms | 7.8 ms | 12.3 ms | 14.3 ms |
 
-With one core, measured at the same time, 10,000 took 3.5, 3.3, 3.3 and 8.7 ms. All cores are used from
-1,500 moving things on. So 10,000 fit well into a game at 60 FPS, and 30,000 in a pile only just. When other programs are busy it can
-take twice as long.
+So 10,000 fit well into a game at 60 FPS, and 30,000 in a pile only just. When other programs are busy it can
+take twice as long. All cores are used from 1,500 moving things on.
 
 Things with `turns`, slopes, ropes and kinds that ignore each other are more work. So with them, all
-cores are used from 400 moving things on. With `turns`, one frame takes (middle of three rounds):
+cores are used from 400 moving things on. With `turns`, one frame takes:
 
-| Things that roll and tip over | Balls | Boxes | Balls in a wild pile | Boxes in a wild pile |
-|---:|---:|---:|---:|---:|
-| 1,000 | 0.5 ms | 0.6 ms | 0.8 ms | 1.1 ms |
-| 10,000 | 3.8 ms | 4.1 ms | 7.9 ms | 11.0 ms |
-| 30,000 | 12.1 ms | 12.2 ms | 20.4 ms | 30.6 ms |
+| Things that roll and tip over | Boxes that stand still | Balls in a wild pile | Boxes in a wild pile |
+|---:|---:|---:|---:|
+| 1,000 | 0.06 ms | 0.8 ms | 1.2 ms |
+| 10,000 | 0.4 ms | 6.2 ms | 8.5 ms |
+| 30,000 | 1.7 ms | 24.9 ms | 34.8 ms |
+
+A very big pile needs long until all of it sleeps: 20 seconds after 10,000 boxes with `turns` were thrown
+on one pile, a frame still takes 9.1 ms. Without sleeping it was 12.2 ms.
 
 A whole script game, where every ball also runs its own `every frame` lines (without drawing), takes
 1.2 ms for each frame with 2,000 balls and 5.9 ms with 10,000. With one core it was 2.8 and 12.3 ms.
@@ -590,6 +593,11 @@ players, and it is faster. Walls and platforms stand like their `angle`, so this
 
       make Ground at 300, -200
         angle = 20
+
+Things with physics that lie still for half a second fall asleep. Then they cost nearly nothing, and
+piles stay calm. You do not have to do anything for it: they wake up by themselves when something comes
+near, when what they lie on goes away, or when a script changes them. Things with `gravity 0`, things on
+ropes and things that a script lets walk never sleep.
 
 ### Ropes and hinges
 

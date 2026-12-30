@@ -74,6 +74,7 @@ impl Page {
         table.columns.iter_mut().zip(&self.columns).for_each(|(to, from)| fill(to, from));
         fill(&mut table.looks, &self.looks);
         fill(&mut table.slot_of_row, &self.slot_of_row);
+        table.order += 1;
         fill(&mut table.slots, &self.slots);
         fill(&mut table.free, &self.free);
         fill(&mut table.leaving, &self.leaving);
