@@ -204,6 +204,25 @@ States and lists in scripts, same laptop, without drawing, the middle of 200 to 
 
 Not compared with other engines yet.
 
+The editor with 10,000 berries in one scene and the list "In the scene" open, on the same laptop. The numbers are
+our work for one picture, without waiting for the screen. For 60 pictures in a second it has to stay under 16.7 ms:
+
+| | Before | Now |
+|---|---|---|
+| Moving the mouse, scrolling the list | 130 to 190 ms | 3 to 5 ms |
+| Dragging one berry | 107 to 216 ms | 5 to 6 ms |
+| Letting go of it, the one longest picture | 150 to 390 ms | 5 to 10 ms |
+| All 10,000 are chosen, moving the mouse | 139 to 189 ms | 8 to 11 ms |
+| Dragging all 10,000 | 190 to 400 ms | 8 to 12 ms |
+| Letting go of all, the one longest picture | 470 to 500 ms | 11 to 17 ms |
+| The automatic save after it | 7 to 20 ms more | not noticed any more |
+| Starting to play | 0.46 to 0.85 s | 0.07 to 0.14 s |
+
+The list asked for each berry if any other one is its child, which is 100 million questions for each picture. Now it
+knows, and it only looks at the lines that can be seen. After moving a berry, only that line of the script and only
+that berry change; nothing is read again. Many `make` lines in a row are a list that is read, and not machine code.
+Ctrl+Z still takes 0.14 to 0.2 s in such a scene, because the whole game is put together again.
+
 ## The editor
 
 Pick a game or make a new one:

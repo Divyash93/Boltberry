@@ -2,6 +2,7 @@
 
 use crate::check::{Checked, Code, Do, Num, One, Yes};
 use crate::compile::*;
+use crate::crowd::host_crowd;
 use crate::lists::Seen;
 use crate::read::Op;
 use crate::{Block, Happens};
@@ -36,6 +37,7 @@ struct HostIds<T> {
     remove_four: T,
     remove_all: T,
     make: T,
+    crowd: T,
     map: T,
     tie: T,
     ray: T,
@@ -71,6 +73,7 @@ pub fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
     builder.symbol("remove_four", host_remove_four as *const u8);
     builder.symbol("remove_all", host_remove_all as *const u8);
     builder.symbol("make", host_make as *const u8);
+    builder.symbol("crowd", host_crowd as *const u8);
     builder.symbol("map", host_map as *const u8);
     builder.symbol("tie", host_tie as *const u8);
     builder.symbol("ray", host_ray as *const u8);
@@ -100,6 +103,7 @@ pub fn compile(all: &Checked, tells: bool) -> Result<Machine, String> {
         remove_four: import("remove_four", &[I64, I32], None)?,
         remove_all: import("remove_all", &[I32], None)?,
         make: import("make", &[I32], Some(I64))?,
+        crowd: import("crowd", &[I32, I64, I64], None)?,
         map: import("map", &[I32, F32, F32], None)?,
         tie: import("tie", &[I32, I64, I64, F32, F32, F32, F32, F32, F32, F32, F32, F32, F32, F32], None)?,
         ray: import("ray", &[I32, I64, F32, F32, F32, F32], Some(F32))?,
@@ -197,6 +201,7 @@ fn write_block(
         remove_four: link(host.remove_four),
         remove_all: link(host.remove_all),
         make: link(host.make),
+        crowd: link(host.crowd),
         map: link(host.map),
         tie: link(host.tie),
         ray: link(host.ray),
@@ -504,6 +509,10 @@ impl Writer<'_> {
                 for (column, value) in values {
                     self.b.ins().store(trusted, value, place, column as i32 * 4);
                 }
+            }
+            Do::Crowd(i) => {
+                let which = self.b.ins().iconst(I32, *i as i64);
+                self.b.ins().call(self.host.crowd, &[self.ctx, which, self.row, self.other_row]);
             }
             Do::Map(map, x, y) => {
                 let (x, y) = (self.num(x), self.num(y));

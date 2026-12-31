@@ -132,6 +132,8 @@ pub struct Editor {
     acts: Vec<Act>,
     /// What stands in the scripts now.
     scene: Scene,
+    /// The scripts and the level that `scene` was read from, and its file.
+    scene_from: Option<(book::Texts, Option<String>, PathBuf)>,
     outline: Vec<(PathBuf, Part)>,
     /// What is open among the effects on the right side, and the shader files.
     open: panel::effects_part::Open,
@@ -152,6 +154,9 @@ pub struct Editor {
     picking: bool,
     /// Placed berries whose children are not shown in the list.
     folded: HashSet<usize>,
+    limbs: list::Limbs,
+    /// Grows whenever the scripts are read again and `shown` is new.
+    read: u32,
     /// Both sides of the scale change alone.
     scale_free: bool,
     hidden: HashSet<String>,
@@ -297,6 +302,7 @@ impl Editor {
             stage: None,
             acts: Vec::new(),
             scene: Scene::default(),
+            scene_from: None,
             outline: Vec::new(),
             open: Default::default(),
             shown: Vec::new(),
@@ -310,6 +316,8 @@ impl Editor {
             naming: None,
             picking: false,
             folded: HashSet::new(),
+            limbs: list::Limbs::default(),
+            read: 0,
             scale_free: false,
             hidden: HashSet::new(),
             locked: HashSet::new(),
@@ -462,25 +470,32 @@ impl Editor {
 
     /// Tries the scripts, and shows them if they have no mistake.
     fn load(&mut self, engine: &mut Engine) {
+        match self.read_scripts() {
+            Some(loaded) => self.show(engine, loaded),
+            // Coming back from playing: the game that ran last still knows all berries.
+            None if self.tables.is_none() && !self.book.texts.is_empty() => self.make_tables(engine),
+            None => {}
+        }
+    }
+
+    /// Makes a game out of the scripts. If there is a mistake, `broken` says what it is.
+    fn read_scripts(&mut self) -> Option<Loaded> {
         self.try_in = None;
         if self.book.texts.is_empty() {
             let message = "This game has no scripts any more. Ctrl+Z brings them back".into();
             self.broken = Some(Broken { message, place: None });
-            return;
+            return None;
         }
         let mut files = Files::new(&self.play.place, &self.book.texts);
         let loaded = files.load(&mut self.play.album);
         self.play.watch(&files.used);
         match loaded {
-            Ok(loaded) => self.show(engine, loaded),
+            Ok(loaded) => Some(loaded),
             Err(e) => {
                 let place = files.paths.get(e.at.file).filter(|_| e.at.line > 0);
                 let place = place.map(|p| (p.clone(), e.at.line - 1));
                 self.broken = Some(Broken { message: files.explain(&e), place });
-                if self.tables.is_none() {
-                    // Coming back from playing: the game that ran last still knows all berries.
-                    self.make_tables(engine);
-                }
+                None
             }
         }
     }
@@ -501,6 +516,7 @@ impl Editor {
 
     /// Reads again what stands in the scripts.
     fn refresh(&mut self) {
+        self.read += 1;
         let levels = self.program().levels.clone();
         if let Some(name) = &self.level {
             match levels.iter().position(|l| l == name) {
@@ -516,12 +532,18 @@ impl Editor {
         }
         let level = self.level.clone();
         let draft = Draft { place: self.play.place.clone(), texts: std::mem::take(&mut self.book.texts), level };
-        let always = if self.level.is_some() { draft.scene_of(None) } else { None };
-        self.scene = draft.scene().map(|s| s.1).unwrap_or_default();
-        self.outline.clear();
-        for (path, text) in &draft.texts {
-            self.outline.extend(parts(text).into_iter().flatten().map(|p| (path.clone(), p)));
-        }
+        // In a big scene each of these takes long, so they are read at the same time.
+        let (always, found) = std::thread::scope(|s| {
+            let always = draft.level.is_some().then(|| s.spawn(|| draft.scene_of(None)));
+            let found = s.spawn(|| draft.scene());
+            self.outline.clear();
+            for (path, text) in &draft.texts {
+                self.outline.extend(parts(text).into_iter().flatten().map(|p| (path.clone(), p)));
+            }
+            (always.and_then(|a| a.join().unwrap()), found.join().unwrap())
+        });
+        self.scene_from = found.as_ref().map(|f| (draft.texts.clone(), draft.level.clone(), f.0.clone()));
+        self.scene = found.map(|f| f.1).unwrap_or_default();
         self.book.texts = draft.texts;
         let always = always.unwrap_or_default().1;
         self.always = scene::shown(&always.placed, self.program(), &[]);
@@ -604,7 +626,24 @@ impl Editor {
     fn save(&mut self) {
         self.save_picture();
         self.save_shader();
-        match self.book.save() {
+        let done = self.book.save();
+        self.tell_saved(done);
+    }
+
+    /// Saves a moment after each change. The window does not wait for the disk.
+    fn save_sometimes(&mut self, dt: f32) {
+        if self.book.tick(dt) && !self.book.is_saving() {
+            self.save_picture();
+            self.save_shader();
+            self.book.save_soon();
+        }
+        if let Some(done) = self.book.saved() {
+            self.tell_saved(done);
+        }
+    }
+
+    fn tell_saved(&mut self, done: Result<bool, String>) {
+        match done {
             Ok(other) => {
                 // Our own change must not look like somebody else's.
                 self.play.files_changed();
@@ -667,30 +706,36 @@ impl Editor {
         // The game starts with the character as it is now.
         self.save_rig();
         self.ui.leave_field();
-        self.load(engine);
+        // The list of what is placed is only read again if the scripts are newer than it.
+        let outside = self.look_outside();
         self.save();
-        if let Some(broken) = &self.broken {
-            if let Some((path, line)) = broken.place.clone() {
+        let newer = outside || self.try_in.is_some() || self.broken.is_some();
+        let loaded = self.read_scripts();
+        self.start_with(engine, loaded, newer);
+    }
+
+    fn start_with(&mut self, engine: &mut Engine, loaded: Option<Loaded>, newer: bool) {
+        let Some(loaded) = loaded else {
+            if let Some((path, line)) = self.broken.as_ref().and_then(|b| b.place.clone()) {
                 self.open_script(path, line);
             }
             return;
+        };
+        self.broken = None;
+        self.quiet(engine);
+        (self.tables, self.stage) = (None, None);
+        (self.brush, self.hold) = (None, Hold::Nothing);
+        self.play.begin(engine, loaded);
+        if newer {
+            self.refresh();
         }
-        match self.play.read_files() {
-            Ok((_, loaded)) => {
-                self.quiet(engine);
-                (self.tables, self.stage) = (None, None);
-                (self.brush, self.hold) = (None, Hold::Nothing);
-                self.play.begin(engine, loaded);
-                self.play.record();
-                let world = self.play.world.as_mut().unwrap();
-                let level = world.program().levels.iter().position(|l| Some(l) == self.level.as_ref());
-                if let Some(level) = level {
-                    world.start_at(level);
-                }
-                (self.playing, self.run_time) = (true, 0.0);
-            }
-            Err(e) => self.message = e.lines().next().unwrap_or("").into(),
+        self.play.record();
+        let world = self.play.world.as_mut().unwrap();
+        let level = world.program().levels.iter().position(|l| Some(l) == self.level.as_ref());
+        if let Some(level) = level {
+            world.start_at(level);
         }
+        (self.playing, self.run_time) = (true, 0.0);
     }
 
     fn stop_playing(&mut self, engine: &mut Engine) {
@@ -1291,13 +1336,11 @@ impl Game for Editor {
             crate::crash::step(&self.said);
         }
         if !self.playing && self.page != Page::Home {
-            if self.book.tick(dt) {
-                self.save();
-            }
+            self.save_sometimes(dt);
             self.tick_shader(dt);
             self.look_again -= dt;
             // Not while something is held: loading would drop it.
-            if self.look_again <= 0.0 && matches!(self.hold, Hold::Nothing) {
+            if self.look_again <= 0.0 && matches!(self.hold, Hold::Nothing) && !self.book.is_saving() {
                 self.look_again = LOOK_AGAIN;
                 if self.play.files_changed() {
                     self.look_outside();

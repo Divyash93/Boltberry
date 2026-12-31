@@ -156,9 +156,9 @@ impl Editor {
         self.guides = [None; 2];
         let by = to - self.shown[main].place();
         let mine = self.bounds(main).map(|p| p + by);
-        let tops = self.tops();
+        let moving = self.scene.with_children(&self.tops());
         // Those that move with it, and those that nobody sees, do not count.
-        let other = |i: &usize| !self.is_hidden(*i) && !tops.iter().any(|t| self.scene.placed.len() == self.shown.len() && self.scene.belongs_to(*i, *t));
+        let other = |i: &usize| !self.is_hidden(*i) && moving.get(*i) != Some(&true);
         let others: Vec<[Vec2; 2]> = (0..self.shown.len()).filter(other).map(|i| self.bounds(i)).collect();
         let mut new = to;
         for way in 0..2 {

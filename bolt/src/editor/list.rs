@@ -31,6 +31,59 @@ pub(super) fn fits(name: &str, wanted: &str) -> bool {
     wanted.to_lowercase().split_whitespace().all(|w| name.contains(w))
 }
 
+/// What the list says about the berries in the scene. It is only worked out again when they, what is
+/// folded, or what is looked for changed. All but `rows` have one entry for each berry.
+#[derive(Default)]
+pub struct Limbs {
+    made_for: Option<(u32, String)>,
+    /// The berries that have a line, from top to bottom.
+    pub rows: Vec<usize>,
+    /// How many parents are over it.
+    deep: Vec<usize>,
+    parents: Vec<bool>,
+    /// Which one of its kind it is, or 0 if there is only one.
+    numbers: Vec<usize>,
+    /// How many there are of each kind.
+    counts: Vec<usize>,
+}
+
+impl Limbs {
+    /// `all` has the kind and the parent of each berry, and `fits` says which kinds are looked for.
+    fn new(all: impl Iterator<Item = (usize, Option<usize>)>, fits: &[bool], folded: &HashSet<usize>) -> Self {
+        let mut new = Self { counts: vec![0; fits.len()], ..Default::default() };
+        let (mut kinds, mut shows) = (Vec::new(), Vec::new());
+        // Parents always come before their children.
+        for (i, (kind, parent)) in all.enumerate() {
+            let (deep, show) = parent.map_or((0, true), |p| (new.deep[p] + 1, shows[p] && !folded.contains(&p)));
+            if let Some(p) = parent {
+                new.parents[p] = true;
+            }
+            new.counts[kind] += 1;
+            new.numbers.push(new.counts[kind]);
+            new.deep.push(deep);
+            new.parents.push(false);
+            kinds.push(kind);
+            shows.push(show);
+            if show && fits[kind] {
+                new.rows.push(i);
+            }
+        }
+        for (number, kind) in new.numbers.iter_mut().zip(kinds) {
+            if new.counts[kind] == 1 {
+                *number = 0;
+            }
+        }
+        new
+    }
+}
+
+/// Which lines of a long list can be seen, if the first one begins at `top`.
+fn seen(top: f32, count: usize, list: Rect) -> std::ops::Range<usize> {
+    let line = |y: f32| ((y - top) / HIGH).max(0.0);
+    let end = (line(list.end().y).ceil() as usize).min(count);
+    (line(list.at.y) as usize).min(end)..end
+}
+
 impl Editor {
     /// The first line of a group. A click folds it.
     fn list_head(&mut self, r: Rect, name: &str, count: usize, plus: Option<(Sign, &str)>) -> (bool, bool) {
@@ -141,8 +194,11 @@ impl Editor {
         }
 
         let kinds = self.program().kinds.clone();
-        let mut counts = vec![0; kinds.len()];
-        self.shown.iter().for_each(|b| counts[b.kind] += 1);
+        if self.limbs.made_for.as_ref().is_none_or(|m| (m.0, &m.1) != (self.read, &find)) {
+            let right: Vec<bool> = kinds.iter().map(|k| fits(&k.name, &find)).collect();
+            self.limbs = Limbs::new(self.shown.iter().map(|s| (s.kind, s.parent)), &right, &self.folded);
+            self.limbs.made_for = Some((self.read, find.clone()));
+        }
         let groups: Vec<Vec<usize>> = GROUPS.iter().map(|g| (0..kinds.len()).filter(|i| !kinds[*i].built_in && group_of(&kinds[*i]) == g.0 && fits(&kinds[*i].name, &find)).collect()).collect();
         let one = groups.iter().filter(|g| !g.is_empty()).count() < 2;
         let mut names = Vec::new();
@@ -192,13 +248,12 @@ impl Editor {
                     self.ui.rect(Rect::new(r.at.x + 7.0, r.at.y, 1.0, HIGH), LINE);
                 }
                 names.push(kinds[i].name.clone());
-                self.berry_row(Rect::new(r.at.x + deep, r.at.y, r.size.x - deep, HIGH - 2.0), i, &kinds[i], counts[i]);
+                self.berry_row(Rect::new(r.at.x + deep, r.at.y, r.size.x - deep, HIGH - 2.0), i, &kinds[i], self.limbs.counts[i]);
             }
         }
 
         self.many.rows = names;
         self.carry_into(over_group);
-        self.many.limbs.clear();
 
         // What stands in the scene, with children under their parents.
         let count = self.shown.len();
@@ -208,25 +263,15 @@ impl Editor {
             let (open, _) = self.list_head_if(r, "In the scene", count, None, count <= 12);
             let mut to: Option<Option<usize>> = self.ui.over(r).then_some(None);
             if open {
-                let has: Vec<bool> = (0..count).map(|i| self.shown.iter().any(|s| s.parent == Some(i))).collect();
-                let mut deep = vec![0; count];
-                let mut shows = vec![true; count];
-                for i in 0..count {
-                    if let Some(p) = self.shown[i].parent {
-                        (deep[i], shows[i]) = (deep[p] + 1, shows[p] && !self.folded.contains(&p));
-                    }
-                    let kind = &kinds[self.shown[i].kind];
-                    if !shows[i] || !fits(&kind.name, &find) {
-                        continue;
-                    }
-                    self.many.limbs.push(i);
-                    let r = next(HIGH);
+                // Only the lines that can be seen are asked and drawn, so it does not matter how many there are.
+                let all = next(HIGH * self.limbs.rows.len() as f32);
+                for line in seen(all.at.y, self.limbs.rows.len(), list) {
+                    let i = self.limbs.rows[line];
+                    let r = Rect::new(all.at.x, all.at.y + HIGH * line as f32, all.size.x, HIGH);
                     if self.ui.over(r) {
                         to = Some(Some(i));
                     }
-                    if r.end().y > list.at.y && r.at.y < list.end().y {
-                        self.scene_row(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), i, deep[i], has[i]);
-                    }
+                    self.scene_row(Rect::new(r.at.x, r.at.y, r.size.x, HIGH - 2.0), i);
                 }
             }
             self.carry_limb(to);
@@ -458,11 +503,10 @@ impl Editor {
     }
 
     /// One berry that stands in the scene.
-    fn scene_row(&mut self, row: Rect, i: usize, deep: usize, parent: bool) {
-        let (kind, number) = (self.shown[i].kind, self.shown[..i].iter().filter(|s| s.kind == self.shown[i].kind).count() + 1);
+    fn scene_row(&mut self, row: Rect, i: usize) {
+        let (kind, number, deep, parent) = (self.shown[i].kind, self.limbs.numbers[i], self.limbs.deep[i], self.limbs.parents[i]);
         let info = &self.program().kinds[kind];
         let (name, color, text) = (info.name.clone(), info.color, info.text.is_some());
-        let several = self.shown.iter().filter(|s| s.kind == kind).count() > 1;
         let (over, on, y) = (self.ui.over(row), self.selected.contains(&i), row.middle().y);
         if on || over {
             self.ui.round(row, if on { LEMON_DEEP } else { BUTTON }, ROUND);
@@ -484,7 +528,7 @@ impl Editor {
         }
         let fits = self.ui.fit(&name, SMALL, row.end().x - x - 52.0);
         self.ui.text(&fits, x + 32.0, y, SMALL, if on { LEMON } else { TEXT }, Align::Left);
-        if several {
+        if number > 0 {
             self.ui.text(&number.to_string(), row.end().x - 8.0, y, SMALL, FAINT, Align::Right);
         }
         if over {
@@ -494,6 +538,7 @@ impl Editor {
             if !self.folded.remove(&i) {
                 self.folded.insert(i);
             }
+            self.limbs.made_for = None;
         } else if self.ui.take_pressed(row) {
             self.ui.leave_field();
             self.carried_from = self.ui.mouse;
@@ -686,6 +731,33 @@ mod tests {
         let program = Program::new(&[text]).unwrap_or_else(|e| panic!("{}", e.message));
         let of = |name: &str| group_of(program.kinds.iter().find(|k| k.name == name).unwrap());
         assert_eq!([of("A"), of("B"), of("C"), of("Sky"), of("D")], [Group::Screen, Group::Back, Group::World, Group::Back, Group::Back]);
+    }
+
+    #[test]
+    fn the_list_knows_parents_numbers_and_what_is_folded() {
+        // 0 has 1 and 3, 1 has 2, and 4 is alone.
+        let all = [(0, None), (1, Some(0)), (1, Some(1)), (2, Some(0)), (1, None)];
+        let list = |fits: [bool; 3], folded: &[usize]| Limbs::new(all.into_iter(), &fits, &folded.iter().copied().collect());
+        let l = list([true; 3], &[]);
+        assert_eq!((&l.rows[..], &l.deep[..]), (&[0, 1, 2, 3, 4][..], &[0, 1, 2, 1, 0][..]));
+        assert_eq!((&l.numbers[..], &l.counts[..]), (&[0, 1, 2, 0, 3][..], &[1, 3, 1][..]));
+        assert_eq!(l.parents, [true, true, false, false, false]);
+        assert_eq!(list([true; 3], &[1]).rows, [0, 1, 3, 4]);
+        assert_eq!(list([true; 3], &[0]).rows, [0, 4]);
+        // A search shows children without their parent, but not out of a folded one.
+        assert_eq!(list([false, true, false], &[]).rows, [1, 2, 4]);
+        assert_eq!(list([false, true, false], &[1]).rows, [1, 4]);
+        assert!(Limbs::new([].into_iter(), &[], &HashSet::new()).rows.is_empty());
+    }
+
+    #[test]
+    fn only_lines_inside_of_the_list_are_drawn() {
+        let list = Rect::new(0.0, 100.0, 200.0, HIGH * 3.0);
+        assert_eq!(seen(100.0, 10_000, list), 0..3);
+        assert_eq!(seen(100.0 - HIGH * 50.5, 10_000, list), 50..54);
+        assert_eq!(seen(100.0 + HIGH * 2.5, 10_000, list), 0..1);
+        assert_eq!(seen(100.0 - HIGH * 9_999.0, 10_000, list), 9_999..10_000);
+        assert!(seen(400.0, 10, list).is_empty() && seen(-9_000.0, 10, list).is_empty() && seen(100.0, 0, list).is_empty());
     }
 
     #[test]

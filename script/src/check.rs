@@ -112,6 +112,8 @@ pub enum Do {
     If(Yes, Vec<Do>, Vec<Do>),
     Repeat(Num, Vec<Do>),
     Make(usize, Vec<(usize, Num)>),
+    /// Many of them, see `crowd.rs`.
+    Crowd(usize),
     /// Place in [`Checked::maps`], and the top left corner.
     Map(usize, Num, Num),
     RemoveMe,

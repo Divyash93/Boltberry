@@ -70,6 +70,7 @@ fn base_of(place: &Path) -> &Path {
 }
 
 /// The older versions of one game.
+#[derive(Clone)]
 pub struct Versions {
     folder: PathBuf,
     /// The game's folder, or its only script.

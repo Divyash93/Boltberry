@@ -8,6 +8,8 @@ use crate::check::constant;
 use crate::grid::Grid;
 use crate::patch::{Patch, comment_of, space_of, tidy};
 use crate::read::{Reader, Row, Token, rows};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 
 /// One `make` in the game's `start` that always happens, at a place written in plain numbers.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,16 +150,24 @@ impl Scene {
         if let Some((file, line)) = songs.last() {
             (scene.music, scene.music_line) = (Some(file), line);
         }
-        for (j, row) in all.iter().enumerate().filter(|(_, r)| starts_with(r, "make")) {
+        // The lines that this one is inside of: how far to the right they are, and what they place.
+        let mut above: Vec<(usize, Option<usize>)> = Vec::new();
+        for (j, row) in all.iter().enumerate() {
+            while above.last().is_some_and(|a| a.0 >= row.indent) {
+                above.pop();
+            }
+            let parent = above.last().filter(|_| row.indent > indent).and_then(|a| a.1);
+            above.push((row.indent, None));
+            if !starts_with(row, "make") {
+                continue;
+            }
             let deeper = &all[j + 1..];
             let deeper = &deeper[..inside(deeper, row.indent)];
-            // A line further to the left is the one that this belongs to.
-            let above = all[..j].iter().rev().find(|r| r.indent < row.indent && row.indent > indent).map(|r| r.at.line - 1);
-            let parent = scene.placed.iter().position(|p| Some(p.lines[0]) == above);
             let found = if row.indent == indent || parent.is_some() { placed(row, deeper) } else { None };
             match found {
                 Some(mut found) => {
                     (found.start, found.parent) = (start_line, parent);
+                    above.last_mut().unwrap().1 = Some(scene.placed.len());
                     scene.placed.push(found);
                 }
                 None => scene.by_code += 1,
@@ -267,10 +277,61 @@ impl Scene {
         p.apply(text)
     }
 
+    /// The same as `shift`, and then this is what stands in the new text, without reading all of it again.
+    /// None, and nothing is changed, if lines would come or go.
+    pub fn shift_here(&mut self, text: &str, all: &[(usize, f32, f32)]) -> Option<String> {
+        let mut all = all.to_vec();
+        all.sort_unstable_by_key(|a| self.placed[a.0].lines[0]);
+        let own_line = |a: &(usize, f32, f32)| self.placed[a.0].set.iter().any(|s| s.0 == "x" || s.0 == "y");
+        if all.windows(2).any(|a| a[0].0 == a[1].0) || all.iter().any(|a| own_line(a) || !a.1.is_finite() || !a.2.is_finite()) {
+            return None;
+        }
+        let mut new = String::with_capacity(text.len() + 16 * all.len() + 64);
+        let mut left = all.iter().peekable();
+        for (n, line) in text.split_inclusive('\n').enumerate() {
+            let Some(&(i, x, y)) = left.next_if(|a| self.placed[a.0].lines[0] == n) else {
+                new.push_str(line);
+                continue;
+            };
+            let (code, end) = line.split_at(line.trim_end_matches(['\r', '\n']).len());
+            let placed = &mut self.placed[i];
+            new.push_str(&code[..code.len() - code.trim_start().len()]);
+            new.extend(["make ", &placed.kind, " at "]);
+            let mut number = |n: f32| {
+                let from = new.len();
+                // Writing to a text always works.
+                let _ = write!(new, "{}", tidy(n));
+                let read = new[from..].parse().unwrap_or(n);
+                new.push_str(", ");
+                read
+            };
+            let at = [number(x), number(y)];
+            new.truncate(new.len() - 2);
+            new.push_str(&comment_of(code));
+            new.push_str(end);
+            if placed.values.first().is_none_or(|v| v.0 != "x") {
+                placed.values.splice(0..0, ["x", "y"].map(|n| (n.to_string(), 0.0)));
+            }
+            (placed.values[0].1, placed.values[1].1) = (at[0], at[1]);
+        }
+        Some(new)
+    }
+
     /// Without those whose parent, or the parent of that one, is also among them.
     pub fn tops(&self, all: &[usize]) -> Vec<usize> {
-        let up = |i: usize| std::iter::successors(self.placed[i].parent, |p| self.placed[*p].parent);
-        all.iter().copied().filter(|i| !up(*i).any(|p| all.contains(&p))).collect()
+        let marks = self.with_children(all);
+        all.iter().copied().filter(|i| self.placed[*i].parent.is_none_or(|p| !marks[p])).collect()
+    }
+
+    /// For each berry: is it one of these, or a child of one, or a child of that?
+    pub fn with_children(&self, all: &[usize]) -> Vec<bool> {
+        let mut marks = vec![false; self.placed.len()];
+        all.iter().for_each(|i| marks[*i] = true);
+        // Parents always come first.
+        for (i, p) in self.placed.iter().enumerate() {
+            marks[i] |= p.parent.is_some_and(|p| marks[p]);
+        }
+        marks
     }
 
     /// All lines of one berry and its children, at another place.
@@ -286,6 +347,7 @@ impl Scene {
     pub fn take(&self, text: &str, all: &[(usize, f32, f32)]) -> String {
         let lines: Vec<&str> = text.lines().collect();
         let tops = self.tops(&all.iter().map(|a| a.0).collect::<Vec<_>>());
+        let tops: HashSet<usize> = tops.into_iter().collect();
         let mut new = String::new();
         for one in all.iter().filter(|a| tops.contains(&a.0)) {
             let block = self.block(&lines, *one);
@@ -333,13 +395,19 @@ impl Scene {
     pub fn copy(&self, text: &str, all: &[(usize, f32, f32)]) -> (String, Vec<usize>) {
         let lines: Vec<&str> = text.lines().collect();
         let tops = self.tops(&all.iter().map(|a| a.0).collect::<Vec<_>>());
+        let tops: HashSet<usize> = tops.into_iter().collect();
         let all: Vec<_> = all.iter().filter(|a| tops.contains(&a.0)).collect();
+        // The last line of these with the same parent.
+        let mut lasts: HashMap<Option<usize>, usize> = HashMap::new();
+        for p in all.iter().map(|a| &self.placed[a.0]) {
+            let last = lasts.entry(p.parent).or_default();
+            *last = p.lines[1].max(*last);
+        }
         let mut p = Patch::default();
         // The line that they go to, and how many each of them brings.
         let mut new: Vec<(usize, usize)> = Vec::new();
         for &&one in &all {
-            let parent = self.placed[one.0].parent;
-            let last = all.iter().map(|a| &self.placed[a.0]).filter(|p| p.parent == parent).map(|p| p.lines[1]).max().unwrap();
+            let last = lasts[&self.placed[one.0].parent];
             p.before.entry(last + 1).or_default().extend(self.block(&lines, one));
             new.push((last, self.family(one.0)));
         }
@@ -347,7 +415,7 @@ impl Scene {
         let mut numbers = Vec::new();
         let mut added = 0;
         for (last, count) in new {
-            numbers.push(self.placed.iter().filter(|p| p.lines[0] <= last).count() + added);
+            numbers.push(self.count_to(last) + added);
             added += count;
         }
         (p.apply(text), numbers)
@@ -356,7 +424,12 @@ impl Scene {
     /// How many this one is, together with its children and theirs.
     fn family(&self, i: usize) -> usize {
         let [first, last] = self.placed[i].lines;
-        self.placed.iter().filter(|p| (first..=last).contains(&p.lines[0])).count()
+        self.count_to(last) - self.placed.partition_point(|p| p.lines[0] < first)
+    }
+
+    /// How many begin up to this line. They stand here in the order of their lines.
+    fn count_to(&self, line: usize) -> usize {
+        self.placed.partition_point(|p| p.lines[0] <= line)
     }
 
     /// Is this one the same, or a child of the other one, or a child of that?
@@ -417,7 +490,9 @@ impl Scene {
             p.gone.extend(first..=last);
         }
         let alone = |i: &&usize| self.placed[**i].parent.is_none();
-        self.drop_empty(&mut p, |start| all.iter().filter(alone).filter(|i| self.placed[**i].start == start).count());
+        let mut gone: HashMap<usize, usize> = HashMap::new();
+        all.iter().filter(alone).for_each(|i| *gone.entry(self.placed[*i].start).or_default() += 1);
+        self.drop_empty(&mut p, |start| gone.get(&start).copied().unwrap_or(0));
         p.apply(text)
     }
 
@@ -605,6 +680,40 @@ berry Coin
         assert_eq!(values(&s, 2), [("x", 1.0), ("y", 2.0)]);
         assert_eq!(s.by_code, 2);
         assert_eq!(Scene::read("berry A\n").unwrap(), None);
+    }
+
+    #[test]
+    fn those_inside_of_others_are_found() {
+        let text = "game\n  start\n    make A at 0, 0\n      make B at 1, 0\n        make B at 2, 0\n      worth = 2\n      make B at 3, 0\n    if 1 > 0\n      make A at 4, 0\n    make A at 5, 0\n      make B at 6, 0\nberry A\n  worth = 1\nberry B\n";
+        let s = scene(text);
+        let parents: Vec<_> = s.placed.iter().map(|p| p.parent).collect();
+        assert_eq!(parents, [None, Some(0), Some(1), Some(0), None, Some(4)]);
+        assert_eq!(s.by_code, 1);
+        assert_eq!(s.tops(&[2, 5, 1, 4]), [1, 4]);
+        assert_eq!(s.with_children(&[1, 4]), [false, true, true, false, true, true]);
+        assert_eq!((0..6).map(|i| s.family(i)).collect::<Vec<_>>(), [4, 2, 1, 1, 2, 1]);
+        let (copied, new) = s.copy(text, &[(1, 7.0, 0.0), (3, 8.0, 0.0), (4, 9.0, 0.0)]);
+        let c = scene(&copied);
+        assert_eq!((new, c.placed.len()), (vec![4, 6, 9], 11));
+        assert_eq!([4, 6, 9].map(|i| c.placed[i].values[0].1), [7.0, 8.0, 9.0]);
+    }
+
+    #[test]
+    fn moving_without_reading_again_is_the_same() {
+        let text = "# hi\ngame\n  start\n    make A at 0, 0  # first \"#\n      make B at 1, 0\n      worth = 2\n\n    make A\n      worth = 3\n\tmake B at 2 * 3, -1\n    make B\n      y = 7\n    make A at 5, 0\nberry A\n  worth = 1\nberry B\n";
+        for text in [text.replace('\t', "    "), text.replace('\t', "    ").replace('\n', "\r\n")] {
+            for all in [vec![(0, 1.234, -0.001)], vec![(5, -3.456, 1e7), (1, 0.1, 0.3), (2, 16777.217, -2.0), (3, 0.0, 9.99)], vec![]] {
+                let mut now = scene(&text);
+                let new = now.shift_here(&text, &all).unwrap();
+                assert_eq!(new, scene(&text).shift(&text, &all));
+                assert_eq!(now, scene(&new));
+            }
+            // A line of its own would go away, and these are not places.
+            for all in [vec![(4, 1.0, 1.0)], vec![(0, f32::NAN, 0.0)], vec![(0, 1.0, 1.0), (0, 2.0, 2.0)]] {
+                let mut now = scene(&text);
+                assert!(now.shift_here(&text, &all).is_none() && now == scene(&text));
+            }
+        }
     }
 
     #[test]

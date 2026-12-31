@@ -506,10 +506,12 @@ impl Draft {
     }
 
     pub fn change_scene(&mut self, make: impl FnOnce(&Scene, &str) -> String) -> Done {
-        if self.level.is_none() {
+        let mut found = self.scene();
+        if found.is_none() && self.level.is_none() {
             self.need_game()?;
+            found = self.scene();
         }
-        let (path, scene) = self.scene().ok_or("I can not read what is placed here")?;
+        let (path, scene) = found.ok_or("I can not read what is placed here")?;
         self.with(&path, |text| make(&scene, text))
     }
 

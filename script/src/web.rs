@@ -6,6 +6,7 @@
 
 use crate::check::{Checked, Code, Do, Num, One, Yes};
 use crate::compile::*;
+use crate::crowd::host_crowd;
 use crate::lists::Seen;
 use crate::read::Op;
 use crate::{Block, Happens};
@@ -40,10 +41,11 @@ enum Ask {
     Say,
     Find,
     Random,
+    Crowd,
 }
 
 /// All of them get the `Ctx` first.
-fn host() -> [HostFunction; 19] {
+fn host() -> [HostFunction; 20] {
     [
         ("here", host_here as *const () as usize, &[I32, I32], None),
         ("told", host_told as *const () as usize, &[I32, I32, I64, F32, F32], None),
@@ -64,6 +66,7 @@ fn host() -> [HostFunction; 19] {
         ("say", host_say as *const () as usize, &[I32], Some(F32)),
         ("find", host_find as *const () as usize, &[I32], Some(F32)),
         ("random", host_random as *const () as usize, &[], Some(F32)),
+        ("crowd", host_crowd as *const () as usize, &[I32, I64, I64], None),
     ]
 }
 
@@ -504,6 +507,12 @@ impl Writer {
                 for (column, value) in values {
                     self.put().local_get(place).local_get(value).f32_store(at(column * 4));
                 }
+            }
+            Do::Crowd(i) => {
+                self.begin(*i as i32);
+                self.row_of(false);
+                self.row_of(true);
+                self.call(Ask::Crowd);
             }
             Do::Map(map, x, y) => {
                 self.begin(*map as i32);

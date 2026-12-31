@@ -15,7 +15,6 @@ pub struct Many {
     pressed: bool,
     /// The lines of the list, as they stand there.
     pub rows: Vec<String>,
-    pub limbs: Vec<usize>,
 }
 
 /// Everything from one line to another, in any direction. Without the first one it is only the last.
@@ -98,7 +97,7 @@ impl Editor {
         let mut all = if ctrl { self.selected.clone() } else { Vec::new() };
         if shift {
             let from = self.many.limb_from.or(self.selected.last().copied());
-            all.extend(between(&self.many.limbs, from.as_ref(), &i));
+            all.extend(between(&self.limbs.rows, from.as_ref(), &i));
             self.many.limb_from = from.or(Some(i));
             return all;
         }

@@ -4,6 +4,7 @@ use crate::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use super::kept::{self, Versions};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 pub type Texts = BTreeMap<PathBuf, String>;
 
@@ -29,6 +30,53 @@ pub struct Book {
     wait: Option<f32>,
     /// Where older versions are kept, if they are.
     pub versions: Option<Versions>,
+    /// A save that runs next to everything else, and the texts it writes.
+    saving: Option<(JoinHandle<Stored>, Texts)>,
+    /// Why such a save did not work, if nobody was told yet.
+    untold: Option<String>,
+}
+
+/// What became of a save.
+struct Stored {
+    /// What the files have in them now.
+    disk: Texts,
+    /// Nothing was written, because another program changed something.
+    outside: bool,
+    /// All files are written.
+    done: bool,
+    error: Option<String>,
+}
+
+impl Stored {
+    /// Writes what is different.
+    fn write(mut disk: Texts, texts: &Texts, versions: Option<&Versions>) -> Self {
+        // Saving goes on without it, but the reason is told at the end.
+        let kept = versions.and_then(|v| v.keep(&disk, kept::now(), false).err());
+        for (name, _, new) in difference(&disk, texts).0 {
+            let done = match &new {
+                Some(text) => kept::write(&name, text.as_bytes()),
+                None => std::fs::remove_file(&name),
+            };
+            if let Err(e) = done {
+                let error = Some(format!("I can not save {}: {e}", name.display()));
+                return Self { disk, outside: false, done: false, error };
+            }
+            match new {
+                Some(text) => disk.insert(name, text),
+                None => disk.remove(&name),
+            };
+        }
+        Self { disk, outside: false, done: true, error: kept }
+    }
+
+    /// The same, but only if no other program changed anything.
+    fn write_if_same(place: &Path, disk: Texts, texts: &Texts, versions: Option<&Versions>) -> Self {
+        match Files::texts(place) {
+            Ok(found) if found == disk => Self::write(disk, texts, versions),
+            Ok(_) => Self { disk, outside: true, done: false, error: None },
+            Err(e) => Self { disk, outside: false, done: false, error: Some(e) },
+        }
+    }
 }
 
 pub fn difference(old: &Texts, new: &Texts) -> Change {
@@ -112,6 +160,7 @@ impl Book {
 
     /// Takes over what another program changed. Undo brings the text from before back.
     pub fn look(&mut self) -> Result<bool, String> {
+        self.finish();
         let found = Files::texts(&self.place)?;
         let Change(other) = difference(&self.disk, &found);
         if other.is_empty() {
@@ -135,26 +184,63 @@ impl Book {
     /// Writes all changed files. What another program wrote in the meantime is never lost:
     /// it is taken over instead, and then the result is true.
     pub fn save(&mut self) -> Result<bool, String> {
+        self.finish();
         if self.wait.is_none() {
             return Ok(false);
         }
         self.wait = Some(1.0); // If it does not work, it is tried again after this.
         let other = self.look()?;
-        // Saving goes on without it, but the reason is told at the end.
-        let kept = self.versions.as_ref().map_or(Ok(()), |v| v.keep(&self.disk, kept::now(), false));
-        for (name, _, new) in difference(&self.disk, &self.texts).0 {
-            let done = match &new {
-                Some(text) => kept::write(&name, text.as_bytes()),
-                None => std::fs::remove_file(&name),
-            };
-            done.map_err(|e| format!("I can not save {}: {e}", name.display()))?;
-            match new {
-                Some(text) => self.disk.insert(name, text),
-                None => self.disk.remove(&name),
-            };
+        let stored = Stored::write(std::mem::take(&mut self.disk), &self.texts, self.versions.as_ref());
+        self.disk = stored.disk;
+        if stored.done {
+            self.wait = None;
         }
-        self.wait = None;
-        kept.map(|_| other)
+        stored.error.map_or(Ok(other), Err)
+    }
+
+    /// Like `save`, but nobody has to wait for the disk. `saved` tells when it is done.
+    pub fn save_soon(&mut self) {
+        if self.wait.is_none() || self.saving.is_some() {
+            return;
+        }
+        self.wait = Some(1.0);
+        let (place, disk, texts, versions) = (self.place.clone(), self.disk.clone(), self.texts.clone(), self.versions.clone());
+        let thread = std::thread::spawn(move || Stored::write_if_same(&place, disk, &texts, versions.as_ref()));
+        self.saving = Some((thread, self.texts.clone()));
+    }
+
+    /// While this is true, the files on the disk may be newer than we know.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// What `save` would have said, once after each `save_soon`.
+    pub fn saved(&mut self) -> Option<Result<bool, String>> {
+        if let Some(why) = self.untold.take() {
+            return Some(Err(why));
+        }
+        if !self.saving.as_ref()?.0.is_finished() {
+            return None;
+        }
+        let outside = self.finish();
+        // `save` knows what to do about other programs.
+        Some(if outside { self.save() } else { self.untold.take().map_or(Ok(false), Err) })
+    }
+
+    /// Waits for a save that still runs. True if it did nothing because of another program.
+    fn finish(&mut self) -> bool {
+        let Some((thread, texts)) = self.saving.take() else { return false };
+        let Ok(stored) = thread.join() else {
+            self.untold = Some("Saving stopped by itself. I try it again".into());
+            return false;
+        };
+        self.disk = stored.disk;
+        // What was changed in the meantime still has to be saved.
+        if stored.done && self.texts == texts {
+            self.wait = None;
+        }
+        self.untold = stored.error;
+        stored.outside
     }
 }
 
@@ -231,6 +317,72 @@ mod tests {
         assert!(b.go(false).is_some() && b.go(false).is_some() && b.go(false).is_none());
         b.save().unwrap();
         assert_eq!(f.has("c.berry").unwrap(), "new");
+    }
+
+    /// Waits for `save_soon`.
+    fn end(b: &mut Book) -> Result<bool, String> {
+        loop {
+            if let Some(done) = b.saved() {
+                return done;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn saving_can_run_next_to_new_changes() {
+        let f = Folder::new("soon");
+        f.write("a.berry", "one");
+        let mut b = Book::read(&f.0).unwrap();
+        b.save_soon();
+        assert!(!b.is_saving() && b.saved().is_none(), "there is nothing to save");
+        b.change(with(&b, &f, "a.berry", Some("two")), "");
+        b.save_soon();
+        // This one comes too late for it, so it is still to be saved.
+        b.change(with(&b, &f, "a.berry", Some("three")), "");
+        assert_eq!(end(&mut b), Ok(false));
+        assert_eq!(f.has("a.berry").unwrap(), "two");
+        assert!(b.tick(0.5));
+        b.save_soon();
+        assert_eq!(end(&mut b), Ok(false));
+        assert_eq!(f.has("a.berry").unwrap(), "three");
+        assert!(!b.tick(9.0) && !b.is_saving());
+        // Our own save never looks like another program.
+        b.change(with(&b, &f, "a.berry", Some("four")), "");
+        b.save_soon();
+        assert_eq!(b.look(), Ok(false));
+        assert_eq!((f.has("a.berry").unwrap().as_str(), b.steps()), ("four", 3));
+        // The last save waits for the one before it.
+        b.change(with(&b, &f, "a.berry", Some("five")), "");
+        b.save_soon();
+        b.change(with(&b, &f, "a.berry", Some("six")), "");
+        assert_eq!(b.save(), Ok(false));
+        assert_eq!(f.has("a.berry").unwrap(), "six");
+    }
+
+    #[test]
+    fn saving_next_to_everything_keeps_what_another_program_wrote() {
+        let f = Folder::new("soon-outside");
+        f.write("a.berry", "old");
+        let mut b = Book::read(&f.0).unwrap();
+        b.change(with(&b, &f, "a.berry", Some("mine")), "");
+        f.write("a.berry", "theirs");
+        b.save_soon();
+        assert_eq!(end(&mut b), Ok(true));
+        assert_eq!((f.has("a.berry").unwrap().as_str(), b.texts[&f.0.join("a.berry")].as_str()), ("theirs", "theirs"));
+        b.go(true);
+        b.save_soon();
+        assert_eq!(end(&mut b), Ok(false));
+        assert_eq!(f.has("a.berry").unwrap(), "mine");
+        // A folder in the place of the file: it can not be written, and the reason is told.
+        b.change(with(&b, &f, "b.berry", Some("new")), "");
+        std::fs::create_dir_all(f.0.join("b.berry.new")).unwrap();
+        b.save_soon();
+        assert!(end(&mut b).unwrap_err().contains("I can not save"));
+        std::fs::remove_dir_all(f.0.join("b.berry.new")).unwrap();
+        assert!(b.tick(1.1), "it is tried again");
+        b.save_soon();
+        assert_eq!((end(&mut b), f.has("b.berry").unwrap().as_str()), (Ok(false), "new"));
     }
 
     #[test]

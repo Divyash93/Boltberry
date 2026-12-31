@@ -18,6 +18,7 @@ mod code;
 mod code;
 mod effects;
 mod corners;
+mod crowd;
 mod dialogs;
 mod grid;
 mod lenses;

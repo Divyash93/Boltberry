@@ -91,6 +91,7 @@ pub struct World {
     /// How much of the world the window shows with a normal zoom.
     window: Vec2,
     /// Kind, row and width of every text that was written last.
+    /// They stand here in the order of kind and row.
     pub text_widths: Vec<(usize, usize, f32)>,
     pairs: Vec<(usize, usize)>,
     me: Vec<*mut f32>,
@@ -1442,6 +1443,7 @@ impl World {
             }
             host.words.clear();
         }
+        self.text_widths.sort_by_key(|t| (t.0, t.1));
         self.took(Part::Texts, start);
     }
 

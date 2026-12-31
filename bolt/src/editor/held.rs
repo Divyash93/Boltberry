@@ -107,9 +107,7 @@ impl Editor {
             self.find_hero();
         }
         self.fit_size(engine);
-        if self.book.tick(dt) {
-            self.save();
-        }
+        self.save_sometimes(dt);
         if let Some(left) = &mut self.try_in {
             *left -= dt;
             if *left <= 0.0 {

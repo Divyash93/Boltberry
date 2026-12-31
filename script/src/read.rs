@@ -809,15 +809,16 @@ fn read_make(r: &mut Reader, at: At, mut inside: Rows, lines: &mut Vec<Line>) ->
     }
     lines.push(Line { at, what: What::Make(name.clone(), values) });
     lines.extend(ties);
-    let mine = lines.len();
+    // How many were made since the parent.
+    let mut back = 0;
     for (at, mut r, deeper) in children {
         let child = r.tokens.first().and_then(|t| if let Token::Name(n) = t { Some(n.clone()) } else { None });
         let first = lines.len();
         read_make(&mut r, at, deeper, lines)?;
-        // How many were made since the parent, with this one.
-        let back = lines[mine..=first].iter().filter(|l| matches!(l.what, What::Make(..))).count();
-        let knot = Knot { new: child, to: name.clone(), how: Tying::Child(back), long: None, strength: None, at: None, breaks: None, color: None, thick: None, limit: None };
+        let made = lines[first..].iter().filter(|l| matches!(l.what, What::Make(..))).count();
+        let knot = Knot { new: child, to: name.clone(), how: Tying::Child(back + 1), long: None, strength: None, at: None, breaks: None, color: None, thick: None, limit: None };
         lines.insert(first + 1, Line { at, what: What::Tie(knot) });
+        back += made;
     }
     Ok(())
 }

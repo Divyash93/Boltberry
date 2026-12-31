@@ -108,37 +108,46 @@ pub fn shown(placed: &[Placed], program: &Program, before: &[Shown]) -> Vec<Show
     let mut rows = vec![0; program.kinds.len()];
     before.iter().for_each(|b| rows[b.kind] += 1);
     let mut all: Vec<Shown> = Vec::with_capacity(placed.len());
-    let mut one = |p: &Placed, all: &[Shown]| {
-        let kind = program.kinds.iter().position(|k| k.name == p.kind)?;
-        let columns = &program.kinds[kind].columns;
-        let mut values: Vec<f32> = columns.iter().map(|c| c.1).collect();
-        for (name, value) in &p.values {
-            if let Some(column) = columns.iter().position(|c| c.0 == *name) {
-                values[column] = *value;
-            }
-        }
-        for (name, words) in &p.words {
-            if let Some(column) = columns.iter().position(|c| c.0 == *name) {
-                values[column] = boltberry_script::number_of(words);
-            }
-        }
-        rows[kind] += 1;
-        let stretches = program.kinds[kind].stretch();
-        let stretch = std::array::from_fn(|i| stretches.map_or(STRETCH[i].1, |first| values[first + i]));
-        let pivots = program.kinds[kind].pivot();
-        let pivot = pivots.map_or(Vec2::ZERO, |first| Vec2::new(values[first], values[first + 1]));
-        let at = Vec2::from(program.kinds[kind].place().map(|c| values[c]));
-        let local = Spot { at, angle: values[ANGLE], stretch };
-        let mut new = Shown { kind, row: rows[kind] - 1, values, stretch, stretches, pivot, pivots, at, parent: p.parent, local };
-        new.put_spot(p.parent.map_or(local, |parent| local.on(&all[parent].spot())));
-        Some(new)
-    };
     for p in placed {
         // A kind that is missing is a mistake. Then all or nothing is shown, so numbers still fit.
-        let Some(new) = one(p, &all) else { return Vec::new() };
-        all.push(new);
+        let Some(kind) = program.kinds.iter().position(|k| k.name == p.kind) else { return Vec::new() };
+        all.push(show_one(p, program, kind, rows[kind], &all));
+        rows[kind] += 1;
     }
     all
+}
+
+/// `all` has at least its parent.
+fn show_one(p: &Placed, program: &Program, kind: usize, row: usize, all: &[Shown]) -> Shown {
+    let columns = &program.kinds[kind].columns;
+    let mut values: Vec<f32> = columns.iter().map(|c| c.1).collect();
+    for (name, value) in &p.values {
+        if let Some(column) = columns.iter().position(|c| c.0 == *name) {
+            values[column] = *value;
+        }
+    }
+    for (name, words) in &p.words {
+        if let Some(column) = columns.iter().position(|c| c.0 == *name) {
+            values[column] = boltberry_script::number_of(words);
+        }
+    }
+    let stretches = program.kinds[kind].stretch();
+    let stretch = std::array::from_fn(|i| stretches.map_or(STRETCH[i].1, |first| values[first + i]));
+    let pivots = program.kinds[kind].pivot();
+    let pivot = pivots.map_or(Vec2::ZERO, |first| Vec2::new(values[first], values[first + 1]));
+    let at = Vec2::from(program.kinds[kind].place().map(|c| values[c]));
+    let local = Spot { at, angle: values[ANGLE], stretch };
+    let mut new = Shown { kind, row, values, stretch, stretches, pivot, pivots, at, parent: p.parent, local };
+    new.put_spot(p.parent.map_or(local, |parent| local.on(&all[parent].spot())));
+    new
+}
+
+/// Shows these and their children again after they moved. The same as `shown`, but the others stay as they are.
+fn show_moved(all: &mut [Shown], scene: &Scene, program: &Program, moved: &[usize]) {
+    let marks = scene.with_children(moved);
+    for i in (0..all.len()).filter(|i| marks[*i]) {
+        all[i] = show_one(&scene.placed[i], program, all[i].kind, all[i].row, all);
+    }
 }
 
 /// The space a berry takes, for clicking on it and drawing a frame around it.
@@ -305,7 +314,9 @@ impl Editor {
         let stretch = Stretch::new(shown.stretch);
         let (mut middle, mut half) = (shown.middle(), Vec2::from(info.size) * 0.5 * stretch.scale.abs());
         if let Some(align) = info.text {
-            let width = world.text_widths.iter().find(|t| (t.0, t.1) == (shown.kind, shown.row));
+            let me = (shown.kind, shown.row);
+            let place = world.text_widths.partition_point(|t| (t.0, t.1) < me);
+            let width = world.text_widths.get(place).filter(|t| (t.0, t.1) == me);
             // The measured width is already the stretched one.
             half.x = width.map_or(half.x, |t| t.2 * 0.5);
             let side = match align {
@@ -421,7 +432,8 @@ impl Editor {
         for (i, pivot) in new {
             self.shown[*i].put_pivot(*pivot);
         }
-        let has = |i: usize| new.iter().any(|n| n.0 == i);
+        let new: HashSet<usize> = new.iter().map(|n| n.0).collect();
+        let has = |i: usize| new.contains(&i);
         let all: Vec<usize> = (0..self.shown.len()).filter(|i| has(*i) || self.shown[*i].parent.is_some_and(has)).collect();
         for i in &all {
             let now = self.shown[*i].spot();
@@ -481,9 +493,35 @@ impl Editor {
             }
             _ => format!("Moved {} berries", all.len()),
         };
+        if self.write_moved(group, &message, &all) {
+            return;
+        }
+        let read = self.read;
         self.apply(engine, group, &message, false, |d| d.shift(&all));
         // If it was not saved, they must not look as if.
-        self.refresh();
+        if self.read == read {
+            self.refresh();
+        }
+    }
+
+    /// Moving changes only numbers in the script. So nothing has to be read again, and all that is known
+    /// about the scene stays right. False, and nothing is changed, if this is not such a change.
+    fn write_moved(&mut self, group: &str, message: &str, all: &[(usize, f32, f32)]) -> bool {
+        let Some((texts, level, path)) = &mut self.scene_from else { return false };
+        // While somebody types, the scripts are newer than what is shown.
+        let same = *texts == self.book.texts && *level == self.level && self.shown.len() == self.scene.placed.len();
+        if !same || self.broken.is_some() {
+            return false;
+        }
+        let Some(new) = self.scene.shift_here(&texts[path], all) else { return false };
+        if new != texts[path] {
+            texts.insert(path.clone(), new);
+            self.book.change(texts.clone(), group);
+            self.message = message.into();
+        }
+        let moved: Vec<usize> = all.iter().map(|a| a.0).collect();
+        show_moved(&mut self.shown, &self.scene, self.play.world.as_ref().unwrap().program(), &moved);
+        true
     }
 
     pub fn copy_selected(&mut self, engine: &mut Engine) {
@@ -927,6 +965,24 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moved_ones_are_shown_like_all_of_them() {
+        let text = "game\n  start\n    make A at 1, 2\n      angle = 30\n      make B at 10, 0.5\n        make B at 3, 4\n    make B at 7, 7\n    make A at -3, 0\n      make B at 1, 1\nberry A\n  picture square\n  scale = 2\nberry B\n  picture square\n  pivot 5 -3\n";
+        let program = Program::new(&[text]).unwrap_or_else(|e| panic!("{}: {}", e.at.line, e.message));
+        let mut scene = Scene::read(text).unwrap().unwrap();
+        let mut all = shown(&scene.placed, &program, &[]);
+        let as_text = |all: &[Shown]| all.iter().map(|s| format!("{} {} {:?} {:?} {:?} {:?} {:?} {:?}", s.kind, s.row, s.values, s.at, s.pivot, s.stretch, s.local, s.parent)).collect::<Vec<_>>();
+        for moves in [vec![(0, 5.125, -4.333)], vec![(1, 0.1, 0.2)], vec![(3, 1.0, 1.0), (4, 9.0, 9.0)]] {
+            // Dragging leaves numbers that are not as in the script.
+            moves.iter().for_each(|m| all[m.0].move_to(Vec2::splat(77.7)));
+            let new = scene.shift_here(text, &moves).unwrap();
+            let moved: Vec<usize> = moves.iter().map(|m| m.0).collect();
+            show_moved(&mut all, &scene, &program, &moved);
+            assert_eq!(as_text(&all), as_text(&shown(&scene.placed, &program, &[])));
+            assert!(new != text);
+        }
+    }
 
     #[test]
     fn shows_the_values_of_each_berry() {

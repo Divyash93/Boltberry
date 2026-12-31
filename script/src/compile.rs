@@ -15,6 +15,7 @@ use crate::read::{Piece, Sound, read};
 use crate::outside::Outside;
 use crate::tiles::Map;
 use crate::code::{Machine, compile};
+use crate::crowd::Crowd;
 use crate::{Action, Animation, PictureFile, At, Block, Error, GameInfo, KEYS, KindInfo, Tie, Words};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ pub struct Ctx {
     pub(crate) counts: *const f32,
     pub(crate) keys: *const u8,
     pub(crate) lists: *const Seen,
+    pub(crate) crowds: *const Crowd,
     /// What is written to a place that a list does not have ends here.
     pub(crate) nowhere: f32,
     pub dt: f32,
@@ -258,7 +260,7 @@ impl Ctx {
             ..Host::empty()
         };
         let none = std::ptr::null_mut();
-        Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host })
+        Box::new(Self { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), crowds: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host })
     }
 }
 
@@ -516,6 +518,7 @@ pub struct Program {
     pub shared_texts: Vec<usize>,
     translated: Arc<Vec<HashMap<u32, String>>>,
     functions: Machine,
+    pub(crate) crowds: Vec<Crowd>,
     /// The same, but it says what it does. Only made when somebody asks.
     telling: OnceCell<Option<Machine>>,
     /// What all of this was made of.
@@ -533,7 +536,8 @@ impl Program {
 
     /// The same, with what is in the drawings and maps that [`crate::asks`] wants to know about.
     pub fn with(files: &[impl AsRef<str>], outside: Arc<Outside>) -> Result<Self, Error> {
-        let checked = check_all(files, &outside)?;
+        let mut checked = check_all(files, &outside)?;
+        let crowds = crate::crowd::gather(&mut checked.code);
         let functions = compile(&checked, false)
             .map_err(|message| Error { at: At::default(), message: format!("Compiler problem: {message}") })?;
         let files = files.iter().map(|f| f.as_ref().to_string()).collect();
@@ -543,7 +547,7 @@ impl Program {
         };
         let translated = Arc::new(checked.languages.iter().map(|l| l.1.iter().filter_map(whole).collect()).collect());
         let Checked { game, lists, saved_lists, shared, shared_texts, kinds, peeks, texts, blocks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, shown, ties, rays, .. } = checked;
-        Ok(Self { game, lists, saved_lists, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, telling: OnceCell::new(), files, outside, shown })
+        Ok(Self { game, lists, saved_lists, shared, kinds, blocks, peeks, sounds, songs, pictures, bones, videos, animations, effects, shaders, fonts, actions, dialogs, start, levels, saved, maps, ties, rays, texts, shared_texts, translated, functions, crowds, telling: OnceCell::new(), files, outside, shown })
     }
 
     /// Makes the code for [`Host::tells`] ready. False if that is not possible.
@@ -582,6 +586,7 @@ impl Program {
         ctx.counts = ctx.host.counts.as_ptr();
         ctx.keys = ctx.host.keys.as_ptr();
         ctx.find_lists();
+        ctx.crowds = self.crowds.as_ptr();
         let telling = self.telling.get().and_then(Option::as_ref).filter(|_| ctx.host.tells);
         unsafe {
             telling.unwrap_or(&self.functions).functions[block](ctx, me.as_ptr(), other.as_ptr(), start as u64, end as u64);
@@ -601,7 +606,7 @@ impl Program {
             let start = rows.start + i * size;
             if parts.0.len() == i {
                 let none = std::ptr::null_mut();
-                let own = Ctx { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host: Host::empty() };
+                let own = Ctx { shared: none, peeks: none, counts: none, keys: none as _, lists: std::ptr::null(), crowds: std::ptr::null(), nowhere: 0.0, dt: 0.0, time: 0.0, host: Host::empty() };
                 parts.0.push(Part { code: self.functions.functions[block], ctx: own, me: me.as_ptr(), rows: 0..0 });
             }
             let part = &mut parts.0[i];
@@ -686,7 +691,7 @@ pub(crate) fn each_num(lines: &[Do], visit: &mut impl FnMut(&Num), keys: &mut im
                 num(pitch, visit, keys);
             }
             Do::Music(_, volume) => num(volume, visit, keys),
-            Do::Here(_) | Do::RemoveMe | Do::RemoveOther | Do::RemoveAll(_) | Do::StopMusic | Do::Go(_) => {}
+            Do::Here(_) | Do::Crowd(_) | Do::RemoveMe | Do::RemoveOther | Do::RemoveAll(_) | Do::StopMusic | Do::Go(_) => {}
         }
     }
 }
