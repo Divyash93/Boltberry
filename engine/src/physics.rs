@@ -129,6 +129,10 @@ const STEP: f32 = 1.0 / 240.0;
 const MOST_STEPS: f32 = 12.0;
 /// Things that overlap anyway are pushed apart at most this fast, in units per second.
 const RECOVER: f32 = 120.0;
+/// Things that tip over and are in each other for more than this part of half the thinner one come out
+/// faster, the deeper they are. With this for all, small overlaps would make piles tremble.
+const DEEP: f32 = 0.3;
+const DEEP_RECOVER: f32 = 120.0;
 
 /// One thing. Walls have no weight number: nothing can push them.
 #[derive(Clone, Copy, Debug, PartialEq)]

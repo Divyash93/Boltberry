@@ -8,7 +8,7 @@
 //! only for what ends up inside of `work_new`.
 
 use super::turning::Turn;
-use super::{Quick, RECOVER};
+use super::{DEEP, DEEP_RECOVER, Quick, RECOVER};
 use glam::{BVec4A, Mat4, Vec2, Vec4};
 
 /// So many pairs at once.
@@ -395,7 +395,10 @@ impl Group {
         let came = |k: usize| along + a.spin * turn[k].0 - b.spin * turn[k].1;
         let came = [came(0), came(1)];
         // Things that already move apart need less, or they would become faster and faster.
-        let deep = |k: usize| deeps[k].min(((Vec4::splat(RECOVER) - came[k]) * h).max(ZERO));
+        let [half_a, half_b] = self.half;
+        let fine = half_a.x.min(half_a.y).min(half_b.x.min(half_b.y)) * DEEP;
+        let fast = |k: usize| RECOVER + (deeps[k] - fine).max(ZERO) * DEEP_RECOVER;
+        let deep = |k: usize| deeps[k].min(((fast(k) - came[k]) * h).max(ZERO));
         let deep = [deep(0), deep(1)];
         let both = |k: usize, l: usize| light + a.round * turn[k].0 * turn[l].0 + b.round * turn[k].1 * turn[l].1;
         let [k0, k1, mix] = [both(0, 0), both(1, 1), both(0, 1)];

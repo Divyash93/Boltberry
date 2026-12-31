@@ -89,7 +89,22 @@ Two full runs. The laptop was also running other programs, so results move up an
 Most of each frame is spent waiting for the graphics chip to paint pixels, not in our code.
 With tiny 2 pixel sprites, 1,000,000 ran at 61 and 77 FPS in two shorter tests.
 
-This table was measured before berries were added. Berries did not make drawing slower: 4.89 ms per
+Whole script games, where every berry moves, turns and jumps back at the sides by its own `every frame` lines
+(31 December 2026, same laptop and window, average of two rounds). All are on the screen:
+
+| Berries | One kind | Spread over 50 kinds | With a picture animation |
+|---:|---:|---:|---:|
+| 10,000 | 694 FPS | 783 FPS | 786 FPS |
+| 25,000 | 375 FPS | 428 FPS | 417 FPS |
+| 50,000 | 208 FPS | 237 FPS | 204 FPS |
+| 100,000 | 112 FPS | 132 FPS | 106 FPS |
+| 250,000 | 50 FPS | 56 FPS | 42 FPS |
+
+The rounds are up to a third apart, so small differences between the columns mean nothing. With 100,000 of one
+kind, our own code takes about 1 ms of each frame, and the graphics chip 6 to 12 ms, more when it is hot. With
+animations our own code takes 6 ms. A small game needs about 220 MB of memory, half of it for the graphics chip.
+
+The first table was measured before berries were added. Berries did not make drawing slower: 4.89 ms per
 frame at 50,000 sprites, 4.86 ms before. Giving every value its own list then made moving 1,000,000
 sprites about 19% faster (4.6 ms instead of 5.7 ms).
 

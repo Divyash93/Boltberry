@@ -9,7 +9,7 @@ use super::boxes::{ABOUT, Pair};
 use super::play::{One, Touching};
 use super::round::Round;
 use super::strips::Strips;
-use super::{Body, Moves, Quick, RECOVER, Thing};
+use super::{Body, DEEP, DEEP_RECOVER, Moves, Quick, RECOVER, Thing};
 use crate::berries::Berries;
 use crate::form::{Form, Pose, turn_of};
 use crate::stretch::Stretch;
@@ -248,7 +248,10 @@ impl Rough {
         let speed = |k: usize| (a.speed - b.speed).dot(n) + ta.spin * turn[k][0] - tb.spin * turn[k][1];
         let came = [speed(0), speed(1)];
         // Things that already move apart need less, or they would become faster and faster.
-        let deep = [0, 1].map(|k| deeps[k].min(((RECOVER - came[k]) * h).max(0.0)));
+        let thin = |k: usize| forms[c.forms[k] as usize].hulls[c.hulls[k] as usize].thin;
+        let fine = thin(0).min(thin(1)) * 0.5 * DEEP;
+        let fast = |k: usize| RECOVER + (deeps[k] - fine).max(0.0) * DEEP_RECOVER;
+        let deep = [0, 1].map(|k| deeps[k].min(((fast(k) - came[k]) * h).max(0.0)));
         let both = |k: usize, l: usize| light + ta.light * turn[k][0] * turn[l][0] + tb.light * turn[k][1] * turn[l][1];
         let [k0, k1, mix] = [both(0, 0), both(1, 1), both(0, 1)];
         let mut push = [0.0; 2];
@@ -861,6 +864,20 @@ mod tests {
             assert!(speed(&t, thing, 0) < 1.0 && t.get(thing, SPIN, 0).abs() < 1.0);
             assert_eq!(t.get(thing, OWN + 2, 0), 1.0);
         }
+    }
+
+    #[test]
+    fn boxes_deep_in_each_other_come_out_quickly_and_do_not_fly_away() {
+        let mut t = Test::new();
+        let thing = turning(&mut t, square(40.0));
+        t.wall(0.0, -20.0, 2000.0, 40.0);
+        t.add(thing, 0.0, 40.0);
+        t.add(thing, 20.0, 40.0);
+        t.run(0.25);
+        let apart = |t: &Test| t.get(thing, X, 1) - t.get(thing, X, 0);
+        assert!(apart(&t) > 70.0, "they are only {} apart", apart(&t));
+        t.run(1.0);
+        assert!((apart(&t) - 80.0).abs() < 1.0 && speed(&t, thing, 0) < 1.0, "{} apart, and {} fast", apart(&t), speed(&t, thing, 0));
     }
 
     #[test]
