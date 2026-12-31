@@ -104,6 +104,19 @@ The rounds are up to a third apart, so small differences between the columns mea
 kind, our own code takes about 1 ms of each frame, and the graphics chip 6 to 12 ms, more when it is hot. With
 animations our own code takes 6 ms. A small game needs about 220 MB of memory, half of it for the graphics chip.
 
+The same 100,000 berries in bigger pictures, middle of three rounds. They stay 16 pixels big, all can be seen, and
+they are one draw call. The pictures were painted in memory and not shown, because the screen has only 1920 x 1080:
+
+| Picture | FPS | Slowest 1% | Our code | Graphics chip | Graphics memory |
+|---|---:|---:|---:|---:|---:|
+| 1280 x 720 | 86 | 40 | 1.3 ms | 9.5 ms | 186 MB |
+| 1920 x 1080 | 86 | 43 | 1.5 ms | 9.9 ms | 186 MB |
+| 2560 x 1440 | 79 | 37 | 1.7 ms | 10.3 ms | 189 MB |
+| 3840 x 2160 | 66 | 30 | 2.2 ms | 13.7 ms | 323 MB |
+
+So a bigger picture alone costs little. What counts is how many pixels the berries paint: when they grow with the
+picture, the graphics chip needs 8 ms at 1280 x 720, and 67 ms at 3840 x 2160.
+
 The first table was measured before berries were added. Berries did not make drawing slower: 4.89 ms per
 frame at 50,000 sprites, 4.86 ms before. Giving every value its own list then made moving 1,000,000
 sprites about 19% faster (4.6 ms instead of 5.7 ms).
